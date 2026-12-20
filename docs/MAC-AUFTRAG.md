@@ -1,5 +1,20 @@
 # Aufgabe für das MacBook
 
+## Stand vom 20. Dezember 2026 · Desktop 0.4.10
+
+Eine HTTP-301-Antwort beim Laden einer Playerseite führte unter Electron 45.3.2 zu `Redirect was cancelled`. KinoTix übergibt jetzt jedes Weiterleitungsziel einzeln an die vorhandene Prüfung für HTTPS, erlaubte Hosts und DNS. Bei einer Browserprüfung hält die App weiterhin an. Die Suche übernimmt bei übereinstimmender Titel-ID die Serienangabe aus dem aktiven Profil.
+
+| Plattform | Gebaut und installiert | Geprüft |
+| --- | --- | --- |
+| macOS | Universal-App für arm64 und x86_64, lokal auf Apple Silicon installiert. DMG und ZIP geprüft, Ad-hoc-Signatur gültig. | 52 Tests bestanden. Film und Serie im eigenen Player mit kopiertem Testprofil gestartet. 1080p, 720p, 360p, Positionswechsel, Pause, Vollbild, Escape, Suche und Fortsetzen nach Neustart geprüft. |
+| Windows | Vorabtest mit Electron x64 in einer temporären Windows-VM. Den Installer baut GitHub Actions beim Tag `v0.4.10`. | 31 Tests für Katalog, Quellenwechsel und Netzwerk bestanden. Lokale Weiterleitung und Zeitüberschreitungen in Electron geprüft. Der Player setzte eine Testdatei an der gespeicherten Position fort. |
+
+Der Updater aus Mac-Version 0.4.9 hat das signierte Manifest von 0.4.10 geprüft und das Paket in einer lokalen Testkopie für die Installation vorbereitet. Der [Windows-Kanal](https://github.com/Nevio197/KinoTix/releases/tag/v0.4.10) und der [Mac-Kanal](https://github.com/Nevio197/KinoTix/releases/tag/mac-v0.4.10) haben getrennte Release-Tags. Die Mac-App ist nicht von Apple notarisiert. Der geräteübergreifende Test der Synchronisierung steht noch aus.
+
+Die Tests laufen mit `node --test scripts/*.test.cjs`. Zusätzlich prüft `electron scripts/catalog-fetch.electron.cjs` den Netzwerkzugriff mit einem lokalen HTTP-Server. Dafür die Electron-Version aus `windows/build-config.cjs` verwenden.
+
+## Ursprünglicher Testauftrag
+
 Teste **KinoTix 0.4.4** aus diesem Quellcode auf macOS. Verwende für Release-Tests die App-ID `de.kinotix.desktop` und die eigenen Zugangsdaten für Signierung und Notarisierung.
 
 ## 1. Eigenen Player prüfen

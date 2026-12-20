@@ -5,6 +5,7 @@
 /app/google-desktop.json
 /app/supabase.json
 /app/windows-update.json
+/app/mac-update.json
 *.pem
 *.p12
 *.pfx

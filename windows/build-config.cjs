@@ -1,4 +1,9 @@
-const repository = process.env.KINOTIX_PUBLIC_REPOSITORY
+const localMac = process.platform === 'darwin' && process.env.KINOTIX_MAC_LOCAL === '1'
+const privateMac = process.platform === 'darwin' && process.env.KINOTIX_MAC_GITHUB === '1'
+const repository = localMac || privateMac ? undefined : process.env.KINOTIX_PUBLIC_REPOSITORY
+if (privateMac) {
+  require('../app/mac-update-format.cjs').updateConfig(require('../app/mac-update.json'))
+}
 if (repository && !/^[\w.-]+\/[\w.-]+$/.test(repository)) {
   throw Error('KINOTIX_PUBLIC_REPOSITORY muss OWNER/REPO enthalten.')
 }
@@ -12,6 +17,7 @@ module.exports = {
   electronVersion:'45.3.2',
   directories:{app:'../app',output:'../dist'},
   forceCodeSigning:Boolean(repository),
+  files:privateMac ? ['**/*','!**/*.{pem,key,p8,p12,pfx}'] : ['**/*','!mac-update.json'],
   publish:repository ? [{provider:'github',owner,repo,private:false}] : null,
   win:{
     icon:'../assets/KinoTix.png',
@@ -22,9 +28,13 @@ module.exports = {
   nsis:{oneClick:false,allowElevation:false,createDesktopShortcut:false,deleteAppDataOnUninstall:false},
   mac:{
     icon:'../assets/KinoTix.icns',
+    extraResources:[{from:'../assets/startup-intro.mp4',to:'assets/startup-intro.mp4'}],
     target:['dmg','zip'],
     category:'public.app-category.entertainment',
-    hardenedRuntime:true,
+    extendInfo:{NSLocalNetworkUsageDescription:'KinoTix sucht auf Wunsch nach Fernsehern in deinem lokalen Netzwerk, um Videos dort abzuspielen.'},
+    hardenedRuntime:Boolean(repository || privateMac),
+    notarize:Boolean(repository),
+    ...(!repository ? {identity:'-'} : {}),
     artifactName:'KinoTix-${version}-macOS-${arch}.${ext}',
   },
 }

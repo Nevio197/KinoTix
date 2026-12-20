@@ -12,8 +12,9 @@ const clean=(value,max)=>typeof value==='string'?value.trim().slice(0,max):''
 const normalize=value=>value.toLocaleLowerCase('de-DE').normalize('NFD').replace(/\p{Diacritic}/gu,'')
 const byTitle=new Intl.Collator('de',{numeric:true})
 
+class SourceError extends Error {}
 function sourceError(code,message) {
-  return Object.assign(new Error(message),{code})
+  return Object.assign(new SourceError(message),{code})
 }
 function safeURL(value,hosts) {
   try {
@@ -34,7 +35,27 @@ function cleanRow(raw,source) {
     provider:source.name,isSeries:raw.isSeries===true || Boolean(source.detail.seriesPrefix && url.pathname.startsWith(source.detail.seriesPrefix))}
 }
 
-function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=blockedHost,withDnsFallback=operation=>operation()}) {
+// An XML sitemap can include artwork, pagination and informational pages as well as titles.
+// Only promote recognizable title paths to the home screen without a live listing.
+function previewFromIndex(items,source) {
+  const preview=[]
+  for (const item of items) {
+    const pathname=decodeTitle(item.url).pathname
+    const leaf=pathname.split('/').filter(Boolean).at(-1) || ''
+    const seriesPath=source.detail.seriesPrefix && pathname.startsWith(source.detail.seriesPrefix) ?
+      pathname.slice(source.detail.seriesPrefix.length).replace(/\/$/,'') : ''
+    if (!/^\d+[-_].+\.html?$/i.test(leaf) &&
+        !(seriesPath && !seriesPath.includes('/')) &&
+        !/\/(?:films?|movies?|titles?|series)\/[^/]+\/?$/i.test(pathname)) continue
+    preview.push(item)
+    if (preview.length===24) break
+  }
+  return preview
+}
+
+const previewItems=items=>items.map(item=>({...item,skipCoverLookup:true}))
+
+function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=blockedHost,withDnsFallback=operation=>operation(),knownTitles=()=>[]}) {
   const filename=path.join(folder,'catalogs.json')
   const records=new Map()
   try {
@@ -47,6 +68,7 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
   const sourceByOrigin=origin=>visible().find(source=>source.origin===origin)
   const titles=new Map(), listing=new Map(), index=new Map(), videos=new Map()
   const shelves=new Map(), covers=new Map(), coverBlocked=new Map(), directories=new Map()
+  const unavailableListings=new Set()
   const shelfFile=path.join(folder,'katalogvorschau.json')
   const fingerprint=source=>createHash('sha256').update(JSON.stringify(source)).digest('hex')
   try {
@@ -69,9 +91,47 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
       fs.renameSync(shelfFile+'.tmp',shelfFile)
     } catch (error) { console.warn('Katalogvorschau konnte nicht gespeichert werden:',error.code) }
   }
+  function profileTitles(source,limit=Infinity) {
+    const items=new Map()
+    for (const candidate of knownTitles()) {
+      const ref=decodeTitle(candidate?.url)
+      if (ref?.id!==source.id || candidate.hidden || items.has(candidate.url)) continue
+      const item=cleanRow({...candidate,url:webURL(source,ref.pathname)},source)
+      if (item) items.set(item.url,{...item,skipCoverLookup:true,previewKind:'library'})
+      if (items.size>=limit) break
+    }
+    return [...items.values()]
+  }
+  function localShelf(source,profileLimit) {
+    const shelf=shelves.get(source.id)
+    if (shelf) return {items:previewItems(shelf.items),previewKind:'saved',savedAt:shelf.savedAt}
+    return {items:profileTitles(source,profileLimit),previewKind:'library'}
+  }
   function shelfRows() {
-    return visible().map(source=>({id:source.id,name:source.name,items:shelves.get(source.id)?.items || [],
-      savedAt:shelves.get(source.id)?.savedAt,hasIndex:Boolean(source.index)}))
+    return visible().map(source=>({id:source.id,name:source.name,hasIndex:Boolean(source.index),...localShelf(source,24)}))
+  }
+  // Sitemap labels are inferred from URLs. Use the exact title ID and the
+  // active profile only, without modifying shared listing or index caches.
+  function displayTitles(items) {
+    const saved=new Map()
+    for (const candidate of knownTitles()) {
+      if (!candidate?.hidden && decodeTitle(candidate?.url) && candidate.title) saved.set(candidate.url,candidate)
+    }
+    return items.map(item=>{
+      const cached=titles.get(item.url)
+      const known=cached?.until>Date.now() ? cached.value : saved.get(item.url)
+      if (!known) return item
+      return {...item,title:clean(known.title,180) || item.title,isSeries:known.isSeries===true || item.isSeries,
+        year:Number(known.year) || item.year,poster:item.poster || safeURL(known.poster)?.href || ''}
+    })
+  }
+  function localSearchRows() {
+    const items=new Map()
+    for (const source of visible()) {
+      for (const row of profileTitles(source)) items.set(row.url,row)
+      for (const row of shelves.get(source.id)?.items || []) items.set(row.url,{...row,skipCoverLookup:true})
+    }
+    return displayTitles([...items.values()])
   }
   const findSource=id=>records.get(id)?.source
   const save=()=>{
@@ -80,6 +140,7 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
   }
   function clear(id) {
     directories.delete(id)
+    unavailableListings.delete(id)
     coverBlocked.delete(id)
     if (shelves.delete(id)) saveShelves()
     for (const key of covers.keys()) if (decodeTitle(key)?.id===id) covers.delete(key)
@@ -236,6 +297,7 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
     try {
       const items=await entry.operation
       if (findSource(source.id)===source && listing.get(source.id)===entry) {
+        unavailableListings.delete(source.id)
         const preview=items.map(row=>({...row,poster:row.poster && !new URL(row.poster).search ? row.poster : ''}))
         shelves.set(source.id,{fingerprint:fingerprint(source),savedAt:Date.now(),items:preview})
         saveShelves()
@@ -243,9 +305,10 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
       return items
     }
     catch (error) {
-      if (listing.get(source.id)===entry) listing.delete(source.id)
-      if (findSource(source.id)===source && ['browser-check','rate-limit','forbidden','blocked'].includes(error.code))
-        coverBlocked.set(source.id,Date.now()+300000)
+      if (listing.get(source.id)===entry) {
+        listing.delete(source.id)
+        unavailableListings.add(source.id)
+      }
       throw error
     }
   }
@@ -272,10 +335,11 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
         const results=new Map()
         await readSitemap(response.body,address=>{
           const url=safeURL(address)
-          if (!url) return
+          if (!url || url.search || url.pathname==='/' || /\.(?!html?$)[a-z\d]{2,5}$/i.test(url.pathname)) return
           try {
             const slug=decodeURIComponent(url.pathname.split('/').filter(Boolean).at(-1) ?? '')
               .replace(/^\d+-/,'').replace(/\.[a-z]{2,5}$/i,'').replace(/[-_]+/g,' ')
+            if (!/[\p{L}\p{N}]/u.test(slug) || /[\/\\\x00-\x1f]/.test(slug)) return
             const item=cleanRow({url:url.href,title:slug.charAt(0).toUpperCase()+slug.slice(1)},source)
             if (item) results.set(item.url,item)
           } catch {}
@@ -342,34 +406,48 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
     if (cached && cached.until>Date.now()) return cached.value
     const responses=await Promise.allSettled(episode.links.map((address,index)=>resolve(source,address,index)))
     const sources=responses.filter(row=>row.status==='fulfilled' && row.value?.variants.length).map(row=>row.value)
-    if (!sources.length) throw Error('Keine der Katalogquellen hat einen direkt abspielbaren Videostream geliefert.')
+    if (!sources.length) {
+      // Only show a shared, app-generated cause. Native errors can contain private media URLs.
+      const failure=responses[0]?.reason
+      if (failure instanceof SourceError && responses.every(row=>row.reason instanceof SourceError &&
+          row.reason.code===failure.code && row.reason.message===failure.message)) {
+        if (failure.code==='browser-check') throw sourceError(failure.code,
+          'Die Videoquelle verlangt eine Prüfung im Browser. KinoTix kann das Video deshalb gerade nicht laden.')
+        if (failure.code!=='incompatible') throw failure
+      }
+      throw Error('Keine der Katalogquellen hat einen direkt abspielbaren Videostream geliefert.')
+    }
     const result={title:value,episode:{...episode,sources}}
     videos.set(key,{until:Date.now()+120000,value:result})
     return result
   }
-  async function searchResults(query) {
+  async function searchResults(query,sourceId) {
     const phrase=normalize(query.trim()).replace(/\s+/g,' ')
     const terms=phrase.split(' ').filter(Boolean)
     const found=new Map(), issues=[]
     if (terms.length) {
-      const responses=await Promise.all(visible().map(async source=>({
+      const sources=visible().filter(source=>sourceId===undefined || source.id===sourceId)
+      const responses=await Promise.all(sources.map(async source=>({
         source, parts:await Promise.allSettled([homeOne(source),readIndex(source)])
       })))
       for (const {source,parts} of responses) {
+        if (findSource(source.id)!==source) continue
+        const offline=parts[0].status==='rejected'
         const failures=new Set()
         for (const part of parts) {
+          let items=part.value
           if (part.status==='rejected') {
             const {message,code}=part.reason
             if (!failures.has(message)) issues.push({id:source.id,name:source.name,issue:message,issueCode:code})
             failures.add(message)
-            continue
+            items=part===parts[0] ? localShelf(source).items : []
           }
-          for (const item of part.value) {
+          for (const item of items || []) {
             if (found.has(item.url)) continue
             const name=normalize(item.title)
             if (terms.every(term=>name.includes(term))) {
               const rank=name===phrase?0:name.startsWith(phrase+' ')?1:name.includes(phrase)?2:3
-              found.set(item.url,{item,rank})
+              found.set(item.url,{item:offline ? {...item,skipCoverLookup:true} : item,rank})
             }
           }
         }
@@ -377,12 +455,13 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
     }
     const matches=[...found.values()].sort((a,b)=>a.rank-b.rank || a.item.title.length-b.item.title.length ||
       a.item.title.localeCompare(b.item.title,'de') || a.item.url.localeCompare(b.item.url))
-    return {items:matches.slice(0,100).map(match=>match.item),issues}
+    const items=matches.slice(0,100).map(match=>match.item)
+    return {items:sourceId===undefined ? displayTitles(items) : items,issues}
   }
   return {
     records:()=>[...records.values()],apply,importFile,importSource,
     missingFrom:other=>other.records().filter(row=>row.source && !findSource(row.id)).map(row=>row.source),
-    browserAddress,searchResults,shelfRows,
+    browserAddress,searchResults,shelfRows,localSearchRows,
     pageBookmark(id,address,label) {
       const source=findSource(id)
       const url=safeURL(address)
@@ -396,9 +475,18 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
     async browse(id,page) {
       const source=findSource(id)
       if (!source) throw Error('Der Katalog wurde entfernt.')
-      const listing=await homeOne(source).catch(()=>shelves.get(id)?.items || [])
-      const entries=await readIndex(source)
+      const [live,indexed]=await Promise.allSettled([homeOne(source),readIndex(source)])
       if (findSource(id)!==source) throw Error('Der Katalog wurde geändert.')
+      let listing=live.status==='fulfilled' ? live.value : shelves.get(id)?.items || []
+      const entries=indexed.status==='fulfilled' ? indexed.value : []
+      const failure=live.reason || indexed.reason
+      let previewKind
+      if (live.status==='rejected') {
+        if (listing.length) previewKind='saved'
+        else if (entries.length) previewKind='index'
+        else { listing=profileTitles(source); previewKind='library' }
+      }
+      if (failure && !listing.length && !entries.length) throw failure
       let directory=directories.get(id)
       if (!directory || directory.listing!==listing || directory.entries!==entries) {
         const rows=new Map(listing.map(item=>[item.url,item]))
@@ -410,11 +498,13 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
       const all=directory.all
       const pages=Math.max(1,Math.ceil(all.length/48))
       const current=Math.max(1,Math.min(Number.isSafeInteger(page)?page:1,pages))
-      return {name:source.name,items:all.slice((current-1)*48,current*48),page:current,pages,total:all.length}
+      const items=displayTitles(all.slice((current-1)*48,current*48))
+      return {id,name:source.name,items:live.status==='rejected' ? previewItems(items) : items,page:current,pages,total:all.length,
+        previewKind,issue:failure?.message,issueCode:failure?.code}
     },
     async cover(url) {
       const ref=decodeTitle(url),source=ref && findSource(ref.id)
-      if (!source || !makeParser || !source.detail.poster || coverBlocked.get(ref.id)>Date.now()) return ''
+      if (!source || !makeParser || !source.detail.poster || unavailableListings.has(ref.id) || coverBlocked.get(ref.id)>Date.now()) return ''
       const cached=covers.get(url)
       if (cached && cached.until>Date.now()) return cached.operation
       const operation=withDnsFallback(()=>staticPage(source,webURL(source,ref.pathname),{cover:source.detail.poster}))
@@ -445,11 +535,27 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
     },
     list:()=>visible().map(source=>({id:source.id,name:source.name,origin:source.origin})),
     async home() {
-      return Promise.all(visible().map(async source=>{
-        try { return {id:source.id,name:source.name,items:await homeOne(source),hasIndex:Boolean(source.index)} }
-        catch (e) { const shelf=shelves.get(source.id)
-          return {id:source.id,name:source.name,items:shelf?.items || [],savedAt:shelf?.savedAt,hasIndex:Boolean(source.index),issue:e.message,issueCode:e.code} }
+      const sources=visible()
+      const rows=await Promise.all(sources.map(async source=>{
+        const row={id:source.id,name:source.name,hasIndex:Boolean(source.index)}
+        try { return {...row,items:await homeOne(source)} }
+        catch (error) {
+          const issue={issue:error.message,issueCode:error.code}
+          if (findSource(source.id)!==source) return null
+          const shelf=shelves.get(source.id)
+          if (shelf) return {...row,...issue,items:previewItems(shelf.items),previewKind:'saved',savedAt:shelf.savedAt}
+          // A denied listing must not cause an automatic second request to that host.
+          // A cached index or an explicitly configured independent index can supply titles.
+          if (source.index && (index.get(source.id)?.until>Date.now() ||
+              new URL(source.index).hostname!==new URL(source.origin).hostname)) {
+            const entries=await readIndex(source).catch(()=>[])
+            const items=previewFromIndex(entries,source)
+            if (items.length) return {...row,...issue,items:previewItems(items),previewKind:'index'}
+          }
+          return {...row,...issue,items:profileTitles(source,24),previewKind:'library'}
+        }
       }))
+      return rows.filter((row,i)=>row && findSource(row.id)===sources[i])
     },
     async search(query) { return (await searchResults(query)).items },
     async detail(url) {

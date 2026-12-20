@@ -6,6 +6,8 @@ const { openLibrary } = require('./library.cjs')
 const { openMedia, openAccountMedia, formats } = require('./media.cjs')
 const { createAccountSync } = require('./account-sync.cjs')
 const { openCatalog } = require('./catalog.cjs')
+const { catalogFetch } = require('./catalog-fetch.cjs')
+const { openCatalogFailover } = require('./catalog-failover.cjs')
 const { openSourceWindow } = require('./source-window.cjs')
 const { decodeTitle,https,catalogDomain } = require('./catalog-format.cjs')
 const { checkSource, blockedHost, browserCheck, isDnsError } = require('./source-check.cjs')
@@ -32,6 +34,7 @@ let networkSettings, networkRestartPending = false
 let sleepJob, sleepMinutes = null, sleepAtEnd = false
 let audio, audioSave
 let nextTimer, undoTimer
+let firstWindow = true
 
 app.setName('KinoTix')
 if (process.platform === 'win32') app.setAppUserModelId('de.kinotix.desktop')
@@ -69,11 +72,30 @@ function makeCatalogView(partition,topHosts,resourceHosts) {
 const catalogOptions={
   makeView:makeCatalogView,
   makeParser:()=>makeCatalogView('kinotix-static-parser',[],[]),
-  fetcher:(url,options)=>net.fetch(url,options),
+  fetcher:(url,options)=>catalogFetch(net,url,options),
   detectBlock:hostname=>networkSettings.state().secureActive ? false : blockedHost(hostname),
   withDnsFallback:(operation,resultCode)=>networkSettings.withDnsFallback(operation,resultCode),
 }
-const getTitle=url=>decodeTitle(url)?catalog.detail(url):media.detail(url)
+function openDesktopCatalog(location, ownerLibrary) {
+  const raw = openCatalog(location, {
+    ...catalogOptions,
+    knownTitles: () => {
+      const profile = ownerLibrary.profile()
+      return [
+        ...profile.lists.flatMap(list => Object.values(list.items)),
+        ...Object.values(profile.history).filter(item => !item.hidden),
+      ]
+    },
+  })
+  if (process.platform !== 'darwin') return raw
+  const knownTitle = url => {
+    const profile = ownerLibrary.profile()
+    return profile.history[url] || profile.lists.map(list => list.items[url]).find(Boolean) ||
+      raw.shelfRows().flatMap(row => row.items).find(item => item.url === url)
+  }
+  return {...raw,...openCatalogFailover(raw,knownTitle)}
+}
+const getTitle=(url,hint)=>decodeTitle(url)?catalog.detail(url,hint):media.detail(url)
 const inspectSource=(url,target)=>checkSource(url,{
   fetcher:catalogOptions.fetcher,
   detectBlock:catalogOptions.detectBlock,
@@ -245,7 +267,7 @@ function bindAccount(id) {
   const location = id ? path.join(folder,'accounts',id) : folder
   fs.mkdirSync(location,{recursive:true})
   library = id ? openLibrary(location) : deviceLibrary
-  catalog = id ? openCatalog(location,catalogOptions) : deviceCatalog
+  catalog = id ? openDesktopCatalog(location,library) : deviceCatalog
   media = id ? openAccountMedia(location,deviceMedia) : deviceMedia
   notify({type:'account-library'})
 }
@@ -273,7 +295,8 @@ async function goNext(info) {
   clearInterval(nextTimer)
   await checkpoint(info)
   if (playback!==info) return false
-  return startPlayer({url:info.title.url,season:next.season,episode:next.episode})
+  const {url,title,isSeries,year,imdb}=info.title
+  return startPlayer({url,title,isSeries,year,imdb,season:next.season,episode:next.episode})
 }
 function countdown(info) {
   if (!nextEpisode(info)) return
@@ -322,8 +345,32 @@ function recoverVariant(info, mediaFailed = false) {
   }
   clearInterval(timer)
   info.failed=true
+  const primary=process.platform==='darwin' && decodeTitle(info.title.url)
+  if (primary) {
+    const excluded=new Set(info.excludedCatalogs)
+    excluded.add(info.title.playbackCatalogId || primary.id)
+    if (catalog.list().some(source=>!excluded.has(source.id))) return recoverCatalog(info,excluded)
+  }
   fullscreen.update({ready:false,notice:null,error:'Dieses Video konnte nicht abgespielt werden. Prüfe die Datei oder den Link und öffne es erneut.'})
   return false
+}
+async function recoverCatalog(info,excluded) {
+  fullscreen.update({ready:false,notice:'Weitere Kataloge werden geprüft …'})
+  try {
+    const {title,episode}=await catalog.playback(info.title.url,info.episode.season,info.episode.episode,
+      info.title,{excludeCatalogIds:excluded})
+    if (playback!==info || info.requestID!==playbackRequest) return false
+    const provider=title.playbackProvider || catalog.list().find(source=>source.id===decodeTitle(title.url)?.id)?.name
+    return mountVariant(title,episode,info.profile,{source:0,quality:0},{
+      ...resumeDetails(info),excludedCatalogs:excluded,attempted:new Set(),
+      notice:provider ? 'Wiedergabe über '+provider : 'Andere Quelle wird geladen',
+    },info.requestID)
+  } catch (error) {
+    if (playback===info && info.requestID===playbackRequest) {
+      fullscreen.update({ready:false,notice:null,error:error.message || 'Kein weiterer Katalog kann diese Folge abspielen.'})
+    }
+    return false
+  }
 }
 async function poll(info, view, token) {
   if (info.polling || view.isDestroyed() || token !== playToken) return
@@ -407,7 +454,7 @@ async function poll(info, view, token) {
   } finally { info.polling = false }
 }
 async function playbackDetails(details) {
-  return decodeTitle(details.url)?await catalog.playback(details.url,details.season,details.episode):
+  return decodeTitle(details.url)?await catalog.playback(details.url,details.season,details.episode,details):
     {title:media.detail(details.url),episode:media.episode(details.url,details.season,details.episode)}
 }
 async function startPlayer(details) {
@@ -434,6 +481,7 @@ function mountVariant(title,episode,profile,selection,details,requestID) {
   const resumePosition=Number.isFinite(details.position) && details.position>=0?details.position:
     previous && !previous.finished?previous.time:0
   const info = playback = {contents:view,audioReady:false,title,episode,profile,selection,
+    excludedCatalogs:details.excludedCatalogs instanceof Set ? details.excludedCatalogs : new Set(),
     skipped:details.skipped instanceof Set ? details.skipped : new Set(),request:details,requestID,resumePosition,
     audioChoice:details.audioChoice,
     attempted:details.attempted instanceof Set ? details.attempted : new Set(),resumed:false,lastSaved:0,
@@ -451,7 +499,8 @@ function mountVariant(title,episode,profile,selection,details,requestID) {
   fullscreen.attach(player,{title:title.title+(title.isSeries?' · S'+episode.season+' F'+episode.episode:''),audio,
     sources:episode.sources.map(value=>({name:value.name,heights:value.variants.map(item=>item.height)})),
     ...selection,next:Boolean(nextEpisode(info)),sleep:sleepAtEnd?'episode':sleepMinutes,segments:[],
-    notice:details.notice ?? null,audioChoice:info.audioChoice,audioLanguage:deviceLibrary.audioLanguage(),
+    notice:details.notice ?? (title.playbackProvider ? 'Wiedergabe über '+title.playbackProvider : null),
+    audioChoice:info.audioChoice,audioLanguage:deviceLibrary.audioLanguage(),
     macOS:process.platform==='darwin'})
   void view.loadFile(path.join(__dirname,'media.html'),{hash:encodeURIComponent(variant.url)})
     .catch(()=>{if (token===playToken) recoverVariant(info)})
@@ -585,6 +634,11 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
   if (action === 'catalog-browse') return catalog.browse(payload.id,payload.page)
   if (action === 'catalog-cover') return catalog.cover(payload.url)
   if (action === 'catalog-state') return {sources:catalog.list(),available:catalog!==deviceCatalog && catalog.missingFrom(deviceCatalog).length>0}
+  if (action === 'catalog-open-browser' && process.platform === 'darwin') {
+    const address = catalog.browserAddress(payload.id, payload.title)
+    await shell.openExternal(address)
+    return
+  }
   if (action === 'catalog-show-site') {
     const address=catalog.browserAddress(payload.id,payload.title)
     if (sourceWindow?.id===payload.id && new URL(sourceWindow.address).origin===new URL(address).origin) {
@@ -645,7 +699,7 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
   if (action === 'search' || action === 'search-local') {
     const query=String(payload.query ?? '').trim().slice(0,125)
     const terms=query.toLocaleLowerCase('de-DE').normalize('NFD').replace(/\p{Diacritic}/gu,'').split(/\s+/).filter(Boolean)
-    const known=[...media.all(),...catalog.shelfRows().flatMap(source=>source.items)]
+    const known=[...media.all(),...catalog.localSearchRows()]
     const local=known.filter(item=>{
       const name=item.title.toLocaleLowerCase('de-DE').normalize('NFD').replace(/\p{Diacritic}/gu,'')
       return terms.every(term=>name.includes(term))
@@ -661,8 +715,10 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
   }
   if (action === 'title') {
     let title
-    try { title=await getTitle(payload.url) }
+    const owner=library.profile()
+    try { title=await getTitle(payload.url,payload) }
     catch (error) {
+      if (owner!==library.profile()) throw Error('Das Profil hat sich geändert.')
       const ref=decodeTitle(payload.url)
       if (payload.reportIssues && ref && error.code) {
         const saved=library.profile().lists.map(list=>list.items[payload.url]).find(Boolean) ||
@@ -671,6 +727,7 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
       }
       throw error
     }
+    if (owner!==library.profile()) throw Error('Das Profil hat sich geändert.')
     applyProgress(title.episodes.map(entry=>sync.remoteProgress(entry.id)).filter(Boolean))
     return title
   }
@@ -742,7 +799,9 @@ function createWindow() {
       if (!win.isDestroyed()) win.close()
     })
   })
-  win.loadFile(path.join(__dirname,'index.html')).catch(console.error)
+  const options = firstWindow && process.platform === 'darwin' ? {query:{intro:'1'}} : {}
+  firstWindow = false
+  win.loadFile(path.join(__dirname,'index.html'), options).catch(console.error)
 }
 app.on('second-instance', () => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.focus() } })
 app.whenReady().then(() => {
@@ -761,7 +820,7 @@ app.whenReady().then(() => {
   })
   library = deviceLibrary = openLibrary(folder)
   media = deviceMedia = openMedia(folder)
-  catalog = deviceCatalog = openCatalog(folder,catalogOptions)
+  catalog = deviceCatalog = openDesktopCatalog(folder,deviceLibrary)
   audio = deviceLibrary.audio()
   let config
   try { config=JSON.parse(fs.readFileSync(path.join(__dirname,'supabase.json'),'utf8')) } catch {}

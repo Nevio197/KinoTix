@@ -2,13 +2,17 @@
 
 Desktop-Videoplayer für Windows x64 und macOS. Unter **Hinzufügen** kannst du eine Webadresse prüfen oder eine Datei auswählen. KinoTix erkennt unterstützte Videolinks, [Medienlisten](examples/medienliste.json) und [Kataloge](docs/KATALOGE.md). Die Mediathek ist auch im Gastmodus verfügbar.
 
-**[KinoTix für Windows herunterladen](https://github.com/Nevio197/KinoTix/releases/latest)**. Installiere den GitHub-Build einmal, um automatische Updates einzuschalten. Für macOS stehen der native Gerätetest und das signierte Release aus.
+**KinoTix 0.4.10 herunterladen** · [Windows x64 (EXE)](https://github.com/Nevio197/KinoTix/releases/download/v0.4.10/KinoTix-0.4.10-Windows-x64-Setup.exe) · [Mac mit Apple Silicon oder Intel (DMG)](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.4.10/KinoTix-0.4.10-macOS-universal.dmg)
+
+Version 0.4.10 behebt einen Fehler, bei dem der Player nach einer Weiterleitung nicht startete. In der Suche erkennt KinoTix bekannte Serien anhand ihrer Titel-ID im aktiven Profil.
+
+Mit aktivierten Updates wählst du **Einstellungen → Software-Updates → Jetzt prüfen**. Sobald das Update bereit ist, wähle **Installieren und beenden** und öffne KinoTix bei Bedarf erneut. Bei einer Ausgabe ohne Update-Kanal installierst du einmal das passende Paket oben. Die Mac-App ist ad hoc signiert und von Apple nicht notarisiert. Beim ersten Start kann macOS eine Warnung anzeigen.
 
 Auf der Startseite zeigt **Weiterschauen** den Fortschritt und die Restlaufzeit. Der Player bietet eine Bildvorschau und Zeitmarken auf der Zeitleiste, Lautstärke, Bild-in-Bild, Schlaftimer und Vollbild. Bei verfügbaren Alternativen kann KinoTix nach einem Wiedergabefehler die Quelle wechseln. Tonspurwahl, Qualität und nächste Folge erscheinen bei passenden Medien. [Zeitmarken für Intro und Abspann](docs/ZEITMARKEN.md)
 
 Bei Problemen mit der Namensauflösung versucht KinoTix automatisch einen zweiten Zugriff über verschlüsseltes DNS. Unter **Einstellungen → Verbindung** kannst du den Modus ändern. [Quellen und Verbindung](docs/KATALOGE.md)
 
-Katalogimport, Wiedergabe, Quellenwechsel, Zeitleistenvorschau und Tonspurwahl sind auf Windows geprüft. Google-Anmeldung und die Verbindung zum Supabase-Projekt wurden auf Windows live getestet. Der [MacBook-Auftrag](docs/MAC-AUFTRAG.md) beschreibt die ausstehenden Mac- und geräteübergreifenden Tests.
+Katalogimport, Wiedergabe, Quellenwechsel, Zeitleistenvorschau und Tonspurwahl sind auf Windows geprüft. Google-Anmeldung und die Verbindung zum Supabase-Projekt wurden auf Windows live getestet. Der [Testbericht](docs/MAC-AUFTRAG.md) beschreibt die Prüfungen unter macOS und Windows und die noch offenen Tests.
 
 ## Ohne Konto oder mit Google
 
@@ -44,12 +48,12 @@ Auf dem Mac den letzten Befehl durch `npm run mac --prefix windows` ersetzen. In
 
 ## Updates und öffentliche Releases
 
-Der GitHub-Build prüft beim Start auf neue stabile Releases. Der Updater lädt im Hintergrund und installiert beim regulären Beenden. Danach reicht es, KinoTix wieder zu öffnen.
+Die GitHub-Ausgaben prüfen beim Start auf neue Versionen. Der Updater lädt im Hintergrund und installiert beim regulären Beenden. Windows verwendet das neueste stabile Release mit dem Tag `vX.Y.Z`. Die Mac-Ausgabe sucht separat nach dem höchsten veröffentlichten Tag `mac-vX.Y.Z`. GitHub führt die Mac-Pakete als Pre-Release, damit die Windows-Ausgabe weiterhin das richtige Paket erhält.
 
 Der Release-Workflow baut bei Tags `vX.Y.Z`, die zu `app/package.json` passen, zunächst den Windows-Installer und dessen Update-Dateien. Der Windows-Updater vertraut dem im Build hinterlegten Ed25519-Schlüssel. Er prüft die Signatur des Manifests und anschließend Größe und SHA-256 des Installers. Der Installer verwendet weiterhin die üblichen Windows-Installationsregeln.
 
 Hinterlege im öffentlichen KinoTix-Repository die Actions-Variablen `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` und `KINOTIX_WINDOWS_UPDATE_PUBLIC_KEY`. Der öffentliche Schlüssel wird als Base64-kodierter DER-Schlüssel (SPKI) gespeichert. Hinterlege den passenden privaten PEM-Schlüssel Base64-kodiert als Actions-Secret `KINOTIX_WINDOWS_UPDATE_PRIVATE_KEY`. Behalte denselben Schlüssel für Folgeversionen, damit bereits installierte Builds neue Releases erkennen. Die optionalen Secrets `WINDOWS_CSC_LINK`, `WINDOWS_CSC_PASSWORD` und die Variable `KINOTIX_WINDOWS_PUBLISHER` konfigurieren zusätzlich eine Windows-Authenticode-Signatur.
 
-Sobald der Mac-Build und seine Updates geprüft sind, setze zusätzlich `KINOTIX_MAC_RELEASE_ENABLED=true` und hinterlege `APPLE_TEAM_ID` als Actions-Variable. Ergänze die Secrets `MAC_CSC_LINK`, `MAC_CSC_PASSWORD`, `APPLE_ID` und `APPLE_APP_SPECIFIC_PASSWORD`. Ab der ersten macOS-Veröffentlichung müssen neue stabile Releases beide Plattformen samt Update-Dateien enthalten, weil beide Apps dasselbe aktuelle GitHub-Release lesen. Der Mac verwendet Developer ID und Apple-Notarisierung. [Electron-Builder zu Auto-Updates](https://www.electron.build/v26/docs/features/auto-update/)
+Für den separaten Mac-Kanal enthält die lokale Datei `app/mac-update.json` die Felder `repository` und `publicKey` mit dem Repository-Namen und dem öffentlichen Ed25519-Schlüssel im gleichen Format. Baue mit `npm run mac:github --prefix windows` und signiere das Manifest mit `node scripts/sign-mac-release.cjs <ZIP-Datei> <privater-PEM-Schlüssel>`. Der private Schlüssel bleibt außerhalb des Projekts. Das Mac-Release enthält DMG, ZIP, `kinotix-macos-universal.json` und `kinotix-macos-universal.json.sig`. Der Updater prüft die Signatur, Größe und SHA-256 der ZIP-Datei sowie die entpackte App vor der Installation. Die Signatur des Manifests ersetzt keine Apple-Notarisierung.
 
 Lokale Builds ohne Update-Konfiguration haben keinen Update-Kanal. Installiere für automatische Updates einmal den dafür konfigurierten GitHub-Build. Teste den Wechsel zwischen zwei Versionen pro Plattform.

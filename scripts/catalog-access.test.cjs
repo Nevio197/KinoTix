@@ -16,6 +16,24 @@ function setup(t, options = {}) {
   return openCatalog(dir,{detectBlock:()=>false,...options})
 }
 
+test('searching one fallback catalog never contacts the primary or a removed catalog',async t=>{
+  const hosts=new Set()
+  const catalog=setup(t,{fetcher:async address=>{
+    hosts.add(new URL(address).hostname)
+    return new Response(null,{status:403,headers:{'cf-mitigated':'challenge'}})
+  }})
+  const alternative={...fixture,id:'alternative',origin:'https://other.example.org',index:'https://other.example.org/list.xml'}
+  catalog.importSource(fixture)
+  catalog.importSource(alternative)
+  const result=await catalog.searchResults('Beispiel',alternative.id)
+  assert.deepEqual([...hosts],['other.example.org'])
+  assert.deepEqual([...new Set(result.issues.map(issue=>issue.id))],[alternative.id])
+  hosts.clear()
+  catalog.remove(alternative.id)
+  assert.deepEqual(await catalog.searchResults('Beispiel',alternative.id),{items:[],issues:[]})
+  assert.equal(hosts.size,0)
+})
+
 test('explicit device import can replace a newer removal exactly once',t=>{
   const device=setup(t), account=setup(t)
   const original=device.importSource(fixture)
@@ -126,6 +144,38 @@ test('a denied static catalog read never starts a renderer or a secondary reques
   assert.equal(reads,1)
 })
 
+test('playback reports the actual player failure and can retry a permitted redirect',async t=>{
+  const ref=titleID(fixture.id,'/series/example')
+  const player='https://player.example.org/episode'
+  const video='https://video.example.org/file.mp4'
+  let destination='https://other.example.org/video'
+  const calls=[]
+  const catalog=setup(t,{
+    makeParser:()=>({
+      async loadURL(){}, isDestroyed:()=>false, close(){},
+      async executeJavaScriptInIsolatedWorld(){
+        return {ready:true,title:'Example',episodes:[{season:3,episode:7,sources:[player]}]}
+      }
+    }),
+    makeView:()=>assert.fail('unexpected navigation'),
+    fetcher:async url=>{
+      calls.push(url)
+      if (url===player) return destination ? new Response(null,{status:301,headers:{location:destination}}) :
+        new Response(null,{status:403,headers:{'cf-mitigated':'challenge'}})
+      if (url===video) return new Response('media',{headers:{'content-type':'video/mp4'}})
+      return new Response('<html/>',{headers:{'content-type':'text/html'}})
+    },
+  })
+  catalog.importSource(fixture)
+  await assert.rejects(catalog.playback(ref,3,7),{code:'redirect',message:/Weiterleitung/})
+  destination=null
+  await assert.rejects(catalog.playback(ref,3,7),{code:'browser-check',message:/Videoquelle/})
+  destination=video
+  const {episode}=await catalog.playback(ref,3,7)
+  assert.equal(episode.sources[0].variants[0].url,video)
+  assert.deepEqual(calls,[fixture.origin+'/series/example',player,player,player,video])
+})
+
 test('ranked index, pagination and device previews survive an outage without keeping removed catalogs',async t=>{
   const folder=fs.mkdtempSync(path.join(os.tmpdir(),'kinotix-shelves-'))
   t.after(()=>fs.rmSync(folder,{recursive:true,force:true}))
@@ -152,8 +202,113 @@ test('ranked index, pagination and device previews survive an outage without kee
   const reopened=openCatalog(folder,options)
   const [shelf]=await reopened.home()
   assert.equal(shelf.issueCode,'browser-check')
+  assert.equal(shelf.previewKind,'saved')
   assert.equal(shelf.items[0].title,'Katalogfilm')
   assert.ok(shelf.savedAt>0)
+  const offlineSearch=await reopened.searchResults('katalogfilm')
+  assert.deepEqual(offlineSearch.items.map(row=>row.title),['Katalogfilm'])
+  assert.equal(offlineSearch.items[0].skipCoverLookup,true)
+  const partial=await reopened.browse(fixture.id,1)
+  assert.equal(partial.issueCode,'browser-check')
+  assert.deepEqual(partial.items.map(row=>row.title),['Katalogfilm'])
   reopened.remove(fixture.id)
   assert.deepEqual(openCatalog(folder,options).shelfRows(),[])
+})
+
+test('home previews an independent index during an outage and recovers the live listing on retry',async t=>{
+  const source={...fixture,catalogHosts:['index.example.org'],index:'https://index.example.org/titles.xml'}
+  let online=false
+  const calls=[]
+  const paths=['/','/datenschutz','/series/page/2/','/films/foto.jpg','/films/anmeldung?user=123',
+    '/movies/42-erster-film.html','/movies/42-erster-film.html','/series/zweite-serie',
+    ...Array.from({length:40},(_,i)=>'/film/film-'+i)]
+  const catalog=setup(t,{
+    makeParser:()=>({
+      async loadURL(){}, isDestroyed:()=>false, close(){},
+      async executeJavaScriptInIsolatedWorld(){return {ready:true,items:[{title:'Heute neu',url:source.origin+'/film/heute'}]}}
+    }),
+    makeView:()=>assert.fail('unexpected navigation'),
+    fetcher:async url=>{
+      calls.push(url)
+      if (url===source.index) return new Response('<urlset>'+paths.map(path=>'<url><loc>'+source.origin+path+'</loc></url>').join('')+'</urlset>')
+      assert.equal(url,source.origin+'/')
+      return online ? new Response('<html/>',{headers:{'content-type':'text/html'}}) :
+        new Response(null,{status:403,headers:{'cf-mitigated':'challenge'}})
+    }
+  })
+  catalog.importSource(source)
+  const [preview]=await catalog.home()
+  assert.equal(preview.issueCode,'browser-check')
+  assert.equal(preview.previewKind,'index')
+  assert.equal(preview.savedAt,undefined)
+  assert.equal(preview.items.length,24)
+  assert.equal(new Set(preview.items.map(item=>item.url)).size,24)
+  assert.deepEqual(preview.items.slice(0,2).map(item=>item.title),['Erster film','Zweite serie'])
+  assert.equal(await catalog.cover(preview.items[0].url),'')
+  assert.equal(catalog.shelfRows()[0].items.length,0)
+  assert.deepEqual(calls,[source.origin+'/',source.index])
+  const results=await catalog.searchResults('erster film')
+  assert.equal(results.items.length,1)
+  assert.equal(results.items[0].skipCoverLookup,true)
+  online=true
+  const [live]=await catalog.home()
+  assert.equal(live.issue,undefined)
+  assert.equal(live.previewKind,undefined)
+  assert.deepEqual(live.items.map(item=>item.title),['Heute neu'])
+  assert.equal(catalog.shelfRows()[0].items[0].title,'Heute neu')
+})
+
+test('with both sources unavailable only visible titles from the current profile and source are offered',async t=>{
+  const source={...fixture,catalogHosts:['index.example.org'],index:'https://index.example.org/index.xml'}
+  const item=(name,id=source.id)=>({title:name,url:titleID(id,'/film/'+encodeURIComponent(name))})
+  let profile=[item('Gespeichert'),item('Gespeichert'),{...item('Versteckt'),hidden:true},
+    item('Anderer Katalog','anderer'),{title:'Datei',url:'file:///test.mp4'}]
+  const catalog=setup(t,{knownTitles:()=>profile,makeParser:()=>assert.fail('unexpected parsing'),
+    fetcher:async()=>new Response(null,{status:403,headers:{'cf-mitigated':'challenge'}})})
+  catalog.importSource(source)
+  for (const row of [catalog.shelfRows()[0],(await catalog.home())[0],await catalog.browse(source.id,1)]) {
+    assert.equal(row.previewKind,'library')
+    assert.deepEqual(row.items.map(item=>item.title),['Gespeichert'])
+    assert.equal(row.items[0].skipCoverLookup,true)
+  }
+  assert.equal((await catalog.searchResults('Gespeichert')).items[0].previewKind,'library')
+  profile=[item('Neues Profil')]
+  assert.deepEqual((await catalog.browse(source.id,1)).items.map(row=>row.title),['Neues Profil'])
+  assert.equal((await catalog.searchResults('Gespeichert')).items.length,0)
+})
+
+test('known series keep their profile title in search and browse without personalizing shared caches',async t=>{
+  const pathname='/watch/17-example-stream.html'
+  const url=titleID(fixture.id,pathname)
+  const series={url,title:'Example (2022)',isSeries:true,episodes:{'2:3':{time:43}}}
+  let profile=[series,{...series,url:titleID(fixture.id,'/hidden'),hidden:true}]
+  const catalog=setup(t,{
+    knownTitles:()=>profile,
+    makeParser:()=>({
+      async loadURL(){}, isDestroyed:()=>false, close(){},
+      async executeJavaScriptInIsolatedWorld(){
+        return {ready:true,items:[{title:'Other',url:fixture.origin+'/film/other'}]}
+      },
+    }),
+    fetcher:async address=>address===fixture.index ?
+      new Response('<urlset><url><loc>'+fixture.origin+pathname+'</loc></url></urlset>') :
+      new Response('<html/>',{headers:{'content-type':'text/html'}}),
+  })
+  catalog.importSource(fixture)
+  const search=async()=> (await catalog.searchResults('Example')).items[0]
+  const browse=async()=> (await catalog.browse(fixture.id,1)).items.find(item=>item.url===url)
+  for (const item of [await search(),await browse(),catalog.localSearchRows().find(row=>row.url===url)]) {
+    assert.equal(item.title,series.title)
+    assert.equal(item.isSeries,true)
+    assert.equal(item.episodes,undefined)
+  }
+  assert.equal(catalog.localSearchRows().length,2)
+  assert.equal((await catalog.searchResults('Example',fixture.id)).items[0].title,'Example stream')
+  profile=[]
+  assert.equal((await browse()).title,'Example stream')
+  assert.equal((await search()).title,'Example stream')
+  assert.equal(catalog.localSearchRows().length,1)
+  catalog.remove(fixture.id)
+  profile=[series]
+  assert.deepEqual(catalog.localSearchRows(),[])
 })

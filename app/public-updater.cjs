@@ -4,6 +4,19 @@ const { createWindowsUpdater } = require('./windows-updater.cjs')
 const { updateConfig } = require('./windows-update-format.cjs')
 
 function createUpdater({app,notify}) {
+  const macConfig = path.join(__dirname,'mac-update.json')
+  if (process.platform === 'darwin' && app.isPackaged && fs.existsSync(macConfig)) {
+    try {
+      const { createMacUpdater } = require('./mac-updater.cjs')
+      const { updateConfig: macUpdateConfig } = require('./mac-update-format.cjs')
+      const config = macUpdateConfig(JSON.parse(fs.readFileSync(macConfig,'utf8')))
+      return createMacUpdater({app,notify,config})
+    } catch {
+      console.warn('KinoTix-Mac-Update: Die Vertrauenskonfiguration ist ungültig.')
+      const state = {current:app.getVersion(),phase:'unconfigured'}
+      return {state:()=>state,start(){},check:async()=>state,install:()=>false}
+    }
+  }
   const windowsConfig = path.join(__dirname,'windows-update.json')
   let customConfigured = false
   if (process.platform === 'win32' && process.arch === 'x64' && app.isPackaged && fs.existsSync(windowsConfig)) {

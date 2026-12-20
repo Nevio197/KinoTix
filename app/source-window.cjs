@@ -38,14 +38,27 @@ function openSourceWindow(parent,address,saveBookmark) {
       void dialog.showMessageBox(view,{type:'info',message:error.message})
     }
   }
-  const menu=Menu.buildFromTemplate([{label:'Navigation',submenu:[
+  const mac = process.platform === 'darwin'
+  const menu=Menu.buildFromTemplate([...(mac ? [{role:'appMenu'}, {role:'editMenu'}] : []),{label:'Navigation',submenu:[
     {label:'Zurück',click:()=>{if (history.canGoBack()) history.goBack()}},
     {label:'Vorwärts',click:()=>{if (history.canGoForward()) history.goForward()}},
     {label:'Katalog-Startseite',click:()=>{void view.loadURL(origin).catch(()=>{})}},
     {label:'Neu laden',role:'reload'},
     {label:'Zur Mediathek',role:'close'}
   ]},{label:'Merkliste',submenu:[{id:'bookmark',label:'Aktuellen Titel merken',accelerator:'CmdOrCtrl+D',enabled:false,click:bookmark}]}])
-  view.setMenu(menu)
+  if (mac) {
+    const previous = Menu.getApplicationMenu()
+    const restore = () => {
+      if (Menu.getApplicationMenu() === menu) Menu.setApplicationMenu(previous)
+    }
+    view.on('focus', () => Menu.setApplicationMenu(menu))
+    view.on('blur', restore)
+    view.once('closed', restore)
+    if (view.isFocused()) Menu.setApplicationMenu(menu)
+  } else {
+    view.setMenu(menu)
+    view.setMenuBarVisibility(true)
+  }
   view.webContents.on('did-start-navigation',(_event,details,_inPlace,mainFrame)=>{
     if (!(typeof details==='string'?mainFrame:details.isMainFrame)) return
     loaded=''
@@ -59,7 +72,6 @@ function openSourceWindow(parent,address,saveBookmark) {
     loaded=page.href
     menu.getMenuItemById('bookmark').enabled=true
   })
-  view.setMenuBarVisibility(true)
   view.on('page-title-updated',event=>event.preventDefault())
   // A title link may request another tab. Keep same-site GET links in this window.
   view.webContents.setWindowOpenHandler(({url,postBody})=>{

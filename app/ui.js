@@ -86,7 +86,7 @@ function art(item) {
   const container = make('span', '', 'card-art')
   const missing=()=>{
     container.replaceChildren(icon('play'))
-    if (item.url?.startsWith('catalog:')) {
+    if (!item.skipCoverLookup && item.url?.startsWith('catalog:')) {
       coverItems.set(container,item)
       visibleCovers.observe(container)
     }
@@ -233,14 +233,28 @@ function notice(title, description, retry) {
   }
   return block
 }
+function catalogPageButtons(id,title) {
+  const buttons=document.createDocumentFragment()
+  const location={id,title}
+  buttons.append(action('Quellseite in KinoTix ansehen',()=>request('catalog-show-site',location)))
+  if (platform==='darwin') buttons.append(action('Im Standardbrowser öffnen',()=>request('catalog-open-browser',location)))
+  if (platform==='darwin' && title) {
+    const more=make('details','','source-page-options')
+    const links=make('div','','actions')
+    links.append(buttons)
+    more.append(make('summary','Quellseite öffnen'),links)
+    return more
+  }
+  return buttons
+}
 function catalogNotice(source,retry,titleRef) {
   const block=notice(source.name,source.issue,retry)
   const buttons=block.querySelector('.actions')
-  if (source.issueCode==='browser-check') {
-    buttons.append(action('Quellseite in KinoTix ansehen',()=>request('catalog-show-site',{id:source.id,title:titleRef})))
-  } else if (['dns','dns-blocked'].includes(source.issueCode)) {
+  const showPage=platform==='darwin' || source.issueCode==='browser-check'
+  if (showPage) buttons.append(catalogPageButtons(source.id,titleRef))
+  if (['dns','dns-blocked'].includes(source.issueCode)) {
     buttons.append(action('Verbindungseinstellungen',showNetworkSettings))
-  } else buttons.append(action('Andere Quelle hinzufügen',openImport))
+  } else if (!showPage) buttons.append(action('Andere Quelle hinzufügen',openImport))
   if (source.hasIndex && !source.items?.length && !titleRef) buttons.append(action('Titelverzeichnis ansehen',()=>showCatalog(source.id,1)))
   return block
 }
@@ -277,7 +291,7 @@ async function showHome(newPage = 1) {
   const id = reset('home')
   returnTo = () => showHome()
   page = newPage
-  const remote = request('catalog-home').catch(()=>[])
+  const remote = request('catalog-home').then(sources=>({sources}),error=>({sources:[],error}))
   const saved = request('catalog-saved').catch(()=>[])
   const own = request('home',{page}).then(items=>({items}),error=>({items:[],error}))
   const catalogState = request('catalog-state').catch(()=>({sources:[]}))
@@ -313,11 +327,15 @@ async function showHome(newPage = 1) {
   const shelves=make('div')
   for (const source of previews) if (source.items.length) shelves.append(sourceShelf(source))
   main.append(shelves)
-  const sources = await remote
+  const {sources,error} = await remote
   if (id!==viewId) return
   loading.remove()
+  if (platform==='darwin' && error) {
+    catalog.append(notice('Kataloge konnten nicht geladen werden',cleanError(error),()=>showHome(page)))
+    return
+  }
   shelves.replaceChildren()
-  const firstTitle = sources.find(source=>source.items.length)?.items[0]
+  const firstTitle = sources.find(source=>source.items.length && (platform!=='darwin' || !source.previewKind))?.items[0]
   if (!resume && !local.items.length && firstTitle) main.prepend(feature(firstTitle))
   for (const source of sources) {
     if (source.items.length) shelves.append(sourceShelf(source))
@@ -332,8 +350,17 @@ function sourceShelf(source) {
   heading.replaceWith(header)
   header.append(heading)
   if (source.hasIndex) header.append(action('Alle Titel',()=>showCatalog(source.id,1)))
-  if (source.savedAt) header.after(make('p','Zuletzt geladen am '+new Date(source.savedAt).toLocaleString('de-DE'),'shelf-note'))
+  const caption=platform==='darwin' && previewCaption(source)
+  if (caption) header.after(make('p',caption,'shelf-note'))
+  else if (source.savedAt) header.after(make('p','Zuletzt geladen am '+new Date(source.savedAt).toLocaleString('de-DE'),'shelf-note'))
   return section
+}
+function previewCaption(source) {
+  if (source.previewKind==='library') return 'Aus deiner Mediathek · Titel aus deinen Merklisten und deinem Verlauf.'
+  if (source.previewKind==='index') return 'Titel aus dem Verzeichnis. Die aktuelle Katalogseite ist nicht erreichbar.'
+  if (source.previewKind==='saved') return source.savedAt
+    ? 'Gespeicherte Vorschau vom '+new Date(source.savedAt).toLocaleString('de-DE') : 'Gespeicherte Katalogvorschau.'
+  return ''
 }
 async function showCatalog(source,page) {
   const id=reset('home')
@@ -347,8 +374,18 @@ async function showCatalog(source,page) {
     paging.append(make('span',data.total+' Titel · Seite '+data.page+' von '+data.pages,'shelf-note'))
     if (data.page<data.pages) paging.append(action('Nächste Seite',()=>showCatalog(source,data.page+1)))
     main.replaceChildren(action('← Startseite',()=>showHome(),'detail-bar'),paging,group(data.name,data.items,item=>openTitle(item)))
+    if (platform==='darwin' && data.issue) {
+      const preview=previewCaption(data) || (data.items.length && data.items.every(item=>item.skipCoverLookup)
+        ? 'Die angezeigten Titel stammen aus dem Verzeichnis oder einer gespeicherten Vorschau.' : '')
+      const issue=[preview,data.issue].filter(Boolean).join(' ')
+      const message=catalogNotice({...data,id:source,issue},()=>showCatalog(source,page))
+      paging.after(message)
+    }
   } catch(error) {
-    if (id===viewId) main.replaceChildren(action('← Startseite',()=>showHome(),'detail-bar'),notice('Titelverzeichnis konnte nicht geladen werden',cleanError(error),()=>showCatalog(source,page)))
+    if (id!==viewId) return
+    const failure=notice('Titelverzeichnis konnte nicht geladen werden',cleanError(error),()=>showCatalog(source,page))
+    if (platform==='darwin') failure.querySelector('.actions').append(catalogPageButtons(source))
+    main.replaceChildren(action('← Startseite',()=>showHome(),'detail-bar'),failure)
   }
 }
 function cleanError(error) { return (error?.message || 'Unbekannter Fehler.').replace(/^Error invoking remote method '[^']+': Error: /, '') }
@@ -370,16 +407,25 @@ async function showSearch(value) {
   main.append(results)
   const remote=request('search',{query:value,reportIssues:true})
   const label=value ? 'Ergebnisse für „'+value+'“' : 'Suchergebnisse'
+  const showMatches=items=>{
+    const matches=group(label,items,item=>openTitle(item))
+    if (platform==='darwin' && items.some(item=>item.skipCoverLookup)) {
+      const caption=items.every(item=>item.previewKind==='library')
+        ? previewCaption(items[0]) : 'Die Suche enthält auch bereits gespeicherte Titel oder Treffer aus dem Titelverzeichnis.'
+      matches.querySelector('h2').after(make('p',caption,'shelf-note'))
+    }
+    results.replaceChildren(matches)
+  }
   let finished=false
   void request('search-local',{query:value}).then(items=>{
-    if (!finished && id===viewId && items.length) results.replaceChildren(group(label,items,item=>openTitle(item)))
+    if (!finished && id===viewId && items.length) showMatches(items)
   }).catch(()=>{})
   try {
     const {items,issues} = await remote
     finished=true
     if (id !== viewId) return
     results.replaceChildren()
-    if (items.length) results.append(group(label,items,item => openTitle(item)))
+    if (items.length) showMatches(items)
     for (const source of issues) results.append(catalogNotice(source,()=>showSearch(value)))
     if (!items.length && !issues.length) results.append(notice('Keine Treffer', 'Suche nach einem Titel in deiner Medienbibliothek.'))
   } catch (e) {
@@ -442,7 +488,9 @@ async function showAppSettings() {
   updateView = state => {
     const messages={unconfigured:'Für automatische Updates installiere die GitHub-Ausgabe von KinoTix.',idle:'Sucht beim Start auf GitHub nach Updates.',
       checking:'Updates werden geprüft …',current:'KinoTix ist aktuell.',downloading:'Update '+(state.available||'')+' wird geladen · '+(state.percent??0)+' %',
-      ready:'Version '+state.available+' ist bereit und wird beim Beenden installiert.',error:'Das Update konnte gerade nicht geladen werden.'}
+      ready:'Version '+state.available+' ist bereit und wird beim Beenden installiert.',
+      unpublished:'Auf GitHub wurde noch keine Mac-Version für automatische Updates veröffentlicht.',
+      error:state.message || 'Das Update konnte gerade nicht geladen werden.'}
     report.textContent='Version '+state.current+' · '+(messages[state.phase] || '')
     progress.hidden = state.phase !== 'downloading'
     progress.value = state.percent ?? 0
@@ -675,13 +723,30 @@ async function showLists(selected = 'default') {
   }))))
   main.append(tools,items.length ? group(list.name,items,item => openTitle(item)) : notice('Die Liste ist leer','Öffne einen Film oder eine Serie und wähle „Merken“.'))
 }
+function titleRequest(item) {
+  const {url,title,isSeries,year,imdb}=item
+  return platform==='darwin' && url.startsWith('catalog:') ? {url,title,isSeries,year,imdb} : {url}
+}
+function savedEpisode(record) {
+  if (!progressFor(record)) return null
+  const [season,episode]=record.last.split(':').map(Number)
+  return Number.isInteger(season) && season>0 && Number.isInteger(episode) && episode>0 ? {season,episode} : null
+}
 async function openTitle(item, resume = false) {
   const id = reset()
   const goBack = returnTo
+  const known=history.find(entry=>entry.url===item.url)
+  const identity={...known,...item}
+  const saved=savedEpisode(known) || savedEpisode(item)
+  if (resume && platform==='darwin' && item.url.startsWith('catalog:') && saved) {
+    detail=identity
+    return play(saved)
+  }
   main.append(action('← Zurück', goBack, 'detail-bar'), notice('Titel wird geladen', item.title || 'Verbindung zu KinoTix wird aufgebaut.'))
   try {
-    const [data, records] = await Promise.all([request('title', {url:item.url,reportIssues:true}), request('history')])
+    const [data, records] = await Promise.all([request('title', {...titleRequest(identity),...saved,reportIssues:true}), request('history')])
     if (id !== viewId) return
+    history = records
     if (data.issue) {
       main.replaceChildren(action('← Zurück',goBack,'detail-bar'))
       if (data.saved) {
@@ -691,16 +756,22 @@ async function openTitle(item, resume = false) {
         info.append(make('h1',data.saved.title,'hero-title'),make('p','Gespeicherter Titel','hero-meta'))
         if (data.saved.description) info.append(make('p',data.saved.description,'lead'))
         const controls=make('div','','actions')
-        controls.append(action('Auf der Quellseite ansehen',()=>request('catalog-show-site',{id:data.id,title:item.url}),'primary'))
+        const position=savedEpisode(records.find(entry=>entry.url===item.url))
+        if (platform==='darwin' && position) controls.append(iconAction('play','Fortsetzen',()=>{
+          detail={...identity,...data.saved}
+          return play(position)
+        },'primary'))
+        if (platform!=='darwin') controls.append(catalogPageButtons(data.id,item.url))
         if (library?.lists.some(list=>list.items[item.url])) controls.append(action('Listen bearbeiten',()=>chooseLists(data.saved)))
         info.append(controls)
         hero.append(info)
-        main.append(hero,notice('Aktuelle Titeldaten fehlen',data.issue,()=>openTitle(item,resume)))
+        const failure=notice('Aktuelle Titeldaten fehlen',data.issue,()=>openTitle(item,resume))
+        if (platform==='darwin') failure.querySelector('.actions').append(catalogPageButtons(data.id,item.url))
+        main.append(hero,failure)
       } else main.append(catalogNotice({...data,name:item.title || 'Titel konnte nicht geladen werden'},()=>openTitle(item,resume),item.url))
       return
     }
     detail = data
-    history = records
     void request('news-seen',{url:data.url}).catch(()=>{})
     const record = records.find(entry => entry.url === data.url)
     const previous = record && data.episodes.findIndex(ep => key(ep) === record.last)
@@ -711,18 +782,19 @@ async function openTitle(item, resume = false) {
     heroArtwork(hero,data)
     const info = make('div','','hero-content')
     info.append(make('h1', data.title,'hero-title'))
-    const meta = [data.isSeries ? 'Serie' : 'Film',data.year && !data.title.includes(String(data.year)) ? data.year : ''].filter(Boolean).join(' · ')
+    const meta = [data.isSeries ? 'Serie' : 'Film',data.year && !data.title.includes(String(data.year)) ? data.year : '',
+      data.playbackProvider && 'Über '+data.playbackProvider].filter(Boolean).join(' · ')
     info.append(make('p',meta,'hero-meta'))
     if (data.description) info.append(make('p', data.description,'lead'))
     const controls = make('div', '', 'actions')
     if (next) {
       const label = data.isSeries ? 'Staffel ' + next.season + ' · Folge ' + next.episode : 'Abspielen'
       controls.append(iconAction('play',label,() => play(next),'primary'))
-      if (platform==='win32') controls.append(tvButton(data,next))
+      controls.append(tvButton(data,next))
     }
     controls.append(action('Merken',() => chooseLists(data)))
     if (data.url.startsWith('media:') && !data.accountLink) controls.append(action('Aus Mediathek entfernen',()=>{
-      dialog('Titel entfernen',make('p','„'+data.title+'“ aus der Mediathek auf diesem PC entfernen? Videodateien bleiben auf der Festplatte.'),
+      dialog('Titel entfernen',make('p','„'+data.title+'“ aus der Mediathek auf diesem Gerät entfernen? Videodateien bleiben auf der Festplatte.'),
         action('Entfernen',async()=>{await request('media-remove-local',{id:data.url}); settings.close(); await showHome()}),
         action('Abbrechen',()=>settings.close()))
     }))
@@ -740,10 +812,16 @@ async function openTitle(item, resume = false) {
     hero.append(info)
     main.replaceChildren(iconAction('back','Zurück',goBack,'detail-bar'), hero)
     if (data.isSeries && next) main.append(episodeSection(data, record, next.season))
-    if (!next) main.append(notice('Keine Quelle verfügbar', 'KinoTix hat für diesen Titel gerade keinen Player geliefert.'))
+    if (!next) {
+      main.append(notice('Keine Quelle verfügbar', 'KinoTix hat für diesen Titel gerade keinen Player geliefert.'))
+      if (platform==='darwin' && data.url.startsWith('catalog:')) controls.append(catalogPageButtons(data.url.split(':')[1],data.url))
+    }
     if (resume && next) play(next)
   } catch (e) {
-    if (id === viewId) main.replaceChildren(action('← Zurück', goBack, 'detail-bar'), notice('Titel konnte nicht geladen werden', cleanError(e), () => openTitle(item, resume)))
+    if (id!==viewId) return
+    const failure=notice('Titel konnte nicht geladen werden',cleanError(e),()=>openTitle(item,resume))
+    if (platform==='darwin' && item.url?.startsWith('catalog:')) failure.querySelector('.actions').append(catalogPageButtons(item.url.split(':')[1],item.url))
+    main.replaceChildren(action('← Zurück',goBack,'detail-bar'),failure)
   }
 }
 function key(episode) { return episode.season + ':' + episode.episode }
@@ -762,7 +840,7 @@ function tvButton(title,episode) {
           for (const button of body.querySelectorAll('button')) button.disabled=true
           report.textContent='Wiedergabe wird angefordert …'
           try {
-            const result=await request('tv-play',{url:title.url,season:episode.season,episode:episode.episode,target:device.id})
+            const result=await request('tv-play',{...titleRequest(title),season:episode.season,episode:episode.episode,target:device.id})
             report.textContent=result.name+' hat den Wiedergabebefehl angenommen.'+(result.resumed?' Die gespeicherte Position wurde übernommen.':'')
           } catch(error) { report.textContent=cleanError(error) }
           finally { for (const button of body.querySelectorAll('button')) button.disabled=false }
@@ -795,7 +873,7 @@ function episodeSection(data, record, initialSeason) {
       })
       mark.setAttribute('aria-label',(watched?.finished ? 'Als ungesehen markieren' : 'Als gesehen markieren')+' – Folge '+ep.episode)
       row.append(action(title,()=>play(ep)),mark)
-      if (platform==='win32') row.append(tvButton(data,ep))
+      row.append(tvButton(data,ep))
       list.append(row)
     }
   }
@@ -832,9 +910,17 @@ async function play(episode) {
   })
   observePlayer.observe(screen)
   try {
-    return await request('play',{url:detail.url,season:episode.season,episode:episode.episode,bounds:bounds(screen)})
+    return await request('play',{...titleRequest(detail),season:episode.season,episode:episode.episode,bounds:bounds(screen)})
   } catch (error) {
-    if (active===context) report.textContent=cleanError(error)
+    if (active===context) {
+      if (platform==='darwin') {
+        reset()
+        const heading=detail.url.startsWith('catalog:') ? 'Keine abspielbare Quelle gefunden' : 'Video konnte nicht gestartet werden'
+        const failure=notice(heading,cleanError(error),()=>play(episode))
+        if (detail.url.startsWith('catalog:')) failure.querySelector('.actions').append(catalogPageButtons(detail.url.split(':')[1],detail.url))
+        main.append(action('← Zurück',()=>openTitle(detail),'detail-bar'),failure)
+      } else report.textContent=cleanError(error)
+    }
     return false
   }
 }
@@ -973,4 +1059,38 @@ document.querySelector('#catalog-open').addEventListener('click',()=>{
   linkDialog.close()
   void showCatalogs().catch(error=>dialog('Kataloge',make('p',cleanError(error))))
 })
+
+function playStartupIntro() {
+  const address = new URL(location.href)
+  if (!address.searchParams.has('intro')) return
+  address.searchParams.delete('intro')
+  window.history.replaceState(null, '', address.href)
+
+  const intro = document.querySelector('#startup-intro')
+  const video = intro.querySelector('video')
+  let deadline
+  const finish = () => { if (intro.open) intro.close() }
+  const watchProgress = () => {
+    clearTimeout(deadline)
+    deadline = setTimeout(finish, 8000)
+  }
+  intro.addEventListener('close', () => {
+    video.removeEventListener('timeupdate', watchProgress)
+    clearTimeout(deadline)
+    video.pause()
+    video.removeAttribute('src')
+    video.load()
+    intro.remove()
+    document.querySelector('#home-tab').focus({preventScroll:true})
+  }, {once:true})
+  intro.querySelector('button').addEventListener('click', finish)
+  video.addEventListener('timeupdate', watchProgress)
+  video.addEventListener('ended', finish, {once:true})
+  video.addEventListener('error', finish, {once:true})
+  intro.showModal()
+  watchProgress()
+  video.src = '../assets/startup-intro.mp4'
+  void video.play().catch(finish)
+}
+playStartupIntro()
 void showHome()

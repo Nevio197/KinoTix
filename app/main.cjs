@@ -29,7 +29,7 @@ const control = controller(playerScript)
 const catalogViews = new Set()
 let updater, sync, win, fullscreen, player, playback, playToken, timer, library, deviceLibrary, media, deviceMedia, folder
 let catalog, deviceCatalog, playbackRequest=0
-let sourceWindow
+let sourceWindow, downloads, accountFolder
 let networkSettings, networkRestartPending = false
 let sleepJob, sleepMinutes = null, sleepAtEnd = false
 let audio, audioSave
@@ -259,6 +259,32 @@ function applyProgress(records) {
   if (changed) { library.save(); notify({type:'library'}) }
 }
 
+function bindDownloads(location=accountFolder) {
+  if (process.platform!=='darwin') return
+  void downloads?.close()
+  if (win && !win.isDestroyed()) win.setProgressBar(-1)
+  accountFolder=location
+  let progressId
+  downloads=require('./mac-downloads.cjs').openDownloads({
+    location,library,catalog,network:catalogOptions,
+    notify(message) {
+      if (win && !win.isDestroyed()) {
+        const {job}=message
+        if (job?.state==='loading') {
+          progressId=job.id
+          win.setProgressBar(job.total ? job.bytes/job.total : 2)
+        } else if (progressId && progressId===(job?.id || message.removed)) {
+          progressId=undefined
+          win.setProgressBar(-1)
+        }
+      }
+      notify(message)
+    },
+    inspect:require('./mac-download-inspect.cjs').inspect,
+    playing:id=>playback?.title.offline && playback.episode.id===id,
+  })
+}
+
 function bindAccount(id) {
   sourceWindow?.view.destroy()
   tv.close()
@@ -269,6 +295,7 @@ function bindAccount(id) {
   library = id ? openLibrary(location) : deviceLibrary
   catalog = id ? openDesktopCatalog(location,library) : deviceCatalog
   media = id ? openAccountMedia(location,deviceMedia) : deviceMedia
+  bindDownloads(location)
   notify({type:'account-library'})
 }
 
@@ -296,7 +323,7 @@ async function goNext(info) {
   await checkpoint(info)
   if (playback!==info) return false
   const {url,title,isSeries,year,imdb}=info.title
-  return startPlayer({url,title,isSeries,year,imdb,season:next.season,episode:next.episode})
+  return startPlayer({url,title,isSeries,year,imdb,season:next.season,episode:next.episode,offline:info.title.offline})
 }
 function countdown(info) {
   if (!nextEpisode(info)) return
@@ -345,7 +372,7 @@ function recoverVariant(info, mediaFailed = false) {
   }
   clearInterval(timer)
   info.failed=true
-  const primary=process.platform==='darwin' && decodeTitle(info.title.url)
+  const primary=process.platform==='darwin' && !info.title.offline && decodeTitle(info.title.url)
   if (primary) {
     const excluded=new Set(info.excludedCatalogs)
     excluded.add(info.title.playbackCatalogId || primary.id)
@@ -459,7 +486,18 @@ async function playbackDetails(details) {
 }
 async function startPlayer(details) {
   const request=++playbackRequest
-  const {title,episode}=await playbackDetails(details)
+  const offline=downloads && decodeTitle(details.url) && downloads.playback(details)
+  if (downloads && details.offline && !offline) throw Error('Öffne die Downloads und lade die Datei erneut.')
+  let result
+  if (offline && (details.offline || !net.isOnline())) result=offline
+  else {
+    try { result=await playbackDetails(details) }
+    catch (error) {
+      if (!offline) throw error
+      result=offline
+    }
+  }
+  const {title,episode}=result
   if (request!==playbackRequest || !win || win.isDestroyed()) return false
   const selection = {source:details.source ?? 0,quality:details.quality ?? 0}
   return mountVariant(title,episode,library.profile(),selection,details,request)
@@ -489,7 +527,7 @@ function mountVariant(title,episode,profile,selection,details,requestID) {
     stalledAt:Date.now(),markers:readSegments(null,local)}
   updateOutputMute(info)
   view.on('before-input-event',playerKey)
-  void getMarkers(title,episode,local).then(markers=>{
+  if (!title.offline) void getMarkers(title,episode,local).then(markers=>{
     if (token!==playToken) return
     info.markers=markers
     fullscreen.update({segments:timelineSegments(markers,info.duration)})
@@ -499,7 +537,7 @@ function mountVariant(title,episode,profile,selection,details,requestID) {
   fullscreen.attach(player,{title:title.title+(title.isSeries?' · S'+episode.season+' F'+episode.episode:''),audio,
     sources:episode.sources.map(value=>({name:value.name,heights:value.variants.map(item=>item.height)})),
     ...selection,next:Boolean(nextEpisode(info)),sleep:sleepAtEnd?'episode':sleepMinutes,segments:[],
-    notice:details.notice ?? (title.playbackProvider ? 'Wiedergabe über '+title.playbackProvider : null),
+    notice:details.notice ?? (title.offline ? 'Offline · Auf diesem Mac' : title.playbackProvider ? 'Wiedergabe über '+title.playbackProvider : null),
     audioChoice:info.audioChoice,audioLanguage:deviceLibrary.audioLanguage(),
     macOS:process.platform==='darwin'})
   void view.loadFile(path.join(__dirname,'media.html'),{hash:encodeURIComponent(variant.url)})
@@ -545,6 +583,7 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
     return false
   }
   if (!win || event.sender !== win.webContents || event.senderFrame?.url !== win.webContents.getURL()) throw Error('Zugriff verweigert.')
+  if (downloads && typeof action==='string' && action.startsWith('download-')) return downloads.handle(action,payload)
   if (action === 'tv-devices') return tv.list()
   if (action === 'tv-play') {
     const profile=library.profile()
@@ -737,7 +776,9 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
     sourceWindow?.view.destroy()
     await closePlayback()
     setSleep(null)
+    const previous=library.profile()
     const snapshot=action==='profile-new'?library.addProfile(String(payload.name).trim()):library.select(payload.id)
+    if (previous!==library.profile()) bindDownloads()
     return snapshot
   }
   if (action === 'list-add') return library.addList(String(payload.name).trim())
@@ -821,6 +862,7 @@ app.whenReady().then(() => {
   library = deviceLibrary = openLibrary(folder)
   media = deviceMedia = openMedia(folder)
   catalog = deviceCatalog = openDesktopCatalog(folder,deviceLibrary)
+  bindDownloads(folder)
   audio = deviceLibrary.audio()
   let config
   try { config=JSON.parse(fs.readFileSync(path.join(__dirname,'supabase.json'),'utf8')) } catch {}
@@ -843,6 +885,7 @@ app.on('before-quit', event => {
   saveAudio()
   quitting=true
   event.preventDefault()
-  void closePlayback().then(()=>Promise.race([sync.stop(),delay(1250)])).finally(()=>app.quit())
+  void Promise.all([closePlayback(),Promise.race([downloads?.close(),delay(1500)])])
+    .then(()=>Promise.race([sync.stop(),delay(1250)])).finally(()=>app.quit())
 })
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })

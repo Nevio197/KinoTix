@@ -1,5 +1,30 @@
 # Aufgabe für das MacBook
 
+## 22. Dezember 2026 · Mac-Vollversion 0.4.11
+
+- **Gebaut und installiert** – Das Universal-Paket mit der Kennung `de.kinotix.desktop` läuft auf diesem Apple-Silicon-Mac unter `/Applications/KinoTix.app`. Die Versionsanzeige und der Reiter Downloads wurden dort geprüft. Die 41 Programmdateien entsprechen dem Quellstand. Update- und Kontokonfiguration stimmen mit der Vorgängerversion überein. Die vorherige Version wurde lokal gesichert.
+- **Paketprüfung** – `dist/KinoTix-0.4.11-macOS-universal.dmg` hat die Prüfsummenprüfung bestanden. Die Anwendung im eingebundenen DMG entspricht der installierten App. Ad-hoc-Signatur gültig, keine Apple-Notarisierung. Intel-Architektur im Paket vorhanden, kein Lauf auf einem Intel-Mac.
+- **Tests** – Alle 64 Node-Tests und der bestehende Electron-Netzwerktest bestanden. Der neue Test mit Electron 45.3.2 und einem selbst erzeugten H.264-Clip hat Größenwahl, Warteschlange, Pause, Teilabruf, Vorschaubilder, sechs Fensterbreiten und Offline-Wiedergabe geprüft. Nach dem Prozessneustart ohne Katalog und Testserver funktionierten die gespeicherte Position, der Wechsel zur nächsten Folge und das vollständige Entfernen der Testdateien. Der Test lief auch mit dem installierten `app.asar`.
+- **Live-Prüfung** – Katalogdaten für Film und Serie, Größen der drei Varianten und HTTP-Teilantworten wurden überprüft. Die vollständigen Downloads stammen aus dem lokalen Test. Ein separater Lasttest übertrug 2 GiB generierte Daten in eine Datei. Der Cache des separaten Testprofils blieb bei 16 KiB.
+- **Update von 0.4.10** – Die Testkopie stammt aus der ZIP-Datei des öffentlichen Mac-Releases. Die SHA-256-Prüfsumme stimmt mit der von GitHub überein. Mit lokal bereitgestellten Release-Daten prüfte der bisherige Updater das signierte Manifest und die ZIP-Datei. Der Installationshelfer tauschte die App beim Beenden des Testprozesses aus und behielt die vorherige Version. Beide Pakete bestanden die Signaturprüfung.
+- **Erneute Prüfung** – Alle 64 Node-Tests bestanden. Der erneute Electron-Start in der Testumgebung scheiterte bei der macOS-Fensterinitialisierung. Das installierte `app.asar` war bytegleich mit dem zuvor unter Electron geprüften Paket.
+- **Release-Kanal** – Nur `mac-v0.4.11` als GitHub-Pre-Release verwenden. Die vier Dateien sind DMG, ZIP, Update-Manifest und Signatur. Der Abruf über den öffentlichen Kanal kann erst nach Veröffentlichung geprüft werden. Windows und die separate Mac-Testversion bleiben unverändert.
+
+### Download-Test wiederholen
+
+`ELECTRON` muss auf das Electron-Programm aus der Buildversion zeigen. Das Skript benötigt ein neues leeres Testverzeichnis. Ohne `KT_PACKAGE` prüft es die Dateien aus `app/`. Zum Testen des Pakets aus dem Repository-Stamm ausführen.
+
+```sh
+node --test scripts/*.test.cjs
+qa="$(mktemp -d)"
+export QA_VIDEO="$qa/clip.mp4" QA_OUT="$qa"
+export KT_PACKAGE="$PWD/dist/mac-universal/KinoTix.app/Contents/Resources/app.asar"
+ffmpeg -v error -f lavfi -i "testsrc2=s=640x360:r=24:d=25" -f lavfi -i "sine=f=430:d=25" \
+  -c:v libx264 -preset fast -crf 22 -movflags +faststart -c:a aac -b:a 64k "$QA_VIDEO"
+"$ELECTRON" --user-data-dir="$qa/profile" scripts/mac-downloads.electron.cjs
+QA_RESTART=1 "$ELECTRON" --user-data-dir="$qa/profile" scripts/mac-downloads.electron.cjs
+```
+
 ## Stand vom 20. Dezember 2026 · Desktop 0.4.10
 
 Eine HTTP-301-Antwort beim Laden einer Playerseite führte unter Electron 45.3.2 zu `Redirect was cancelled`. KinoTix übergibt jetzt jedes Weiterleitungsziel einzeln an die vorhandene Prüfung für HTTPS, erlaubte Hosts und DNS. Bei einer Browserprüfung hält die App weiterhin an. Die Suche übernimmt bei übereinstimmender Titel-ID die Serienangabe aus dem aktiven Profil.

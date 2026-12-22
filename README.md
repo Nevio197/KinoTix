@@ -2,9 +2,9 @@
 
 Desktop-Videoplayer für Windows x64 und macOS. Unter **Hinzufügen** kannst du eine Webadresse prüfen oder eine Datei auswählen. KinoTix erkennt unterstützte Videolinks, [Medienlisten](examples/medienliste.json) und [Kataloge](docs/KATALOGE.md). Die Mediathek ist auch im Gastmodus verfügbar.
 
-**KinoTix 0.4.10 herunterladen** · [Windows x64 (EXE)](https://github.com/Nevio197/KinoTix/releases/download/v0.4.10/KinoTix-0.4.10-Windows-x64-Setup.exe) · [Mac mit Apple Silicon oder Intel (DMG)](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.4.10/KinoTix-0.4.10-macOS-universal.dmg)
+**KinoTix herunterladen** · [Windows x64 0.4.10 (EXE)](https://github.com/Nevio197/KinoTix/releases/download/v0.4.10/KinoTix-0.4.10-Windows-x64-Setup.exe) · [Mac mit Apple Silicon oder Intel 0.4.11 (DMG)](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.4.11/KinoTix-0.4.11-macOS-universal.dmg)
 
-Version 0.4.10 behebt einen Fehler, bei dem der Player nach einer Weiterleitung nicht startete. In der Suche erkennt KinoTix bekannte Serien anhand ihrer Titel-ID im aktiven Profil.
+[Neu in der Mac-Version 0.4.11](docs/mac-v0.4.11.md) sind Downloads und Offline-Wiedergabe. Version 0.4.10 behebt einen Fehler, bei dem der Player nach einer Weiterleitung nicht startete. In der Suche erkennt KinoTix bekannte Serien anhand ihrer Titel-ID im aktiven Profil.
 
 Mit aktivierten Updates wählst du **Einstellungen → Software-Updates → Jetzt prüfen**. Sobald das Update bereit ist, wähle **Installieren und beenden** und öffne KinoTix bei Bedarf erneut. Bei einer Ausgabe ohne Update-Kanal installierst du einmal das passende Paket oben. Die Mac-App ist ad hoc signiert und von Apple nicht notarisiert. Beim ersten Start kann macOS eine Warnung anzeigen.
 
@@ -13,6 +13,18 @@ Auf der Startseite zeigt **Weiterschauen** den Fortschritt und die Restlaufzeit.
 Bei Problemen mit der Namensauflösung versucht KinoTix automatisch einen zweiten Zugriff über verschlüsseltes DNS. Unter **Einstellungen → Verbindung** kannst du den Modus ändern. [Quellen und Verbindung](docs/KATALOGE.md)
 
 Katalogimport, Wiedergabe, Quellenwechsel, Zeitleistenvorschau und Tonspurwahl sind auf Windows geprüft. Google-Anmeldung und die Verbindung zum Supabase-Projekt wurden auf Windows live getestet. Der [Testbericht](docs/MAC-AUFTRAG.md) beschreibt die Prüfungen unter macOS und Windows und die noch offenen Tests.
+
+## Downloads auf dem Mac
+
+Ab **0.4.11** kannst du Filme und Serienfolgen auf dem Mac offline ansehen. Die Funktion gehört zur Mac-Vollversion. Die Windows-Ausgabe bleibt bei 0.4.10.
+
+- Öffne einen Katalogfilm und wähle **Herunterladen**. Bei Serien findest du den Download-Pfeil direkt an der Folge. **Staffel laden** bietet eine Auswahl einzelner Folgen, aller Folgen oder nur der ungesehenen Folgen.
+- **Sparsam** wählt die kleinste gemessene Datei. Meldet die Quelle gar keine Größen, nimmt KinoTix die niedrigste angegebene Auflösung. Beim Einzeldownload kannst du eine andere Variante wählen. Für Staffeln gibt es zusätzlich **Bis 720p** und **Bis 1080p**.
+- **Downloads** zeigt den Fortschritt, die Geschwindigkeit, die Restzeit und den belegten Speicher. Du kannst einen Download oder die ganze Warteschlange pausieren. Nach einem Neustart setzt du die unterbrochenen Downloads dort fort. Liefert der Server keine passende Teilantwort mehr, lädt KinoTix die Datei neu.
+- Unter **Downloads → Abspielen** funktioniert der Player auch ohne Verbindung zum Katalog. Er setzt an der gespeicherten Stelle fort. Die nächste Folge startet offline nur, wenn sie in derselben Staffel direkt anschließt und schon auf dem Mac liegt.
+- Über den Papierkorb oder **Gesehene löschen** entfernst du lokale Kopien nach Bestätigung. Der Wiedergabestand bleibt erhalten. Downloads sind an das aktive Konto und Profil auf diesem Mac gebunden. Die Videodateien werden nicht synchronisiert.
+
+Die App speichert je Folge und Profil eine Variante ohne Umwandlung. Sie lädt die Dateien nacheinander und hält 512 MiB als Reserve frei. Ein kleines Vorschaubild entsteht lokal. Die angezeigte Ersparnis bezieht sich auf die größte gemessene Variante des jeweiligen Videos.
 
 ## Ohne Konto oder mit Google
 

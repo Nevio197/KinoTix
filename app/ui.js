@@ -434,6 +434,7 @@ async function showSearch(value) {
   }
 }
 const settings = document.querySelector('#settings-dialog')
+const offline = platform==='darwin' ? setupMacDownloads() : null
 function dialog(title, ...content) {
   if (title !== 'Einstellungen') updateView = undefined
   syncView = undefined
@@ -651,11 +652,13 @@ async function showProfiles() {
   const body = make('div','','stack')
   for (const profile of library.profiles) body.append(action(profile.name + (profile.id === library.profile.id ? ' · aktiv' : ''),async () => {
     await request('profile-select',{id:profile.id})
+    offline?.refreshProfile()
     settings.close()
     await showHome()
   }))
   body.append(namedForm('Profilname','Profil anlegen',async name => {
     await request('profile-new',{name})
+    offline?.refreshProfile()
     settings.close()
     await showHome()
   }))
@@ -739,6 +742,8 @@ async function openTitle(item, resume = false) {
   const identity={...known,...item}
   const saved=savedEpisode(known) || savedEpisode(item)
   if (resume && platform==='darwin' && item.url.startsWith('catalog:') && saved) {
+    const local=offline?.saved(item.url,saved)
+    if (local) return offline.playLocal(local)
     detail=identity
     return play(saved)
   }
@@ -790,6 +795,7 @@ async function openTitle(item, resume = false) {
     if (next) {
       const label = data.isSeries ? 'Staffel ' + next.season + ' · Folge ' + next.episode : 'Abspielen'
       controls.append(iconAction('play',label,() => play(next),'primary'))
+      if (offline && data.url.startsWith('catalog:') && !data.isSeries) controls.append(offline.button(data,next))
       controls.append(tvButton(data,next))
     }
     controls.append(action('Merken',() => chooseLists(data)))
@@ -873,11 +879,22 @@ function episodeSection(data, record, initialSeason) {
       })
       mark.setAttribute('aria-label',(watched?.finished ? 'Als ungesehen markieren' : 'Als gesehen markieren')+' – Folge '+ep.episode)
       row.append(action(title,()=>play(ep)),mark)
-      row.append(tvButton(data,ep))
+      if (offline && data.url.startsWith('catalog:')) {
+        row.append(offline.button(data,ep,true))
+        const tv=tvButton(data,ep)
+        tv.title=tv.textContent
+        tv.setAttribute('aria-label',tv.title+' · Folge '+ep.episode)
+        tv.replaceChildren(icon('tv'))
+        row.append(tv)
+      } else row.append(tvButton(data,ep))
       list.append(row)
     }
   }
   heading.append(make('h2','Folgen'), seasons)
+  if (offline && data.url.startsWith('catalog:')) {
+    section.className='download-episodes'
+    heading.append(offline.seasonButton(data,seasons))
+  }
   section.append(heading, list)
   seasons.value = initialSeason
   seasons.addEventListener('change', update)
@@ -897,7 +914,7 @@ function runVideo(action,value) { return request('video',{action,value}) }
 async function play(episode) {
   if (!active) reset()
   observePlayer?.disconnect()
-  const context = active = {episode}
+  const context = active = {episode,offline:detail.offline===true}
   main.className='player-page'
   const screen=make('div')
   screen.id='screen'
@@ -910,15 +927,15 @@ async function play(episode) {
   })
   observePlayer.observe(screen)
   try {
-    return await request('play',{...titleRequest(detail),season:episode.season,episode:episode.episode,bounds:bounds(screen)})
+    return await request('play',{...titleRequest(detail),season:episode.season,episode:episode.episode,offline:context.offline,bounds:bounds(screen)})
   } catch (error) {
     if (active===context) {
       if (platform==='darwin') {
         reset()
         const heading=detail.url.startsWith('catalog:') ? 'Keine abspielbare Quelle gefunden' : 'Video konnte nicht gestartet werden'
         const failure=notice(heading,cleanError(error),()=>play(episode))
-        if (detail.url.startsWith('catalog:')) failure.querySelector('.actions').append(catalogPageButtons(detail.url.split(':')[1],detail.url))
-        main.append(action('← Zurück',()=>openTitle(detail),'detail-bar'),failure)
+        if (!context.offline && detail.url.startsWith('catalog:')) failure.querySelector('.actions').append(catalogPageButtons(detail.url.split(':')[1],detail.url))
+        main.append(action('← Zurück',()=>context.offline ? offline.show() : openTitle(detail),'detail-bar'),failure)
       } else report.textContent=cleanError(error)
     }
     return false
@@ -927,9 +944,9 @@ async function play(episode) {
 status(message => {
   if (message.type === 'updater') { if (settings.open) updateView?.(message); return }
   if (message.type === 'sync') { if(settings.open) syncView?.(message); return }
-  if (message.type === 'account-library') { void showHome(); return }
+  if (message.type === 'account-library') { offline?.refreshProfile(); void showHome(); return }
   if (message.type === 'library') { if (!active && document.querySelector('#main .home-catalog')) void showHome(page); return }
-  if (active && message.type==='player-back') void openTitle(detail)
+  if (active && message.type==='player-back') void (active.offline ? offline.show() : openTitle(detail))
 })
 document.addEventListener('keydown', event => {
   if (!active || settings.open || linkDialog.open || event.altKey || event.metaKey || event.ctrlKey || /INPUT|SELECT|TEXTAREA|BUTTON/.test(event.target.tagName)) return

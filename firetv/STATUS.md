@@ -1,5 +1,27 @@
 # KinoTix für Fire TV 0.2.4
 
+## Öffentliches Update auf 0.2.4 vom 31. Dezember 2026
+
+Die [GitHub-Vorabversion firetv-v0.2.4](https://github.com/Nevio197/KinoTix/releases/tag/firetv-v0.2.4) enthält die [signierte Android-APK für Fire TV](https://github.com/Nevio197/KinoTix/releases/download/firetv-v0.2.4/KinoTix-0.2.4-FireTV.apk). Kurz nach Freigabe war der Download schon erreichbar, während die GitHub-Liste noch 0.2.3 als höchste passende Version auswies. Bei der Folgeprüfung mit den Kopfzeilen der TV-App war 0.2.4 die höchste unter 13 passenden Fire-TV-Versionen aus 32 Veröffentlichungen. Dateiname, Downloadziel, Größe und SHA-256 stimmten. Der unabhängige Download war bytegleich mit dem lokalen Paket, die Signaturen v2 und v3 waren gültig.
+
+Zwei getrennte Android-TV-12-Emulatoren prüften nacheinander den eingebauten Updater. Beide Ausgangsversionen fanden und luden das öffentliche Paket selbstständig. Die Bedienung führte per Steuerkreuz von **Einstellungen → Software-Updates → Update installieren** über die Android-Bestätigung **Update** bis **Open**.
+
+- **0.2.3 → 0.2.4** lief auf einer Kopie der bisherigen Testinstallation mit vorhandener Freigabe als Installationsquelle. Das Hauptprofil blieb aktiv, das Reiseprofil blieb erhalten. Die vollständigen Bildschirmaufnahmen der Startseite und der beiden Profile waren jeweils vor und nach dem Update bytegleich. Die Merkliste und **Weiterschauen** zeigten den Testfilm „flower“ weiter bei 0:02 von 0:05.
+- **0.1.7 → 0.2.4** lief ohne Zwischenversion auf einem frischen Emulator. Der Test legte den Film im Hauptprofil auf die Merkliste, spielte ihn bis 0:02 von 0:05 ab und wechselte ins neu angelegte Reiseprofil. Android verlangte zunächst die Freigabe für KinoTix als Installationsquelle. Nach Bestätigung und erneutem **Update installieren** blieb das Reiseprofil aktiv und frei vom persönlichen Fortschritt des Hauptprofils. Der Wechsel zurück ins Hauptprofil zeigte den gemerkten Film und den unveränderten Fortschritt. Die temporäre Installationsfreigabe wurde anschließend auf den Ausgangswert zurückgesetzt.
+
+Die Ausgangspakete entsprachen jeweils der unten dokumentierten SHA-256. In beiden Fällen blieben die Erstinstallationszeiten unverändert. Android meldete Version 0.2.4, Code 2004 und den Systeminstaller. Die installierte APK stimmte jeweils per SHA-256 mit dem öffentlichen Paket überein. Unter Software-Updates stand „KinoTix ist aktuell.“ Beide Prüfungen fanden ohne physische Fire-TV-Hardware statt.
+
+## Pausenposition nach Aktualisierung des Raumdienstes vom 31. Dezember 2026
+
+Zwei weitere Durchläufe mit der instrumentierten 0.2.4 auf Android TV 12 bestanden jeweils alle 21 Prüfungen. Im echten Together-Raum spielte der Gastgeber ein synthetisches HLS-Video. Das zweite Testkonto beobachtete die Raumschnittstelle ohne eigenen Decoder. Der Testadapter hielt die nächsten Segmente zurück und verzögerte die Puffermeldung um weitere 650 ms. Dadurch war die lokale Position deutlich von der beim Eintreffen rechnerisch erreichten Raumzeit zu unterscheiden. Beide Meldungen bezogen sich auf Revision 1.
+
+| Lauf | Gemeldet | Raumzeit ohne Halt | Pausenposition beider Konten | Lokale Folgeprobe | Pufferzeit bei Messung | Nach Fortsetzung |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 9,341 s | 10,403 s | 9,341 s | 9,423 s | 2,693 s | 9,986 s |
+| 2 | 7,569 s | 8,641 s | 7,569 s | 7,569 s | 2,667 s | 8,119 s |
+
+Der Dienst übernahm beide vom Player gemeldeten Positionen exakt. Die spätere lokale Probe lag im ersten Lauf 82 ms weiter, im zweiten Lauf war sie identisch. Die Gegenstelle bestätigte jeweils die Pause und die anschließende Wiedergabe. Nach Freigabe der Segmente spielte der Android-Player auf derselben Quelle weiter. Die Messung nach mindestens 500 ms Fortschritt ergab 563 und 550 ms gegenüber der lokalen Folgeprobe. In beiden Läufen gab es nur eine Bereitschaftsmeldung, eine Pufferpause und keinen korrigierenden Zeitsprung. Der Versuch prüft die vom Player gemeldete Zeit, keine Einzelbildübereinstimmung zweier Geräte.
+
 ## Videoprüfung im Wartezimmer und Pufferposition vom 31. Dezember 2026
 
 Das neutrale Paket KinoTix-0.2.4-FireTV.apk hat die App-ID de.kinotix.firetv, Versionscode 2004 und 21.329.100 Byte. SHA-256 97d42e8009aab6b41c956ad613fdad803f21dafd0f75813917ba61cfce3eb69f. Die APK-Signaturen v2 und v3 verwenden weiter dasselbe Zertifikat wie 0.1.7 und 0.2.0 bis 0.2.3. Programmcode und Ressourcen stimmen bytegenau mit dem instrumentierten Paket überein. Das separate Prüfprogramm und die Testfilme sind im Release nicht enthalten.

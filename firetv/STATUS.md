@@ -1,5 +1,13 @@
 # KinoTix für Fire TV 0.2.1
 
+## Öffentliches Update auf 0.2.1 vom 31. Dezember 2026
+
+Die [GitHub-Vorabversion firetv-v0.2.1](https://github.com/Nevio197/KinoTix/releases/tag/firetv-v0.2.1) ist mit der [signierten APK für Android-basierte Fire-TV-Geräte](https://github.com/Nevio197/KinoTix/releases/download/firetv-v0.2.1/KinoTix-0.2.1-FireTV.apk) veröffentlicht. Das öffentliche GitHub-Verzeichnis enthielt 0.2.1 als höchste geeignete Fire-TV-Version. Dateiname, Downloadziel, Größe und SHA-256 stimmten. Der unabhängige Download war bytegleich mit dem lokal gebauten Paket und bestätigte die APK-Signaturen v2 und v3.
+
+Für den Test des eingebauten Updaters startete eine weitere isolierte Android-TV-12-Instanz mit der veröffentlichten Version 0.2.0 und deren unten angegebener SHA-256-Prüfsumme. Sie erkannte 0.2.1 beim App-Start automatisch und meldete ohne manuelle Updatesuche unter **Einstellungen → Software-Updates** die Installationsbereitschaft. Mit dem Steuerkreuz wurden **Update installieren**, die einmalig erforderliche Freigabe von KinoTix als Installationsquelle im Testemulator, die Installation und **Öffnen** bestätigt.
+
+Android meldete anschließend Version 0.2.1, Code 2001 und den System-Paketinstaller. Die installierte APK hatte die unten angegebene SHA-256-Prüfsumme. Die Erstinstallationszeit blieb gleich. Vorher und nachher waren die Bildschirmaufnahmen der Startseite und der Profilliste jeweils bytegleich. Das Hauptprofil blieb aktiv, das zweite Profil blieb vorhanden, der Testfilm stand in der Merkliste und zeigte weiterhin zwei der fünf Sekunden unter **Weiterschauen**. Unter **Software-Updates** war „Version 0.2.1 · KinoTix ist aktuell.“ sichtbar. Die Installationsfreigabe wurde anschließend auf den Ausgangswert zurückgesetzt und der Emulator beendet.
+
 ## Korrekturen und Upgrade vom 31. Dezember 2026
 
 Das neutrale Paket KinoTix-0.2.1-FireTV.apk hat die App-ID de.kinotix.firetv, Versionscode 2001 und 21.329.100 Byte. SHA-256 aae181e5262f5aee848b256458d144154f0ccd297a0abecd427000e1c51271a8. Die Zertifikatsprüfung der APK-Signaturen v2 und v3 ergab dieselbe Signaturidentität wie bei 0.1.7 und 0.2.0. Der Paketinhalt enthält den Startfilm und die drei abgestimmten Datendateien. Testprogramm, Testvideos, private Schlüssel und Testzugänge sind vom Release getrennt.

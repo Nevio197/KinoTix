@@ -1,4 +1,22 @@
-# KinoTix für Fire TV 0.2.1
+# KinoTix für Fire TV 0.2.2
+
+## HTML-Kataloge und Suchindex vom 31. Dezember 2026
+
+Das neutrale Paket KinoTix-0.2.2-FireTV.apk hat die App-ID de.kinotix.firetv, Versionscode 2002 und 21.329.100 Byte. SHA-256 fc74f4eb4ae2ec2b501f986512d0a1af10f2ba6e31a18fceaede6a9ac5b133f0. Die Signaturen v2 und v3 verwenden dasselbe Zertifikat wie 0.1.7, 0.2.0 und 0.2.1. Der Programmcode und die Ressourcen stimmten bytegleich mit der instrumentierten App überein. Das Release enthält weder den separaten Testadapter noch das Prüfprogramm.
+
+KinoTix speichert die zuletzt gelesene HTML-Karte getrennt von den Daten der Detailseite. Weichen bestätigte Kennungen oder Erscheinungsjahre voneinander ab, bleiben Trailer, Filmreihe, Match, Together und die Übernahme der widersprüchlichen Laufzeit und Tonspur gesperrt. Eine vorhandene Quelle lässt sich weiterhin allein abspielen. Die Sperre gilt für dieselbe Katalogkennung und denselben Pfad auch nach einem Neustart, über einen alten Suchtreffer, nach erneuter Aktualisierung oder wenn eine Karte vorübergehend fehlt.
+
+Zur erneuten Freigabe müssen die aktuelle Karte und eine frisch geladene Detailseite mit Videoquelle dieselbe IMDb-Kennung oder denselben Titel und dasselbe Jahr bestätigen. Ein veraltetes Ergebnis einer noch laufenden Anfrage kann eine neuere Katalogliste nicht überschreiben. Der bloße Dateiname in einer Sitemap liefert keine Filmkennung. Die App ruft Detailseiten erst bei Bedarf ab. Ein noch unentdeckter Fehler des Anbieters kann daher vor dem ersten Öffnen einer Karte sichtbar sein.
+
+Die Sprache des HTML-Dokuments und allgemeine Sprachangaben aus strukturierten Seitendaten gelten nicht als Audioangaben. Der HTML-Import nutzt ausdrücklich deklarierte Tonspuren. Beim Upgrade werden alte, nicht mehr sicher zuordenbare Sprachangaben für HTML-Titel verworfen. Ein erneuter Abruf übernimmt bestätigte Angaben. Eigene Medienlisten bleiben erhalten.
+
+Der Vergleich mit der instrumentierten 0.2.1 reproduzierte 58 fehlgeschlagene von 103 gezielt ausgewählten Einzelbedingungen. Mehrere Bedingungen betreffen jeweils dieselbe Ursache. Der Testkatalog verband „Shrek 2“ von 2004 in der Liste mit „Harry Potter und der Gefangene von Askaban“ von 2004 und tt0304141 auf der Detailseite. Getestet wurden unter anderem ein zwischengespeicherter Sitemap-Treffer, abweichende und doppelte Karten, nicht erreichbare Seiten, fehlende Videos, mehrdeutige IMDb-Angaben, eine Aktualisierung während der Detailabfrage und die erneute Freigabe. Die HTML- und XML-Daten lieferte ein lokaler Testadapter an die reguläre Importlogik.
+
+Auf 0.2.2 waren alle 103 Einzelbedingungen und die Abschlussprüfung erfolgreich. Zusätzlich bestanden alle 59 Prüfungen für Kennungen, Sprach- und Laufzeitfilter. Beide Läufe nutzten ein isoliertes Android-TV-12-Testgerät mit einem Kern und 1 GB Speicher. Bei hoher Last meldete der Emulator vorübergehend nicht reagierende Google-Dienste und den TV-Launcher. Es gab in diesen beiden Läufen keinen entsprechenden Fehler der KinoTix-App.
+
+Beim ersten Migrationslauf schlug eine kombinierte Prüfung von Sperre und Merkliste fehl. Die Instrumentierung beendete den Altprozess unmittelbar nach asynchronen Schreibaufträgen. Der erste Lauf erlaubte keine sichere Zuordnung des Fehlers. Für die Wiederholung bestätigte das Prüfprogramm den Schreibabschluss beider Dateien und prüfte Sperre und Merkliste separat. Der App-Code blieb dabei unverändert.
+
+Für den Wiederholungslauf auf einem eigenen Android-TV-12-Emulator mit zwei Kernen und 1,25 GB Speicher wurden die auf dem Gerät gespeicherten Testdaten unabhängig vor der Installation kontrolliert. Die instrumentierte 0.2.1 enthielt die Sperre, den Merklisteneintrag und die fälschlich aus der Seite abgeleitete deutsche Tonspur eines zweiten Testfilms. Nach dem Upgrade auf 0.2.2 blieb die Erstinstallationszeit gleich. Die Sperre und der Merklisteneintrag blieben bestehen, die unbelegte Sprache entfiel und nach Katalogkorrektur mit erneuter Prüfung wurde die Zuordnung wieder freigegeben. Alle fünf Vorbedingungen und sieben Nachprüfungen waren erfüllt. Damit bestanden 175 Prüfungen einschließlich der Vorbereitung auf 0.2.1. Die früheren signierten Pakete blieben unverändert. Ein physischer Fire TV war an diesen Prüfungen nicht beteiligt.
 
 ## Öffentliches Update auf 0.2.1 vom 31. Dezember 2026
 

@@ -20,6 +20,8 @@ Ab 0.2.1 prüft KinoTix die eigene Quelle beim Wiedereinstieg vor dem gemeinsame
 
 Bei widersprüchlichen Filmangaben bleibt die eigene Wiedergabe möglich. KinoTix blendet die unklare Zuordnung für Trailer und Filmreihen aus und verwendet sie weder für Film-Match und Together noch für die Reiseübergabe. Korrigiere Titel, Jahr und IMDb-Kennung in der Medienliste oder im Katalog und aktualisiere die Quelle.
 
+Ab 0.2.2 merkt sich KinoTix erkannte Widersprüche zwischen einer HTML-Katalogliste und der Detailseite auch nach einer Aktualisierung. Nach der Korrektur öffnest du den Titel erneut. Die Detailseite muss eine passende Kennung oder denselben Titel und dasselbe Jahr sowie eine Videoquelle liefern. Ein Suchtreffer aus der Sitemap kann die Sperre nicht aufheben. Die Sprache der Webseite allein zählt nicht als Tonspur.
+
 ## Persönliche Mediathek
 
 - Wähle **Anpassen**, um jede Reihe zu verschieben oder auszublenden. **Standard wiederherstellen** setzt die Auswahl zurück.
@@ -80,4 +82,4 @@ Der Katalogleser wertet HTML, eingebettete Videoelemente und in Skripten enthalt
 
 ## TV-Prüfungen
 
-Die [Prüfungen für 0.2.0](../firetv/STATUS.md) unterscheiden Emulator, Paketprüfung, produktiven Kontodienst und physisches Gerät.
+Der [Prüfbericht je Version](../firetv/STATUS.md) unterscheidet Emulator, Paketprüfung, produktiven Kontodienst und physisches Gerät.

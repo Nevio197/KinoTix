@@ -16,7 +16,7 @@ Die Tests verwenden eine lokale Wegwerfsignatur. Verwende für ein echtes Upgrad
 
 ## Einzelprüfungen
 
-    for role in offline identity-filters conflict-ui discovery extras tracks automatic cancel trailer; do
+    for role in offline identity-filters catalog-identity conflict-ui discovery extras tracks automatic cancel trailer; do
         adb -s emulator-5574 shell am instrument -w -e role "$role" \
             de.kinotix.firetv.qa/de.kinotix.firetv.TvChecks
     done
@@ -27,6 +27,7 @@ Jeder Durchlauf muss eine Zeile mit result=ok ausgeben. Die letzte Zahl von am i
 |---|---|
 | offline | Gastmodus, Kennungen, Einladungslinks, Kontowechsel, einmalige Kennzeichnung des Wiedereinstiegs, Uhrabweichungen, Zeitkorrektur, Profilwechsel |
 | identity-filters | Widersprüchliche IMDb-Kennungen, vorhandene falsche Filmzuordnungen, Reiseübergabe, Quellen- und Untertitelsprachen, Negation, Zeitspannen und Grenzwerte |
+| catalog-identity | Statischer HTML-Katalog mit Sitemap, widersprüchliche Detailseite, gespeicherte Sperre, korrigierte oder entfernte Listen, alte Suchtreffer, parallele Aktualisierung, Tonspuren und erneute Freigabe |
 | conflict-ui | Hinweis in den Titeldetails, lokale Merkliste und Wiedergabe mit der Fernbedienung, Korrektur des Titels, erneutes Laden mit erhaltenem Wiedergabestand |
 | discovery | Filmdaten und Modell, bestätigte Filmreihe, Ausschluss von Dubletten, IMDb für Matching, Filter und Farben |
 | extras | Startseite, Reisepakete, Serienlücken, Wiedergabeintervalle, Jahreswechsel, Statistik, Qualitätsentscheidungen, Quellen |
@@ -35,6 +36,16 @@ Jeder Durchlauf muss eine Zeile mit result=ok ausgeben. Die letzte Zahl von am i
 | cancel | Fernbedienung während eines fehlgeschlagenen HTTPS-Ladevorgangs, anschließende Wiedergabe |
 | trailer | Videobuster-Vorschau zu Askaban über das Internet, Fokusverlust, Verlauf und Abschalten |
 | visual | Optionaler Beispielkatalog für den manuellen Rundgang mit dem Steuerkreuz |
+
+## Katalogmigration von 0.2.1 auf 0.2.2
+
+Auf einem leeren Testgerät mit der instrumentierten 0.2.1 und dem Prüfprogramm aus 0.2.2 erzeugt die Rolle catalog-legacy zwei Testfilme. Einer hat einen Widerspruch, der andere eine nur von der Seitensprache abgeleitete Tonspur. Die Rolle bestätigt vor dem erzwungenen Prozessende, dass Android beide Einstellungsdateien geschrieben hat. Nach dem Upgrade muss catalog-upgrade die erhaltene Merkliste und die Korrektur der Filmdaten bestätigen. Die Katalogtests verwenden einen lokalen HTTPS-Adapter ausschließlich im Prozess des Prüfprogramms. Die HTML- und XML-Antworten stammen aus FixtureCatalog.java.
+
+    adb -s emulator-5574 shell am instrument -w -e role catalog-legacy \
+        de.kinotix.firetv.qa/de.kinotix.firetv.TvChecks
+    adb -s emulator-5574 install -r --no-incremental dist/firetv/KinoTix-0.2.2-FireTV-Test.apk
+    adb -s emulator-5574 shell am instrument -w -e role catalog-upgrade \
+        de.kinotix.firetv.qa/de.kinotix.firetv.TvChecks
 
 ## Kontodienst über das Internet
 

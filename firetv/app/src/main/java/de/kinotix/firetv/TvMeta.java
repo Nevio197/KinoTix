@@ -32,14 +32,17 @@ final class TvMeta {
     final int year, minutes, part;
     final List<String> genres, languages;
     final boolean named, conflicted;
+    private final boolean audioDeclared;
 
     private TvMeta(String title, boolean named, String imdb, int year, int minutes, List<String> genres,
-                   List<String> languages, String edition, String collection, int part, boolean conflicted) {
+                   List<String> languages, boolean audioDeclared, String edition, String collection,
+                   int part, boolean conflicted) {
         this.imdb = imdb;
         this.year = year;
         this.minutes = minutes;
         this.genres = genres;
         this.languages = languages;
+        this.audioDeclared = audioDeclared;
         this.edition = edition;
         this.collection = collection;
         this.part = part;
@@ -52,7 +55,12 @@ final class TvMeta {
     // Keep playback and the local library key intact. Do not retain potentially
     // misattributed facts from an earlier release or emit an unverified alias.
     static TvMeta conflict(String title, int year) {
-        return new TvMeta(title,false,"",year,0,Collections.emptyList(),Collections.emptyList(),"","",0,true);
+        return new TvMeta(title,false,"",year,0,Collections.emptyList(),Collections.emptyList(),false,"","",0,true);
+    }
+
+    boolean contradicts(TvMeta other) {
+        return conflicted || other.conflicted || !imdb.isEmpty() && !other.imdb.isEmpty() && !imdb.equals(other.imdb)
+                || year > 0 && other.year > 0 && year != other.year;
     }
 
     static int suffixYear(String title, boolean allowBare) {
@@ -185,8 +193,11 @@ final class TvMeta {
         }
         if (!collection.matches("[A-Za-z0-9_-]{1,72}")) collection = "";
         List<String> genres = tags(row.has("genres") ? row.opt("genres") : row.opt("genre"), false);
-        List<String> languages = tags(row.has("audioLanguages") ? row.opt("audioLanguages") : row.has("languages") ? row.opt("languages") : row.opt("language"), true);
-        return new TvMeta(title, named, id, year, runtime(row), genres, languages, cut,
+        Object audio = row.has("audioLanguages") ? row.opt("audioLanguages")
+                : row.has("languages") ? row.opt("languages") : row.opt("language");
+        boolean audioDeclared = audio instanceof JSONArray && ((JSONArray)audio).length() > 0
+                || audio instanceof String && !((String)audio).trim().isEmpty();
+        return new TvMeta(title, named, id, year, runtime(row), genres, tags(audio,true), audioDeclared, cut,
                 collection, number(row, "part", 1, 999), false);
     }
 
@@ -199,8 +210,7 @@ final class TvMeta {
     static TvMeta details(String title, Document doc, String selector, TvMeta previous) {
         String imdb = "";
         if (!selector.isEmpty()) {
-            Element label = doc.selectFirst(selector);
-            if (label != null) for (String value : new String[]{label.attr("href"), label.attr("content"),
+            for (Element label : doc.select(selector)) for (String value : new String[]{label.attr("href"), label.attr("content"),
                     label.attr("data-imdb"), label.text()}) {
                 String found = imdb(value);
                 if (found.isEmpty()) continue;
@@ -214,22 +224,27 @@ final class TvMeta {
             JSONObject data = read(script.data());
             String type = string(data, "@type");
             if (!(type.equals("Movie") || type.equals("TVSeries"))) continue;
+            // A page or work language is not evidence of a playable audio track.
+            // Only explicit audioLanguages can override the list's audio label.
+            data.remove("language");
+            data.remove("languages");
             TvMeta facts = parse(title, data, true);
             if (!normalize(baseTitle(string(data, "name"), facts.year)).equals(normalized)) continue;
             if (!facts.imdb.isEmpty() && !imdb.isEmpty() && !imdb.equals(facts.imdb)) return conflict(title,facts.year);
             previous = facts.merge(title, previous);
-            break;
         }
         return parse(title, object("imdb", imdb), true).merge(title, previous);
     }
 
     TvMeta merge(String title, TvMeta old) {
         if (old == null || conflicted) return this;
-        if (old.conflicted || !imdb.isEmpty() && !old.imdb.isEmpty() && !imdb.equals(old.imdb)
-                || year > 0 && old.year > 0 && old.year != year) return conflict(title,year > 0 ? year : old.year);
+        if (contradicts(old)) return conflict(title,year > 0 ? year : old.year);
         return new TvMeta(title, named, imdb.isEmpty() ? old.imdb : imdb, year > 0 ? year : old.year,
                 minutes > 0 ? minutes : old.minutes, genres.isEmpty() ? old.genres : genres,
-                languages.isEmpty() ? old.languages : languages, edition.isEmpty() ? old.edition : edition,
+                // An explicit but unrecognised detail label (e.g. "kein Deutsch")
+                // cannot inherit an older positive audio claim from the card.
+                audioDeclared ? languages : old.languages, audioDeclared || old.audioDeclared,
+                edition.isEmpty() ? old.edition : edition,
                 collection.isEmpty() ? old.collection : collection, part == 0 ? old.part : part, false);
     }
 

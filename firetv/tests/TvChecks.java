@@ -92,6 +92,8 @@ public final class TvChecks extends Instrumentation {
                 return null;
             });
             if ("trailer".equals(role)) trailer();
+            else if ("catalog-identity".equals(role)) catalogIdentity();
+            else if ("catalog-legacy".equals(role) || "catalog-upgrade".equals(role)) catalogUpgrade();
             else if ("identity-filters".equals(role)) identityFilters();
             else if ("conflict-ui".equals(role)) conflictUi();
             else if ("discovery".equals(role)) discovery();
@@ -287,6 +289,168 @@ public final class TvChecks extends Instrumentation {
         List<TvLibrary.Title> results = new java.util.ArrayList<>();
         for (TvDiscovery.Hit hit : model.search(query,pool)) results.add(hit.title);
         verify(results.size() == expected.length && results.containsAll(Arrays.asList(expected)), query);
+    }
+
+    private TvLibrary.Title current(TvLibrary library,String id) {
+        for (TvLibrary.Title item : library.titles()) if (item.id.equals(id)) return item;
+        throw new AssertionError("Missing catalog item");
+    }
+
+    private void blocked(TvDiscovery model,TvLibrary.Title title,String step) {
+        List<TvLibrary.Title> one = Arrays.asList(title);
+        verify(!title.meta.named && title.meta.id().isEmpty() && title.meta.conflicted,step + " identity");
+        verify(TvFilms.facts(title.meta) == null && !TvTrailer.available(title),step + " trailer");
+        verify(TvTogether.candidates(one).isEmpty()
+                && !title.meta.matches(object("id","tt0298148"),false)
+                && !title.meta.matches(object("id","tt0304141"),false),step + " room");
+        verify(title.meta.minutes == 0 && title.meta.languages.isEmpty()
+                && model.search("mit deutscher Tonspur",one).isEmpty()
+                && model.search("höchstens 100 Minuten",one).isEmpty(),step + " filters");
+    }
+
+    private String fixtureDescriptor() {
+        return object("id","fixture-catalog","version",1,"name","Katalogtest",
+                "origin","https://catalog.invalid/","index","https://catalog.invalid/index.xml",
+                "mediaHosts",new JSONArray().put("media.invalid"),"listing",object("items","a.film"),
+                "detail",object("title","h1","imdb","a.imdb","groups","div.watch")).toString();
+    }
+
+    private void catalogUpgrade() throws Exception {
+        TvLibrary library = activity.library;
+        check(!library.isAccountLibrary(),"guest-only catalog");
+        FixtureCatalog feed = new FixtureCatalog();
+        java.net.URL.setURLStreamHandlerFactory(protocol -> "https".equals(protocol) ? feed : null);
+        feed.listing += FixtureCatalog.card(FixtureCatalog.POTTER,"").replace(FixtureCatalog.PATH,"/film/second");
+        if ("catalog-legacy".equals(role)) {
+            List<TvLibrary.Title> rows = library.importJson(fixtureDescriptor());
+            check(library.details(rows.get(0)).meta.conflicted,"legacy conflict");
+            check(library.details(rows.get(1)).meta.languages.contains("de"),"legacy page language");
+            if (!library.isSaved(rows.get(0))) library.toggleSaved(rows.get(0));
+            // am instrument force-stops the process on completion. Flush both
+            // preference files before the independent upgrade invocation.
+            check(((android.content.SharedPreferences)get(library,"library")).edit().commit(),"legacy catalog saved");
+            check(library.options().edit().commit() && library.isSaved(rows.get(0)),"legacy favorite saved");
+            return;
+        }
+        TvLibrary.Catalog source = library.catalogs().stream().filter(c -> "fixture-catalog".equals(c.id))
+                .findFirst().get();
+        try {
+            TvLibrary.Title first = library.searchCatalogIndexes("Askaban").get(0);
+            check(first.meta.conflicted,"legacy block");
+            check(library.isSaved(first),"legacy favorite");
+            TvLibrary.Title second = library.titles().stream().filter(t -> t.id.startsWith("catalog:fixture-catalog:")
+                    && !t.id.equals(first.id))
+                    .findFirst().get();
+            check(second.meta.languages.isEmpty() && second.meta.id().equals("tt0304141"),"legacy invalidated language");
+            check(library.details(first).meta.conflicted,"no legacy proof");
+            feed.listing = FixtureCatalog.card(FixtureCatalog.POTTER,"");
+            check(library.refresh(source).get(0).meta.conflicted,"fresh legacy listing");
+            check(library.details(first).meta.id().equals("tt0304141") && library.isSaved(first),"legacy recovery");
+            library.toggleSaved(first);
+        } finally {
+            library.removeCatalog(source);
+        }
+    }
+
+    private void catalogIdentity() throws Exception {
+        TvLibrary library = activity.library;
+        check(!library.isAccountLibrary(),"guest-only catalog");
+        TvDiscovery model = (TvDiscovery)get(activity,"discovery");
+        model.load(activity);
+        FixtureCatalog feed = new FixtureCatalog();
+        java.net.URL.setURLStreamHandlerFactory(protocol -> "https".equals(protocol) ? feed : null);
+        TvLibrary.Title first = library.importJson(fixtureDescriptor()).get(0);
+        TvLibrary.Catalog source = library.catalogs().stream().filter(c -> "fixture-catalog".equals(c.id))
+                .findFirst().get();
+        try {
+            check(first.meta.id().equals("tt0298148") && first.meta.minutes == 92,"verified listing");
+            TvLibrary.Title slug = library.searchCatalogIndexes("Shrek").get(0);
+            verify(!slug.meta.named && !TvTrailer.available(slug),"unverified slug");
+            TvLibrary.Title oldIndex = library.searchCatalogIndexes("Askaban").get(0);
+            verify(oldIndex.id.equals(first.id) && oldIndex.meta.id().equals(first.meta.id()),"same catalog key");
+            TvLibrary.Title conflict = library.details(first);
+            check(!conflict.episodes.isEmpty(),"local playback retained");
+            blocked(model,conflict,"initial");
+            blocked(model,current(new TvLibrary(activity),first.id),"reopen");
+            blocked(model,library.refresh(source).get(0),"refresh");
+            blocked(model,library.searchCatalogIndexes("Askaban").get(0),"cached index");
+            blocked(model,library.details(oldIndex),"stale hit");
+            blocked(model,library.details(conflict),"old detail");
+            feed.detail = null;
+            try { library.details(first); throw new AssertionError("offline"); } catch (IOException expected) {}
+            blocked(model,current(library,first.id),"offline");
+            feed.detail = "<h1>Shrek 2</h1><div class='watch'><video src='https://media.invalid/example.webm'></video></div>";
+            blocked(model,library.details(first),"no independent year");
+            feed.listing = FixtureCatalog.card(FixtureCatalog.POTTER,"");
+            feed.detail = FixtureCatalog.detail(FixtureCatalog.POTTER,"tt0304141","");
+            blocked(model,library.refresh(source).get(0),"corrected listing alone");
+            TvLibrary.Title correct = library.details(oldIndex);
+            verify(correct.meta.id().equals("tt0304141") && correct.meta.minutes == 141
+                    && TvTrailer.available(correct),"repaired facts");
+            verify(TvTogether.candidates(Arrays.asList(correct)).containsKey("tt0304141")
+                    && TvTogether.media(correct,correct.episodes.get(0)).getString("id").equals("tt0304141"),
+                    "repaired room");
+            expectHits(model,"über 120 Minuten",Arrays.asList(correct),correct);
+            expectHits(model,"mit deutscher Tonspur",Arrays.asList(correct));
+            verify(current(new TvLibrary(activity),first.id).meta.id().equals("tt0304141"),"repaired persisted");
+            feed.listing = FixtureCatalog.card(FixtureCatalog.POTTER,"de");
+            verify(library.refresh(source).get(0).meta.languages.contains("de"),"explicit list audio");
+            feed.detail = FixtureCatalog.detail(FixtureCatalog.POTTER,"tt0304141","English (Deutsch Untertitel)");
+            TvLibrary.Title audio = library.details(first);
+            verify(audio.meta.languages.equals(Arrays.asList("en")),"explicit detail audio");
+            verify(library.refresh(source).get(0).meta.languages.equals(Arrays.asList("en")),"preserve fresh audio");
+            feed.detail = FixtureCatalog.detail(FixtureCatalog.POTTER,"tt0304141","kein Deutsch");
+            TvLibrary.Title negative = library.details(first);
+            verify(negative.meta.languages.isEmpty(),"no German after negative detail label");
+            expectHits(model,"mit deutscher Tonspur",Arrays.asList(negative));
+            expectHits(model,"kein Deutsch",Arrays.asList(negative));
+            verify(library.refresh(source).get(0).meta.languages.isEmpty(),"no German after refresh");
+            feed.listing = FixtureCatalog.card(FixtureCatalog.POTTER,"");
+            verify(library.refresh(source).get(0).meta.languages.isEmpty(),"removed audio");
+            feed.listing = FixtureCatalog.card(FixtureCatalog.SHREK,"");
+            blocked(model,library.refresh(source).get(0),"switched listing");
+            feed.detail = FixtureCatalog.detail(FixtureCatalog.SHREK,"tt0298148","de");
+            verify(library.details(first).meta.id().equals("tt0298148"),"corrected detail");
+            feed.listing += FixtureCatalog.card(FixtureCatalog.POTTER,"");
+            blocked(model,library.refresh(source).get(0),"duplicate cards");
+            blocked(model,library.details(first),"ambiguous cards");
+            feed.listing = "<a class='film' href='/film/other'>Other</a>";
+            library.refresh(source);
+            blocked(model,library.searchCatalogIndexes("Askaban").get(0),"removed card");
+            blocked(model,library.details(first),"missing proof");
+            feed.listing = FixtureCatalog.card(FixtureCatalog.SHREK,"");
+            blocked(model,library.refresh(source).get(0),"restored card");
+            feed.duringDetail = () -> {
+                feed.listing = FixtureCatalog.card(FixtureCatalog.POTTER,"");
+                try { library.refresh(source); } catch (Exception e) { throw new IllegalStateException(e); }
+            };
+            boolean stale = false;
+            try { library.details(first); } catch (IOException expected) { stale = true; }
+            verify(stale,"concurrent refresh");
+            blocked(model,current(library,first.id),"newer list wins");
+            feed.detail = FixtureCatalog.detail(FixtureCatalog.POTTER,"tt0304141","de");
+            TvLibrary.Title finalTitle = library.details(first);
+            verify(finalTitle.meta.id().equals("tt0304141") && finalTitle.meta.languages.contains("de"),
+                    "final recovery");
+            expectHits(model,"mit deutscher Tonspur",Arrays.asList(finalTitle),finalTitle);
+            feed.detail = FixtureCatalog.detail(FixtureCatalog.SHREK,"tt0298148","").replace("class='watch'","");
+            try { library.details(first); throw new AssertionError("no video"); } catch (IOException expected) {}
+            blocked(model,current(library,first.id),"conflict without media");
+            feed.detail = FixtureCatalog.detail(FixtureCatalog.POTTER,"tt0304141","").replace("class='watch'","");
+            try { library.details(first); throw new AssertionError("no video"); } catch (IOException expected) {}
+            blocked(model,current(library,first.id),"no media no release");
+            feed.detail = FixtureCatalog.detail(FixtureCatalog.POTTER,"tt0304141","");
+            verify(library.details(first).meta.id().equals("tt0304141"),"available again");
+            feed.detail += "<a class='imdb' data-imdb='tt0298148'>IMDb</a>";
+            blocked(model,library.details(first),"multiple IMDb elements");
+            feed.detail = FixtureCatalog.detail(FixtureCatalog.POTTER,"","")
+                    + "<script type='application/ld+json'>{\"@type\":\"Movie\",\"name\":\""
+                    + FixtureCatalog.POTTER + "\",\"imdb\":\"tt0298148\"}</script>";
+            blocked(model,library.details(first),"multiple structured records");
+            check(regressions.isEmpty(), "Failed " + regressions.size() + " " + regressions);
+        } finally {
+            library.removeCatalog(source);
+        }
     }
 
     private void identityFilters() throws Exception {

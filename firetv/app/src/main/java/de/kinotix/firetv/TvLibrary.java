@@ -84,12 +84,42 @@ final class TvLibrary {
     private static final Pattern SLUG_SEPARATOR = Pattern.compile("[-_]+");
     private static final Pattern DIACRITIC = Pattern.compile("\\p{M}");
 
+    /** The last actual HTML card, independent of the detail page and the sitemap slug. */
+    private static final class ListingFacts {
+        final String title;
+        final TvMeta meta;
+
+        ListingFacts(String title, TvMeta meta) {
+            this.title = title;
+            this.meta = meta;
+        }
+
+        boolean unchanged(ListingFacts previous) {
+            return previous != null && title.equals(previous.title)
+                    && meta.store().toString().equals(previous.meta.store().toString());
+        }
+
+        TvMeta check(String name, TvMeta detail, boolean blocked) {
+            boolean sameId = !meta.imdb.isEmpty() && meta.imdb.equals(detail.imdb);
+            boolean sameTitle = TvMeta.normalize(TvMeta.baseTitle(title,meta.year)).equals(
+                    TvMeta.normalize(TvMeta.baseTitle(name,detail.year)));
+            // A blocked record needs a fresh, independent detail identity. A
+            // missing IMDb cannot be filled from the very card under dispute.
+            boolean confirmed = sameId || sameTitle && meta.year > 0 && meta.year == detail.year;
+            if (meta.contradicts(detail) || blocked && !confirmed
+                    || !sameId && !sameTitle && (!meta.imdb.isEmpty() || !detail.imdb.isEmpty()))
+                return TvMeta.conflict(name,detail.year > 0 ? detail.year : meta.year);
+            return sameTitle || sameId ? detail.merge(name,meta) : detail;
+        }
+    }
+
     static final class Title {
         final String id, title, poster, provider, description;
         final boolean isSeries;
         final List<Episode> episodes;
         final TvMeta meta;
         private final String catalogId, address;
+        private final ListingFacts listing;
 
         boolean fromCatalog() { return catalogId != null; }
 
@@ -101,8 +131,15 @@ final class TvLibrary {
 
         private Title(String id, String title, String poster, String provider, String description,
                       boolean isSeries, List<Episode> episodes, String catalogId, String address, TvMeta facts) {
+            this(id,title,poster,provider,description,isSeries,episodes,catalogId,address,facts,null);
+        }
+
+        private Title(String id, String title, String poster, String provider, String description,
+                      boolean isSeries, List<Episode> episodes, String catalogId, String address, TvMeta facts,
+                      ListingFacts listing) {
             this.id = id;
             this.meta = isSeries ? facts : TvFilms.enrich(title, facts);
+            this.listing = listing;
             this.title = title;
             this.poster = poster;
             this.provider = provider;
@@ -111,6 +148,11 @@ final class TvLibrary {
             this.episodes = immutable(episodes);
             this.catalogId = catalogId;
             this.address = address;
+        }
+
+        private Title block(ListingFacts latest) {
+            return new Title(id,title,poster,provider,"",isSeries,Collections.emptyList(),catalogId,address,
+                    TvMeta.conflict(title,meta.year),latest);
         }
     }
 
@@ -1015,47 +1057,47 @@ final class TvLibrary {
             }
             SharedPreferences.Editor edit = library.edit().remove(CATALOG_REFRESH + source.id);
             queueCatalog(edit, source.id, source);
-            replaceCatalog(source, found, edit);
+            return replaceCatalog(source, found, edit);
         }
-        return found;
     }
 
     List<Title> refresh(Catalog source) throws IOException, JSONException {
         List<Title> found = listing(source);
         synchronized (this) {
             if (catalogs.get(source.id) != source) throw new IOException("Dieser Katalog wurde geändert.");
-            replaceCatalog(source, found, library.edit().remove(CATALOG_REFRESH + source.id));
+            return replaceCatalog(source, found, library.edit().remove(CATALOG_REFRESH + source.id));
         }
-        return found;
     }
 
-    private void replaceCatalog(Catalog source, List<Title> found, SharedPreferences.Editor edit)
+    private List<Title> replaceCatalog(Catalog source, List<Title> found, SharedPreferences.Editor edit)
             throws JSONException, IOException {
         LinkedHashMap<String, Catalog> nextCatalogs = new LinkedHashMap<>(catalogs);
         LinkedHashMap<String, Title> nextTitles = withoutCatalog(source.id);
         LinkedHashMap<String, Title> listing = new LinkedHashMap<>();
         for (Title title : found) {
             Title prior = titles.get(title.id);
-            if (prior != null && !prior.meta.conflicted && !title.meta.conflicted && source.id.equals(prior.catalogId)
-                    && TvMeta.normalize(TvMeta.baseTitle(prior.title,prior.meta.year)).equals(
-                            TvMeta.normalize(TvMeta.baseTitle(title.title,title.meta.year)))) {
-                TvMeta facts = title.meta.merge(title.title,prior.meta);
-                if (!facts.conflicted) {
+            if (prior != null && source.id.equals(prior.catalogId)) {
+                if (title.meta.contradicts(prior.meta)) {
+                    title = title.block(title.listing);
+                } else if (title.address.equals(prior.address) && title.listing.unchanged(prior.listing)) {
+                    // A changed HTML card must not inherit stale detail audio or duration.
                     title = new Title(title.id,title.title,title.poster == null || title.poster.isEmpty() ? prior.poster : title.poster,
                             title.provider,prior.description,title.isSeries || prior.isSeries,Collections.emptyList(),
-                            title.catalogId,title.address,facts);
+                            title.catalogId,title.address,prior.meta,title.listing);
                 }
             }
             listing.put(title.id, title);
         }
         for (Title title : titles.values()) {
-            if (source.id.equals(title.catalogId) && !listing.containsKey(title.id) && retainTitle(title)) {
-                nextTitles.put(title.id, title);
+            if (source.id.equals(title.catalogId) && !listing.containsKey(title.id)) {
+                if (title.meta.conflicted) nextTitles.put(title.id,title.block(null));
+                else if (retainTitle(title)) nextTitles.put(title.id, title);
             }
         }
         nextCatalogs.put(source.id, source);
         nextTitles.putAll(listing);
         store(nextTitles, nextCatalogs, edit);
+        return new ArrayList<>(listing.values());
     }
 
     synchronized void removeCatalog(Catalog source) throws IOException, JSONException {
@@ -1112,8 +1154,13 @@ final class TvLibrary {
             String poster = poster(item, name, reply.uri);
             String id = catalogTitleId(source, path);
             boolean series = !prefix.isEmpty() && path.startsWith(prefix);
-            found.putIfAbsent(id, new Title(id, name, poster, source.name, "", series,
-                    Collections.emptyList(), source.id, address, TvMeta.listing(name, item)));
+            TvMeta meta = TvMeta.listing(name,item);
+            if (!series) meta = TvFilms.enrich(name,meta);
+            Title current = new Title(id,name,poster,source.name,"",series,Collections.emptyList(),source.id,address,
+                    meta,new ListingFacts(name,meta));
+            Title earlier = found.putIfAbsent(id,current);
+            if (earlier != null && earlier.meta.contradicts(current.meta))
+                found.put(id,earlier.block(new ListingFacts(earlier.title,TvMeta.conflict(earlier.title,earlier.meta.year))));
             if (found.size() >= 200) break;
         }
         if (found.isEmpty()) throw new IOException("Der Katalog enthält keine passenden Titel.");
@@ -1125,9 +1172,17 @@ final class TvLibrary {
                 Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
     }
 
-    Title details(Title title) throws IOException {
-        if (title.catalogId == null || !title.episodes.isEmpty()) return title;
-        Catalog source = catalogFor(title);
+    Title details(Title requested) throws IOException {
+        if (requested.catalogId == null) return requested;
+        Catalog source;
+        Title prior;
+        synchronized (this) {
+            source = catalogFor(requested);
+            prior = titles.get(requested.id);
+        }
+        // A stale card or a second object from the index cannot bypass the
+        // latest list evidence for this exact catalogue key.
+        Title title = prior == null ? requested : prior;
         Reply reply = download(https(title.address), source.catalogHosts, false);
         Document document = Jsoup.parse(reply.body, reply.uri.toString());
         JSONObject rules = source.detail;
@@ -1191,10 +1246,20 @@ final class TvLibrary {
                     Collections.emptyMap(), row.links));
         }
         found.sort(Comparator.comparingInt((Episode row) -> row.season).thenComparingInt(row -> row.episode));
-        if (found.isEmpty()) throw new IOException("Der Katalog hat keine verfügbaren Folgen oder Videos geliefert.");
-        return rememberCatalogTitle(source, new Title(title.id, name, poster, title.provider, description,
-                title.isSeries || found.size() > 1, found, source.id, title.address,
-                TvMeta.details(name, document, selector(rules, "imdb", false), title.meta)));
+        boolean series = title.isSeries || found.size() > 1;
+        TvMeta facts = TvMeta.details(name,document,selector(rules,"imdb",false),TvMeta.parse(name,null,true));
+        if (!series) facts = TvFilms.enrich(name,facts);
+        if (title.listing != null) facts = title.listing.check(name,facts,title.meta.conflicted);
+        else if (title.meta.conflicted) facts = TvMeta.conflict(name,facts.year);
+        Title resolved = new Title(title.id,name,poster,title.provider,description,
+                series,found,source.id,title.address,facts,title.listing);
+        if (found.isEmpty()) {
+            // A clear contradiction still counts if the source is temporarily
+            // missing. Only a complete detail response can clear an old block.
+            if (prior != null && resolved.meta.conflicted) rememberCatalogTitle(source,prior,resolved);
+            throw new IOException("Der Katalog hat keine verfügbaren Folgen oder Videos geliefert.");
+        }
+        return rememberCatalogTitle(source,prior,resolved);
     }
 
     Episode resolve(Title title, Episode episode) throws IOException {
@@ -1411,7 +1476,9 @@ final class TvLibrary {
         List<IndexMatch> ordered = new ArrayList<>(best);
         ordered.sort(INDEX_ORDER);
         List<Title> result = new ArrayList<>();
-        for (IndexMatch hit : ordered) result.add(hit.title);
+        synchronized (this) {
+            for (IndexMatch hit : ordered) result.add(titles.getOrDefault(hit.title.id,hit.title));
+        }
         return result;
     }
 
@@ -1530,7 +1597,8 @@ final class TvLibrary {
         if (detailAddress == null) return null;
         String prefix = source.detail.optString("seriesPrefix", "");
         Title item = new Title(catalogTitleId(source, path), title, "", source.name, "",
-                !prefix.isEmpty() && path.startsWith(prefix), Collections.emptyList(), source.id, detailAddress);
+                !prefix.isEmpty() && path.startsWith(prefix), Collections.emptyList(), source.id, detailAddress,
+                TvMeta.parse(title,null,false));
         int rank = normalized.equals(query) ? 0 : normalized.startsWith(query + " ") ? 1 :
                 normalized.contains(query) ? 2 : 3;
         return new IndexMatch(item, rank);
@@ -1589,9 +1657,9 @@ final class TvLibrary {
         return !laterSame && nextSeason ? new int[]{progress.season + 1,1} : null;
     }
 
-    private synchronized Title rememberCatalogTitle(Catalog source, Title resolved) throws IOException {
-        if (catalogs.get(source.id) != source) throw new IOException("Dieser Katalog wurde geändert.");
-        Title prior = titles.get(resolved.id);
+    private synchronized Title rememberCatalogTitle(Catalog source, Title prior, Title resolved) throws IOException {
+        if (catalogs.get(source.id) != source || titles.get(resolved.id) != prior)
+            throw new IOException("Der Katalog wurde während der Prüfung geändert. Öffne den Titel erneut.");
         if (resolved.isSeries && !resolved.episodes.isEmpty()) {
             JSONArray coordinates = new JSONArray();
             for (Episode e : resolved.episodes) coordinates.put(new JSONArray().put(e.season).put(e.episode));
@@ -1604,7 +1672,8 @@ final class TvLibrary {
             LinkedHashMap<String, Title> next = new LinkedHashMap<>(titles);
             // Persist only metadata so future opens continue to resolve fresh media links.
             next.put(resolved.id, new Title(resolved.id, resolved.title, resolved.poster, resolved.provider,
-                    resolved.description, resolved.isSeries, Collections.emptyList(), resolved.catalogId, resolved.address, resolved.meta));
+                    resolved.description, resolved.isSeries, Collections.emptyList(), resolved.catalogId, resolved.address,
+                    resolved.meta,resolved.listing));
             try {
                 store(next, catalogs);
             } catch (JSONException error) {
@@ -1691,6 +1760,9 @@ final class TvLibrary {
                 .put("series", title.isSeries).put("poster", title.poster).put("description", title.description)
                 .put("facts", title.meta.store());
         if (title.catalogId != null) {
+            row.put("catalogFactsVersion",2);
+            if (title.listing != null) row.put("listingFacts",TvJson.object("name",title.listing.title,
+                    "meta",title.listing.meta.store()));
             return row.put("catalog", title.catalogId).put("address", title.address).put("provider", title.provider);
         }
         JSONArray episodes = new JSONArray();
@@ -1729,11 +1801,22 @@ final class TvLibrary {
         String description = row.optString("description", "");
         boolean series = row.optBoolean("series", false);
         JSONObject saved = row.optJSONObject("facts");
+        boolean legacy = row.has("catalog") && row.optInt("catalogFactsVersion") < 2;
+        // The old HTML parser could have taken the page's language as film audio.
+        if (legacy && saved != null) saved.remove("audioLanguages");
         TvMeta facts = TvMeta.parse(title, saved,
                 saved == null ? row.has("catalog") || series : saved.optBoolean("named", false));
         if (row.has("catalog")) {
+            ListingFacts listing = null;
+            JSONObject stored = row.optJSONObject("listingFacts");
+            if (stored != null) {
+                String name = stored.getString("name");
+                listing = new ListingFacts(name,TvMeta.parse(name,stored.getJSONObject("meta"),true));
+            } else if (legacy && !facts.conflicted) {
+                listing = new ListingFacts(title,series ? facts : TvFilms.enrich(title,facts));
+            }
             return new Title(id, title, poster, row.optString("provider", ""), description, series,
-                    Collections.emptyList(), row.getString("catalog"), https(row.getString("address")).toString(), facts);
+                    Collections.emptyList(), row.getString("catalog"), https(row.getString("address")).toString(), facts,listing);
         }
         return new Title(id, title, poster, "", description, series, mediaEpisodes(row, id, series, true), null, null, facts);
     }

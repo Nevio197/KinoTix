@@ -4,7 +4,7 @@ const {randomUUID}=require('node:crypto')
 const {isDeepStrictEqual}=require('node:util')
 const core=require('./kino-core.js')
 const {ids,sha,discovery}=require('./discovery.cjs')
-const {track,normalizedLanguage}=require('./playback-plan.cjs')
+const {track,eligibleTracks}=require('./playback-plan.cjs')
 const read=file=>{try {return JSON.parse(fs.readFileSync(file,'utf8'))} catch{return {}}}
 const write=(file,data)=>{
   fs.writeFileSync(file+'.tmp',JSON.stringify(data),{mode:0o600})
@@ -145,7 +145,9 @@ function createFeatures({folder,library,cloud,notify=()=>{},now=Date.now}) {
     if(!active()) throw Error('Profil gewechselt.')
     if(change.home) saved.home={...core.home(change.home),updated:Math.max(now(),(saved.home?.updated||0)+1)}
     if(typeof change.stats==='boolean') {
-      if (!change.stats) segment=undefined
+      // Finish the already observed interval locally. The scheduled exchange
+      // reads the new opt-out below and cannot upload viewing intervals.
+      if (!change.stats) finish()
       saved.stats=change.stats
     }
     if(typeof change.previews==='boolean') saved.previews=change.previews
@@ -184,30 +186,13 @@ function createFeatures({folder,library,cloud,notify=()=>{},now=Date.now}) {
   }
   function selection(title,episode,language,fixedQuality) {
     const info={title,episode}
-    const expected=core.norm(title.edition)
-    const preferred=normalizedLanguage(language || title.language)
-    const rows=[]
-    for(const [source,row] of episode.sources.entries()) {
-      for(const [quality,variant] of row.variants.entries()) {
-        if(Number.isInteger(fixedQuality) && fixedQuality!==quality) continue
-        const effective=track(title,row,variant),explicit=track({},row,variant)
-        if(expected && effective.edition!==expected) continue
-        const languageRank=!preferred?0:explicit.language===preferred?3:
-          effective.language===preferred?2:!effective.language?1:0
-        rows.push({source,quality,...effective,languageRank,confirmedCut:Number(!!explicit.edition)})
-      }
-    }
+    const rows=eligibleTracks(title,episode,language,fixedQuality)
     if(!rows.length) throw Error('Für diese Schnittfassung und Qualität ist keine passende Quelle verfügbar.')
-    // A reliable source can only outrank another one on the same cut and
-    // language. Prefer explicit track metadata to title defaults and guesses.
-    rows.sort((a,b)=>b.languageRank-a.languageRank || (expected?b.confirmedCut-a.confirmedCut:0))
-    const first=rows[0]
     const candidates=new Map()
     // Keep the first eligible quality for each source. Historical errors
     // choose between sources, never between compatible resolutions.
     for (const row of rows) {
-      if(candidates.has(row.source) || row.edition!==first.edition || row.language!==first.language ||
-         row.languageRank!==first.languageRank || row.confirmedCut!==first.confirmedCut) continue
+      if(candidates.has(row.source)) continue
       const variant=episode.sources[row.source].variants[row.quality]
       const stats=scores[sourceKey(info,row.source,row.quality)]
       const score=core.sourceScore({...stats,height:variant.height||0},now())+(stats?0:.35)

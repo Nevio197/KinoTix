@@ -304,11 +304,24 @@ async function fillTaste(wrapper,watched) {
   }
 }
 function setupExperience() {
+  let pendingHome
+  function refreshHome() {
+    if(settings.open || !pendingHome) return
+    const previous=pendingHome
+    pendingHome=null
+    // A profile switch or navigation while the dialog was open may have
+    // replaced this page already. Never reopen it over the new view.
+    if(!active && previous===main.querySelector('.home-tools')) void showHome()
+  }
+  settings.addEventListener('close',refreshHome)
   status(message=>{
     if(message.type!=='preferences') return
     const changed=JSON.stringify(userOptions.home)!==JSON.stringify(message.value.home)
     userOptions=message.value
-    if(changed && !active && !settings.open && main.querySelector('.home-tools')) void showHome()
+    if(changed) {
+      pendingHome=!active && main.querySelector('.home-tools')
+      refreshHome()
+    }
   })
   document.addEventListener('focusin',event=>{if(event.target.closest('dialog'))previewPlayer.stop()})
 }
@@ -335,10 +348,10 @@ async function smartSearch(initial='') {
         section.classList.add('smart-results')
         results.replaceChildren(section)
       } else results.replaceChildren(notice('Keine bestätigten Treffer','Kein geprüfter Titel erfüllt deine Vorgaben. Versuche es mit einer anderen Beschreibung.'))
-      if(data.uncheckedAudio) {
-        const n=data.uncheckedAudio
+      const n=Math.max(data.uncheckedAudio||0,data.uncheckedRuntime||0,data.uncheckedSubtitles||0)
+      if(n) {
         results.append(make('p','Bei '+(n===1?'einem weiteren Katalogtitel':n.toLocaleString('de-DE')+' weiteren Katalogtiteln')+
-          ' blieb die Tonspur ungeprüft. Mit einem Filmtitel kannst du die Suche eingrenzen.','smart-limit'))
+          ' ließen sich die Angaben nicht prüfen. Mit einem Filmtitel kannst du die Suche eingrenzen.','smart-limit'))
       }
     } catch(e) {
       if(id!==viewId || rev!==revision)return

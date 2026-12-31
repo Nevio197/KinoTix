@@ -135,7 +135,12 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
       !unavailableListings.has(id)
     const mismatch=disagree(a,b) || (blockedAt(value.url) && !canClear)
     if (markBlocked(id,value.url,mismatch)) saveShelves()
-    return mismatch?uncertain(value):value
+    if (mismatch) return uncertain(value)
+    // Keep an explicit cut from the listing only after both responses
+    // confirm the title. A detail-specific cut always takes precedence.
+    if (confirmed && listed.edition && !value.edition &&
+        Boolean(listed.isSeries)===Boolean(value.isSeries)) return {...value,edition:listed.edition}
+    return value
   }
   function listedTitle(item) {
     const cached=titles.get(item.url)
@@ -490,7 +495,10 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
     if (!episode || !source) throw Error('Diese Folge ist nicht verfügbar.')
     const key=url+'|'+season+'|'+number
     const cached=videos.get(key)
-    if (cached && cached.until>Date.now()) return {...cached.value,title:checkedDetail(cached.value.title)}
+    if (cached && cached.until>Date.now() && cached.raw===titles.get(url)?.value) {
+      return {...cached.value,title:value}
+    }
+    const raw=titles.get(url)?.value
     const responses=await Promise.allSettled(episode.links.map((address,index)=>resolve(source,address,index)))
     const sources=responses.filter(row=>row.status==='fulfilled' && row.value?.variants.length).map(row=>row.value)
     if (!sources.length) {
@@ -505,7 +513,7 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
       throw Error('Keine der Katalogquellen hat einen direkt abspielbaren Videostream geliefert.')
     }
     const result={title:value,episode:{...episode,sources}}
-    videos.set(key,{until:Date.now()+120000,value:result})
+    if (raw && raw===titles.get(url)?.value) videos.set(key,{until:Date.now()+120000,value:result,raw})
     return result
   }
   async function searchResults(query,sourceId) {

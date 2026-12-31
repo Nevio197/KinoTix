@@ -1,8 +1,12 @@
 const fs = require('node:fs')
+const {createHash} = require('node:crypto')
 const {pipeline} = require('node:stream/promises')
 const {https, decodeTitle} = require('./catalog-format.cjs')
 const {request} = require('./source-check.cjs')
 const {approvedHandoff} = require('./playback-network.cjs')
+const {eligibleTracks,track,normalizedLanguage} = require('./playback-plan.cjs')
+const {trackData} = require('./film-fields.cjs')
+const {disagree} = require('./discovery.cjs')
 
 const reserve = 512 * 1024 * 1024
 const extensions = new Map([
@@ -11,6 +15,31 @@ const extensions = new Map([
 ])
 const number = value => Number.isSafeInteger(Number(value)) && Number(value)>0 ? Number(value) : 0
 class DownloadError extends Error {}
+const addressInText=/(?:\/\/|(?:https?|file|ftp|data|blob):|\bwww\.)/i
+const unavailableTrack=()=>new DownloadError('Die gewählte Sprache oder Schnittfassung ist nicht mehr verfügbar. Bitte prüfe die Auswahl erneut.')
+// Remember only the effective labels. The source object, signed address and
+// playback links must never be copied into a job or sent to the renderer.
+function labels(title,source,variant) {
+  const declared={...trackData(source),...trackData(variant)}
+  const fields={...trackData(title),...declared}
+  if(Object.values(fields).some(value=>addressInText.test(value))) return null
+  return {...fields,explicitLanguage:!!declared.language,explicitEdition:!!declared.edition}
+}
+const cut=row=>track({}, {},row).edition || row.edition || ''
+function sameTrack(previous,current) {
+  if (!current) return false
+  const a=track({}, {},previous),b=track({}, {},current)
+  return (!previous.explicitLanguage || current.explicitLanguage) &&
+    (!previous.explicitEdition || current.explicitEdition) &&
+    (a.edition || previous.edition || '')===(b.edition || current.edition || '') &&
+    (a.language || previous.language || '')===(b.language || current.language || '')
+}
+function checkTitle(previous,current) {
+  if(previous && (Boolean(previous.isSeries)!==Boolean(current.isSeries) ||
+      !previous.identityConflict && disagree(previous,current))) {
+    throw new DownloadError('Der Titel hat sich geändert. Bitte prüfe die Auswahl erneut.')
+  }
+}
 function safeMessage(error) {
   if (error instanceof DownloadError) return error.message
   if (error.code==='ENOSPC') return 'Zu wenig Speicherplatz. Gib Speicher frei und versuche es erneut.'
@@ -30,7 +59,7 @@ function rangeInfo(headers) {
 }
 function validator(headers) {
   const tag = headers.get('etag')
-  if (/^"[^"\r\n]{1,250}"$/.test(tag)) return tag
+  if (/^"[^"\r\n]{1,250}"$/.test(tag) && !addressInText.test(tag)) return tag
   const modified = headers.get('last-modified')
   return modified && Number.isFinite(Date.parse(modified)) ? new Date(modified).toUTCString() : ''
 }
@@ -44,7 +73,12 @@ function checkSpace(folder, remaining) {
 
 // The renderer never supplies a URL, a filesystem path or HTTP headers.
 // Follow only hops allowed by the actual playback catalog, including after failover.
-function downloadNetwork({catalog, network, folder,media}) {
+function downloadNetwork({catalog, network, folder,media,audioLanguage=()=>''}) {
+  function seasonPreference(title) {
+    const fields=labels(title)
+    if(!fields) throw unavailableTrack()
+    return {edition:fields.edition,language:normalizedLanguage(audioLanguage() || fields.language)}
+  }
   async function open(candidate, method, headers, signal) {
     const {source,url} = candidate
     if (candidate.direct) {
@@ -52,6 +86,11 @@ function downloadNetwork({catalog, network, folder,media}) {
       const {url:ref,season,episode}=candidate.direct
       const registered=media?.episode(ref,season,episode)
       if(!registered?.sources.some(s=>s.variants.some(v=>v.url===url))) throw new DownloadError('Der Videolink ist nicht mehr in der Mediathek.')
+      const current=media.detail(ref)
+      checkTitle(candidate.direct.identity,current)
+      if(candidate.track && (current.edition && cut(current)!==cut(candidate.track) ||
+          !registered.sources.some(s=>s.variants.some(v=>v.url===url && v.height===candidate.height &&
+            sameTrack(candidate.track,labels(current,s,v)))))) throw unavailableTrack()
     } else if (!catalog.records().some(row=>row.source===source)) throw new DownloadError('Der Katalog wurde geändert.')
     // Some video hosts hand the actual bytes to a numbered CDN node. Allow
     // this narrow server-side handoff only, never arbitrary third-party URLs.
@@ -91,22 +130,39 @@ function downloadNetwork({catalog, network, folder,media}) {
     return 0
   }
 
-  async function options(item, signal) {
+  async function options(item, signal, previous) {
     const {url,season,episode}=item
     const direct=media && /^media:[a-f0-9]{64}$/.test(url) ? {url,season,episode}:null
     const {title,episode:resolved}=direct ? {title:media.detail(url),episode:media.episode(url,season,episode)}:
       await catalog.playback(url,season,episode,item)
     signal.throwIfAborted()
+    checkTitle(previous,title)
+    if(direct) direct.identity={title:title.title,imdb:title.imdb,year:title.year,
+      isSeries:title.isSeries,identityConflict:title.identityConflict}
     const id=!direct && (title.playbackCatalogId || decodeTitle(url).id)
     const source=direct?null:catalog.records().find(row=>row.id===id)?.source
     if (!direct && !source) throw new DownloadError('Dieser Katalog ist nicht verfügbar.')
+    // On retry the stored selection takes precedence over today's device
+    // preference. Filter before measuring, including the one-byte GET probe.
+    const saved=previous?.track,preference=previous?.preference
+    const sources=(resolved?.sources || []).map(s=>saved || preference?.edition ?
+      {...s,variants:s.variants.filter(v=>{
+        const current=labels(title,s,v)
+        return saved?sameTrack(saved,current):current && cut(current)===cut(preference)
+      })} : s)
+    const rows=eligibleTracks(title,{sources},saved?saved.language:preference?.language ?? audioLanguage())
+    if (!rows.length) throw unavailableTrack()
     const seen=new Set(), files=[]
-    for (const variant of resolved?.sources.flatMap(entry=>entry.variants) || []) {
+    for (const row of rows) {
+      const entry=sources[row.source],variant=entry.variants[row.quality]
       if(seen.has(variant.url) || !variant.url.startsWith('https://')) continue
       const address=https(variant.url)
       if (/\.(?:m3u8|mpd)$/i.test(address.pathname) || (source && !source.mediaHosts.includes(address.hostname))) continue
+      const track=labels(title,entry,variant)
+      if(!track) continue
       seen.add(variant.url)
-      files.push({source:source || {mediaHosts:[address.hostname]},direct,url:variant.url,height:variant.height})
+      const resource=createHash('sha256').update(variant.url).digest('hex')
+      files.push({source:source || {mediaHosts:[address.hostname]},direct,url:variant.url,height:variant.height,track,resource})
       if (files.length===12) break
     }
     if (!files.length) throw new DownloadError('Keine herunterladbare Videodatei gefunden.')
@@ -134,7 +190,9 @@ function downloadNetwork({catalog, network, folder,media}) {
     let response
     try {
       const local=fs.lstatSync(part,{throwIfNoEntry:false})
-      let offset=job.validator && job.height===file.height && job.bytes<job.total &&
+      // Validators are scoped to one resource. Two sources may legitimately
+      // return the same ETag for different video bytes.
+      let offset=job.validator && job.resource===file.resource && job.height===file.height && job.bytes<job.total &&
         local?.isFile() && local.size===job.bytes && local.nlink===1 ? job.bytes : 0
       let result=await open(file,'GET',offset ? {Range:'bytes='+offset+'-', 'If-Range':job.validator} : {},limit)
       response=result.response
@@ -161,7 +219,8 @@ function downloadNetwork({catalog, network, folder,media}) {
       checkSpace(folder,Math.max(0,total-(local?.isFile() ? local.size : 0)))
       limit.throwIfAborted()
       if (!offset) fs.rmSync(part,{force:true})
-      Object.assign(job,{height:file.height,total,bytes:offset,ext,validator:validator(response.headers)})
+      Object.assign(job,{height:file.height,total,bytes:offset,ext,validator:validator(response.headers),
+        resource:file.resource,track:file.track})
       update(true)
       let checkedAt=offset, budget=available(folder)-reserve
       const flags=offset ? fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW : 'wx'
@@ -169,15 +228,16 @@ function downloadNetwork({catalog, network, folder,media}) {
       await pipeline(response.body,async function* (stream) {
         for await (const chunk of stream) {
           timer.refresh()
-          job.bytes+=chunk.byteLength
-          if(job.tripLimit && job.bytes>job.tripLimit) throw new DownloadError('Die Datei ist größer als im Reisepaket vorgesehen.')
-          if (total && job.bytes>total) throw new DownloadError('Die Datei ist größer als angekündigt.')
-          if (job.bytes-checkedAt>budget) throw new DownloadError('Zu wenig Speicherplatz. KinoTix lässt 512 MiB frei.')
-          if (job.bytes-checkedAt>=8*1024*1024) {
+          const next=job.bytes+chunk.byteLength
+          if(job.tripLimit && next>job.tripLimit) throw new DownloadError('Die Datei ist größer als im Reisepaket vorgesehen.')
+          if (total && next>total) throw new DownloadError('Die Datei ist größer als angekündigt.')
+          if (next-checkedAt>=8*1024*1024) {
+            // This block and buffered writes are not necessarily on disk yet.
+            checkedAt=fs.statSync(part,{throwIfNoEntry:false})?.size || 0
             budget=available(folder)-reserve
-            if (budget<Math.max(0,total-job.bytes)) throw new DownloadError('Zu wenig Speicherplatz. KinoTix lässt 512 MiB frei.')
-            checkedAt=job.bytes
           }
+          if (Math.max(next,total)-checkedAt>budget) throw new DownloadError('Zu wenig Speicherplatz. KinoTix lässt 512 MiB frei.')
+          job.bytes=next
           yield chunk
           update(false)
         }
@@ -191,7 +251,7 @@ function downloadNetwork({catalog, network, folder,media}) {
       await response?.body?.cancel().catch(()=>{})
     }
   }
-  return {options,transfer}
+  return {options,transfer,seasonPreference}
 }
 
 module.exports={downloadNetwork,DownloadError,safeMessage,available,reserve}

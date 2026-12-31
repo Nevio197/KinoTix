@@ -60,6 +60,13 @@ function imageFor(item, className = '', loading = 'lazy') {
 const pendingCovers=new Map()
 const coverItems=new WeakMap()
 let loadingCovers=0
+// The preview is a sibling of the cover. Replacing the complete container
+// would detach a playing video when a slow cover or an image error arrives.
+function replaceCover(container,node) {
+  const previous=container.querySelector(':scope > img, :scope > .icon')
+  if (previous) previous.replaceWith(node)
+  else container.prepend(node)
+}
 const visibleCovers=new IntersectionObserver(entries=>{
   for (const entry of entries) {
     if (entry.isIntersecting) pendingCovers.set(entry.target,coverItems.get(entry.target))
@@ -77,15 +84,15 @@ function loadCovers() {
     void request('catalog-cover',{url:item.url}).then(poster=>{
       if (!container.isConnected || !poster || poster===item.poster) return
       const image=imageFor({...item,poster})
-      image.addEventListener('error',()=>container.replaceChildren(icon('play')),{once:true})
-      container.replaceChildren(image)
+      image.addEventListener('error',()=>image.replaceWith(icon('play')),{once:true})
+      replaceCover(container,image)
     }).catch(()=>{}).finally(()=>{loadingCovers--;loadCovers()})
   }
 }
 function art(item) {
   const container = make('span', '', 'card-art')
   const missing=()=>{
-    container.replaceChildren(icon('play'))
+    replaceCover(container,icon('play'))
     if (!item.skipCoverLookup && item.url?.startsWith('catalog:')) {
       coverItems.set(container,item)
       visibleCovers.observe(container)
@@ -138,7 +145,7 @@ function heroArtwork(hero, item) {
   hero.append(background,poster)
 }
 function feature(item, episode = null) {
-  const hero = make('section','','hero')
+  const hero = make('section','','hero hero-detail')
   heroArtwork(hero,item)
   const body = make('div','','hero-content')
   if (episode) body.append(make('p','Weiterschauen','eyebrow'))
@@ -162,6 +169,7 @@ function feature(item, episode = null) {
   else controls.append(action('Details öffnen',()=>openTitle(item),'primary'))
   body.append(controls)
   hero.append(body)
+  previewPlayer.bind(hero,item,hero)
   return hero
 }
 function emptyLibrary() {
@@ -211,7 +219,9 @@ function group(title, items, callback, isHistory = false) {
       if (caption) label.append(make('span',caption,'caption'))
       if (position) label.append(progressBar(position,'history-progress'))
     }
+    if(item.reason) label.append(make('span',item.reason,'caption reason'))
     card.append(art(item), label)
+    previewPlayer.bind(card,item)
     if (isHistory) {
       const shell = make('div','','history-card')
       const remove = iconAction('close','Aus Weiterschauen entfernen – '+item.title,
@@ -267,6 +277,9 @@ async function refreshLibrary() {
   return library
 }
 function reset(section = main.dataset.section || 'home') {
+  if(main.dataset.section==='travel') void request('travel-stop').catch(()=>{})
+  previewPlayer.stop()
+  stopParty()
   viewId += 1
   visibleCovers.disconnect()
   pendingCovers.clear()
@@ -294,27 +307,36 @@ async function showHome(newPage = 1) {
   const saved = request('catalog-saved').catch(()=>[])
   const own = request('home',{page}).then(items=>({items}),error=>({items:[],error}))
   const catalogState = request('catalog-state').catch(()=>({sources:[]}))
-  await refreshLibrary()
+  const [options]=await Promise.all([request('experience'),refreshLibrary()])
   if (id !== viewId) return
+  userOptions=options
+  const lines=homeLayout(options)
   const watched = history.filter(item => !item.hidden && lastEpisode(item))
   const resume = watched.find(item => progressFor(item))
-  if (resume) main.append(feature(resume,progressFor(resume)))
+  if (resume) lines.continue.append(feature(resume,progressFor(resume)))
   const recent = watched.filter(item=>item!==resume)
-  if (recent.length) main.append(group(resume ? 'Zuletzt angesehen' : 'Wiedergabeverlauf', recent.slice(0,36),
+  if (recent.length) lines.continue.append(group(resume ? 'Zuletzt angesehen' : 'Wiedergabeverlauf', recent.slice(0,36),
     item => openTitle(item, Boolean(progressFor(item))), true))
-  const fresh = [...new Map(library.lists.flatMap(list => Object.values(list.items).filter(item => item.fresh).map(item => [item.url,item]))).values()]
-  if (fresh.length) main.append(group('Neue Folgen',fresh,item => openTitle(item)))
-  const catalog = make('section','','home-catalog')
-  main.append(catalog)
+  updateFresh(lines.new,library)
+  if(!lines.new.hidden) void request('list-check',{auto:true}).then(next=>{
+    if (id===viewId) updateFresh(lines.new,next)
+  }).catch(()=>{})
+  if(!lines.lists.hidden) for(const list of library.lists) {
+    const entries=Object.values(list.items)
+    if (entries.length) lines.lists.append(rail(list.name,entries))
+  }
+  const catalog=make('section','','home-catalog')
+  lines.catalog.append(catalog)
+  const needsHero=!resume || lines.continue.hidden
   const [local,configured,previews] = await Promise.all([own,catalogState,saved])
   if (id!==viewId) return
   if (local.error) catalog.append(notice('Mediathek vorübergehend nicht erreichbar',cleanError(local.error),()=>showHome(page)))
   if (local.items.length) {
-    if (!resume) main.prepend(feature(local.items[0]))
+    if (needsHero) lines.catalog.prepend(feature(local.items[0]))
     catalog.append(group('Deine Medien',local.items,item=>openTitle(item)))
   }
   if (!resume && !local.items.length && !configured.sources.length && !local.error) {
-    main.prepend(emptyLibrary())
+    lines.catalog.prepend(emptyLibrary())
     catalog.append(importShelf())
   }
   if (!configured.sources.length && configured.available) {
@@ -325,7 +347,8 @@ async function showHome(newPage = 1) {
   if (configured.sources.length) catalog.append(loading)
   const shelves=make('div')
   for (const source of previews) if (source.items.length) shelves.append(sourceShelf(source))
-  main.append(shelves)
+  lines.catalog.append(shelves)
+  void fillTaste(lines.taste,watched)
   const {sources,error} = await remote
   if (id!==viewId) return
   loading.remove()
@@ -335,7 +358,8 @@ async function showHome(newPage = 1) {
   }
   shelves.replaceChildren()
   const firstTitle = sources.find(source=>source.items.length && !source.previewKind)?.items[0]
-  if (!resume && !local.items.length && firstTitle) main.prepend(feature(firstTitle))
+  if (needsHero && !local.items.length && firstTitle) lines.catalog.prepend(feature(firstTitle))
+  if (firstTitle) void fillTaste(lines.taste,watched)
   for (const source of sources) {
     if (source.items.length) shelves.append(sourceShelf(source))
     if (source.issue) shelves.append(catalogNotice(source,()=>showHome(page)))
@@ -498,7 +522,9 @@ async function showAppSettings() {
     check.disabled = ['unconfigured','checking','downloading'].includes(state.phase)
     install.hidden = state.phase !== 'ready'
   }
-  dialog('Einstellungen',tools,updates)
+  const prefs=make('section','','settings-section profile-prefs')
+  dialog('Einstellungen',tools,prefs,updates)
+  void appendPreferences(prefs)
   const state = await request('updates-state')
   if (report.isConnected) updateView?.(state)
 }
@@ -794,8 +820,9 @@ async function openTitle(item, resume = false) {
       const label = data.isSeries ? 'Staffel ' + next.season + ' · Folge ' + next.episode : 'Abspielen'
       controls.append(iconAction('play',label,() => play(next),'primary'))
       if (offline && data.url.startsWith('catalog:') && !data.isSeries) controls.append(offline.button(data,next))
-      controls.append(tvButton(data,next))
+      controls.append(partyButton(data,next),tvButton(data,next))
     }
+    previewPlayer.detailPreview(hero,controls,data)
     controls.append(action('Merken',() => chooseLists(data)))
     if (data.url.startsWith('media:') && !data.accountLink) controls.append(action('Aus Mediathek entfernen',()=>{
       dialog('Titel entfernen',make('p','„'+data.title+'“ aus der Mediathek auf diesem Gerät entfernen? Videodateien bleiben auf der Festplatte.'),
@@ -815,6 +842,8 @@ async function openTitle(item, resume = false) {
     info.append(controls)
     hero.append(info)
     main.replaceChildren(iconAction('back','Zurück',goBack,'detail-bar'), hero)
+    tintDetail(hero,data)
+    if (!resume) void suggestions(data,id)
     if (data.isSeries && next) main.append(episodeSection(data, record, next.season))
     if (!next) {
       main.append(notice('Keine Quelle verfügbar', 'KinoTix hat für diesen Titel gerade keinen Player geliefert.'))
@@ -885,6 +914,7 @@ function episodeSection(data, record, initialSeason) {
         tv.replaceChildren(icon('tv'))
         row.append(tv)
       } else row.append(tvButton(data,ep))
+      row.append(partyButton(data,ep,true))
       list.append(row)
     }
   }
@@ -942,6 +972,7 @@ status(message => {
   if (message.type === 'sync') { if(settings.open) syncView?.(message); return }
   if (message.type === 'account-library') { offline?.refreshProfile(); void showHome(); return }
   if (message.type === 'library') { if (!active && document.querySelector('#main .home-catalog')) void showHome(page); return }
+  if (active?.room && message.type==='player-back') { void showTogether();return }
   if (active && message.type==='player-back') void (active.offline ? offline.show() : openTitle(detail))
 })
 document.addEventListener('keydown', event => {
@@ -1107,3 +1138,5 @@ function playStartupIntro() {
 }
 playStartupIntro()
 void showHome()
+setupParty()
+setupExperience()

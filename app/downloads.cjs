@@ -3,6 +3,7 @@ const path = require('node:path')
 const {pathToFileURL} = require('node:url')
 const {createHash,randomUUID} = require('node:crypto')
 const {reference,episodeID} = require('./catalog-format.cjs')
+const {mediaID}=require('./media.cjs')
 const {downloadNetwork,DownloadError,safeMessage,available,reserve} = require('./download-network.cjs')
 
 const extensions=new Set(['mp4','m4v','mov','webm','ogv'])
@@ -11,16 +12,32 @@ const size=file=>{
   return stat?.isFile() ? stat.size : 0
 }
 const idFor=item=>episodeID(item.url,item.season,item.episode)
-const itemFor=(title,episode)=>reference({...title,season:episode.season,episode:episode.episode})
+function localReference(value) {
+  const valid=reference(value)
+  if (valid) return valid
+  if(!mediaID(value?.url) || typeof value.title!=='string' || !value.title.trim() || value.title.length>180 ||
+    !Number.isInteger(value.season) || value.season<1 || value.season>999 ||
+    !Number.isInteger(value.episode) || value.episode<1 || value.episode>9999) return null
+  return {url:value.url,title:value.title,isSeries:Boolean(value.isSeries),season:value.season,episode:value.episode}
+}
+const itemFor=(title,episode)=>{
+  const item=localReference({...title,season:episode.season,episode:episode.episode})
+  if (!item) return null
+  if (/^tt\d{7,12}$/.test(title.imdb)) item.imdb=title.imdb
+  if (Number.isInteger(title.year)) item.year=title.year
+  if (mediaID(title.url) && mediaID(episode.id)) item.progressID=episode.id
+  if (Array.isArray(title.genres)) item.genres=title.genres.filter(g=>typeof g==='string' && /^[\p{L}0-9 &+–-]{1,40}$/u.test(g)).slice(0,6)
+  return item
+}
 const pending=new Set(['queued','resolving','loading','checking'])
 
 // The account folder and the local profile both form part of the namespace.
 // Only the canonical catalog identity and playback metadata survive a restart.
-function openDownloads({location,library,catalog,network,inspect,notify,playing=()=>false}) {
+function openDownloads({location,library,catalog,media,network,inspect,notify,playing=()=>false}) {
   const profile=library.profile()
   const key=createHash('sha256').update(profile.id).digest('hex')
   const folder=path.join(location,'Downloads',key)
-  const {options,transfer}=downloadNetwork({catalog,network,folder})
+  const {options,transfer}=downloadNetwork({catalog,network,folder,media})
   const jobs=new Map(), queue=[]
   let active, plan, preparing, closed=false
   const file=(job,suffix)=>path.join(folder,job.id.slice(6)+'.'+suffix)
@@ -37,7 +54,7 @@ function openDownloads({location,library,catalog,network,inspect,notify,playing=
       if (!/^[\da-f]{64}\.json$/.test(name)) continue
       try {
         const job=JSON.parse(fs.readFileSync(path.join(folder,name),'utf8'))
-        const item=reference(job)
+        const item=localReference(job)
         if (!item || job.id!==idFor(item) || name!==job.id.slice(6)+'.json' ||
             (job.ext && !extensions.has(job.ext))) continue
         if (job.state==='ready' && job.ext && job.total>0 && size(final(job))===job.total) {
@@ -109,22 +126,33 @@ function openDownloads({location,library,catalog,network,inspect,notify,playing=
     if (available(location)<reserve+(selected?.bytes || 0)) throw new DownloadError('Auf diesem Gerät ist zu wenig Speicher frei.')
     const largest=Math.max(0,...(plan.variants || []).map(v=>v.bytes))
     plan=undefined
+    return enqueue(items.map(item=>({item,selected,ceiling,largest,time:Date.now()})))
+  }
+
+  function enqueue(tasks) {
+    assertCurrent()
+    if(!tasks.length) return 0
     // A brand new guest profile may not have a persisted ID yet.
     library.save()
     fs.mkdirSync(folder,{recursive:true,mode:0o700})
+    let added=0
     try {
-      for (const item of items) {
+      for (const task of tasks) {
+        const {selected,ceiling,largest,limit}=task
+        const item=task.item || itemFor(task.title,task.episode)
+        if (!item) throw new DownloadError('Der Titel ist nicht mehr verfügbar.')
         if (jobs.has(idFor(item))) continue
         const job={...item,id:idFor(item),state:'queued',created:Date.now(),height:selected?.height ?? null,
-          ceiling:!selected && [720,1080].includes(ceiling) ? ceiling : undefined,
+          ceiling:!selected && [720,1080].includes(ceiling) ? ceiling : undefined,tripLimit:limit,
           bytes:0,total:selected?.bytes || 0,largest}
         save(job)
         jobs.set(job.id,job)
-        queue.push({job,selected})
+        queue.push({job,selected:Date.now()-task.time<120000?selected:undefined})
+        added++
         emit(job)
       }
     } finally { pump() }
-    return items.length
+    return added
   }
 
   async function run({job,selected,controller}) {
@@ -232,15 +260,17 @@ function openDownloads({location,library,catalog,network,inspect,notify,playing=
       changed(job,'failed')
       return null
     }
-    const current={id:job.id,season,episode}
+    const current={id:job.progressID || job.id,season,episode}
     // Never auto-skip a missing episode, or silently start streaming when offline.
     const next=jobs.get(episodeID(url,season,episode+1))
     const episodes=[current]
-    if (job.isSeries && next?.state==='ready') episodes.push({id:next.id,season,episode:episode+1})
-    return {title:{url,title:job.title,isSeries:job.isSeries,episodes,offline:true},
+    if (job.isSeries && next?.state==='ready') episodes.push({id:next.progressID || next.id,season,episode:episode+1})
+    return {title:{url,title:job.title,isSeries:job.isSeries,episodes,offline:true,downloadID:job.id,imdb:job.imdb,year:job.year,genres:job.genres},
       episode:{...current,sources:[{name:'Auf diesem Gerät',variants:[{height:job.height,url:pathToFileURL(final(job)).href}]}]}}
   }
+  const travel=require('./travel.cjs').openTravel({location,profile,media,jobs,options,inspect,playback,assertCurrent,enqueue})
   async function close() {
+    travel.stop()
     closed=true
     preparing?.abort()
     queue.length=0
@@ -270,6 +300,9 @@ function openDownloads({location,library,catalog,network,inspect,notify,playing=
       throw Error(safeMessage(error))
     }
   }
-  return {handle,playback,close}
+  return {handle,playback,close,async travel(action,payload,env) {
+    try {return await travel.handle(action,payload,env)}
+    catch(e) {throw Error(e instanceof DownloadError?e.message:e.name==='AbortError'?'Planung beendet.':'Der Reiseplan konnte nicht geprüft werden. Versuche es erneut.')}
+  }}
 }
 module.exports={openDownloads}

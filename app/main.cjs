@@ -2,6 +2,14 @@ const { app, BrowserWindow, WebContentsView, ipcMain, session, Menu, net, shell,
 const fs = require('node:fs')
 const path = require('node:path')
 const { setTimeout: delay } = require('node:timers/promises')
+const {createDiscovery,discovery,compact}=require('./discovery.cjs')
+const {createFeatures}=require('./profile-features.cjs')
+const {desktopRoom,inviteText}=require('./desktop-room.cjs')
+const {code:invitationCode}=require('./kino-room.js')
+const core=require('./kino-core.js')
+const {previews,coverColors}=require('./previews.cjs')
+const trailers=previews()
+const coverColor=coverColors()
 const { openLibrary } = require('./library.cjs')
 const { openMedia, openAccountMedia, formats } = require('./media.cjs')
 const { createAccountSync } = require('./account-sync.cjs')
@@ -14,7 +22,9 @@ const { checkSource, blockedHost, browserCheck, isDnsError } = require('./source
 const { openNetworkSettings } = require('./network-settings.cjs')
 const { createUpdater } = require('./public-updater.cjs')
 const { autoSkip, destination, markerService, readSegments, segmentKey, timelineSegments } = require('./segments.js')
-const { controller, keyAction, fallbackVariant } = require('./playback-controls.cjs')
+const {watchLink,sameLength,compatible,remainingOption,isPlaylist,fixedHeight,fitsHeight}=require('./playback-plan.cjs')
+const {playbackNetwork}=require('./playback-network.cjs')
+const { controller, keyAction } = require('./playback-controls.cjs')
 const { createFullscreen } = require('./fullscreen.cjs')
 const getMarkers = markerService(async url => {
   const response = await net.fetch(url, {signal:AbortSignal.timeout(4500)})
@@ -27,6 +37,7 @@ const mediaTimeout = 12000
 const webOptions = { sandbox: true, contextIsolation: true, nodeIntegration: false }
 const control = controller(playerScript)
 const catalogViews = new Set()
+let community,features,discover,pendingInvite='',profileInterval
 let updater, sync, win, fullscreen, player, playback, playToken, timer, library, deviceLibrary, media, deviceMedia, folder
 let catalog, deviceCatalog, playbackRequest=0
 let sourceWindow, downloads, accountFolder
@@ -110,12 +121,13 @@ function saveMediaLinks(records) {
   sync.recordMedia(records)
   if (media.apply(records)) notify({type:'library'})
 }
-function addDirectMedia(payload, recognizedURL) {
-  if (media===deviceMedia) return deviceMedia.addURL(recognizedURL,payload)
+function addDirectMedia(payload, recognizedURL,hls=false) {
+  if (media===deviceMedia) return deviceMedia.addURL(recognizedURL,{...payload,hls})
   const input=String(payload.url ?? '').trim()
   const source=/^[a-z][a-z0-9+.-]*:\/\//i.test(input) ? input : 'https://'+input
   const row=media.makeLink(source,payload)
   saveMediaLinks([row])
+  media.setPlaylist(row.id,hls)
   media.annotate(row.id,typeof payload.imdb==='string' ? payload.imdb.trim() : null)
   return media.detail(row.id)
 }
@@ -155,6 +167,7 @@ async function chooseSourceFile(payload) {
 }
 
 function stop(leaveFullscreen = true) {
+  features?.finish()
   clearInterval(timer)
   clearInterval(nextTimer)
   clearTimeout(undoTimer)
@@ -170,7 +183,15 @@ function stop(leaveFullscreen = true) {
 const readVideo = `(() => {
   const video = ${playerScript}
   return video ? {time:video.currentTime, duration:video.duration, ended:video.ended, paused:video.paused, seeking:video.seeking,
-    readyState:video.readyState, error:video.error?.code ?? null,
+    readyState:video.readyState, error:video.error?.code ?? null, rate:video.playbackRate,
+    buffer:(()=>{for(let i=0;i<video.buffered.length;i++) if(video.buffered.start(i)<=video.currentTime && video.buffered.end(i)>=video.currentTime) return video.buffered.end(i)-video.currentTime;return 0})(),
+    decodedBytes:(video.webkitVideoDecodedByteCount||0)+(video.webkitAudioDecodedByteCount||0),
+    audioTrack:(()=>{const tracks=Array.from(video.audioTracks||[]),i=tracks.findIndex(t=>t.enabled)
+      return i<0?null:{language:tracks[i].language,label:tracks[i].label,index:i}})(),
+    textTrack:(()=>{const tracks=Array.from(video.textTracks||[]),i=tracks.findIndex(t=>t.mode==='showing')
+      return i<0?null:{language:tracks[i].language,label:tracks[i].label,index:i}})(),
+    adaptiveError:video.dataset.streamError==='true',
+    adaptive:video.dataset.adaptive==='true',
     level:video.volume, volumeReady:video[Symbol.for("kinotix-volume-ready")] === true,
   } : null;
 })()`
@@ -207,6 +228,10 @@ function videoCommand(action, value) {
     }
     return true
   }
+  if (playback?.request.together && ['toggle','seek','jump','play','pause'].includes(action)) {
+    return community.drive(playback,action,value)
+  }
+  if (['seek','jump'].includes(action)) features?.finish()
   return control(playback?.frame, action, value)
 }
 function playerKey(event, input) {
@@ -218,7 +243,7 @@ function playerKey(event, input) {
 }
 function recordProgress(profile, title, episode, value, options) {
   const saved=library.record(profile,title,episode,value,options)
-  if (profile===library.primaryProfile()) {
+  if (saved && profile===library.primaryProfile()) {
     sync.record(episode.id,saved,{url:title.url,title:title.title,isSeries:title.isSeries,
       season:episode.season,episode:episode.episode})
   }
@@ -230,7 +255,7 @@ async function checkpoint(info = playback) {
   const frame = info.frame
   const value = await frame.executeJavaScript(readVideo).catch(() => null)
   if (playback !== info || !value || value.error || value.seeking || !Number.isFinite(value.duration) ||
-      value.time < 0 || !Number.isFinite(value.time)) return
+      value.time < 0 || !Number.isFinite(value.time) || !community.canRecord(info,value)) return
   info.lastObserved = value
   if (value.time !== info.lastSaved || value.paused !== info.paused || value.ended !== info.ended) {
     info.lastSaved = value.time
@@ -258,13 +283,25 @@ function applyProgress(records) {
   if (changed) { library.save(); notify({type:'library'}) }
 }
 
+function bindFeatures(location) {
+  trailers.close()
+  community?.stop()
+  features?.stop()
+  const profile=library.profile()
+  const cloud=()=>library!==deviceLibrary && library.profile()===profile && profile===library.primaryProfile() && sync?.status().connected && sync
+  discover=createDiscovery({media,catalog,library,getTitle,downloads})
+  features=createFeatures({folder:location,library,cloud,notify})
+  community=desktopRoom({cloud,discover,notify,remember:features.remember,player:()=>playback,control,
+    update:values=>fullscreen?.update(values)})
+  features.schedule(300)
+}
 function bindDownloads(location=accountFolder) {
   void downloads?.close()
   if (win && !win.isDestroyed()) win.setProgressBar(-1)
   accountFolder=location
   let progressId
   downloads=require('./downloads.cjs').openDownloads({
-    location,library,catalog,network:catalogOptions,
+    location,library,catalog,media,network:catalogOptions,
     notify(message) {
       if (win && !win.isDestroyed()) {
         const {job}=message
@@ -279,8 +316,9 @@ function bindDownloads(location=accountFolder) {
       notify(message)
     },
     inspect:require('./download-inspect.cjs').inspect,
-    playing:id=>playback?.title.offline && playback.episode.id===id,
+    playing:id=>playback?.title.offline && (playback.episode.id===id || playback.title.downloadID===id),
   })
+  bindFeatures(location)
 }
 
 function bindAccount(id) {
@@ -318,6 +356,7 @@ async function goNext(info) {
   const next = info && nextEpisode(info)
   if (!next) return false
   clearInterval(nextTimer)
+  if (info.request.together) return community.next(info,next)
   await checkpoint(info)
   if (playback!==info) return false
   const {url,title,isSeries,year,imdb}=info.title
@@ -332,21 +371,107 @@ function countdown(info) {
     else { clearInterval(nextTimer); void goNext(info).catch(()=>fullscreen.update({error:'Die nächste Folge konnte nicht geöffnet werden.'})) }
   },1000)
 }
-async function switchVariant(info, action, value) {
-  if (!info || !Number.isInteger(value)) return false
-  const source = action==='source' ? value : info.selection.source
-  const quality = action==='quality' ? value : 0
-  if (!info.episode.sources[source]?.variants[quality] ||
-      (!info.failed && info.selection.source===source && info.selection.quality===quality)) return false
-  const current=await checkpoint(info)
-  if (playback!==info || info.requestID!==playbackRequest) return false
-  return mountVariant(info.title,info.episode,info.profile,{source,quality},{
-    ...resumeDetails(info,current),attempted:new Set(),notice:null,
-  },info.requestID)
+function noteSource(info,kind,value) {
+  // A DNS outage or a disconnected local network is not evidence against a source.
+  const owner=info.features
+  if(!owner || info.mediaURL.startsWith('file:') || info.title.offline) return
+  if(kind==='failure' || kind==='stall') {
+    if(!net.isOnline()) return
+    if(!sync?.status().connected) {
+      // For guests, only attribute a decoder error or HTTP response to a server.
+      if(info.mediaError!==3 && !info.httpError) return
+      owner.recordSource(info,kind,value)
+      return
+    }
+    void sync.experience('network').then(answer=>{
+      if (answer?.now && owner===features && net.isOnline()) owner.recordSource(info,kind,value)
+    }).catch(()=>{})
+    return
+  }
+  owner.recordSource(info,kind,value)
 }
-function resumeDetails(info, current=info.lastObserved) {
+function measureSource(info,v,stalled,now) {
+  const started=info.waitStart
+  if (stalled && !v.seeking && !v.paused && !v.ended) info.waitStart??=now
+  else if (started) {
+    if(!v.seeking && now-started>800) noteSource(info,'stall',(now-started)/1000)
+    info.waitStart=null
+  }
+  const elapsed=now-(info.observedAt||now)
+  info.observedAt=now
+  if (!v.paused && !v.seeking && !stalled && elapsed<1000) info.goodMs=(info.goodMs||0)+elapsed
+  if (!info.scored && (info.goodMs>=15000 || v.ended && info.goodMs>1000)) {
+    info.scored=true
+    noteSource(info,'success')
+  }
+}
+async function switchVariant(info,action,value) {
+  if (!info || !Number.isInteger(value) || info.switching) return false
+  const {sources}=info.episode
+  const previous=sources[info.selection.source]
+  const currentVariant=previous.variants[info.selection.quality]
+  if(action==='quality' && value===-1) {
+    info.request.auto=true
+    info.request.adaptiveHeight=-1
+    info.network=undefined
+    fullscreen.update({automatic:true,notice:'Qualität · Automatisch'})
+    return true
+  }
+  const source=action==='source'?value:info.selection.source
+  const next=sources[source]
+  if(!next) return false
+  const fixed=fixedHeight(info)
+  const byHeight=next.variants.findIndex(v=>fixed==null ? v.height===currentVariant.height : fitsHeight(v,fixed))
+  const quality=action==='source'?Math.max(0,byHeight):value
+  const variant=next.variants[quality]
+  if(!variant) return false
+  if(action==='source' && info.request.auto===false && byHeight<0) {
+    fullscreen.update({notice:'Diese Quelle bietet die gewählte Auflösung nicht an. Wähle zuerst „Automatisch“.'})
+    return false
+  }
+  if(action!=='source' && !compatible(info.title,previous,currentVariant,next,variant)) {
+    fullscreen.update({notice:'Die andere Auflösung hat eine abweichende Sprache oder Schnittfassung.'})
+    return false
+  }
+  const automatic=action==='quality'?false:info.request.auto
+  const manualSource=action==='source' || info.request.manualSource
+  if (!info.failed && info.selection.source===source && info.selection.quality===quality) {
+    info.request.auto=automatic
+    info.request.manualSource=manualSource
+    fullscreen.update({automatic})
+    return true
+  }
+  info.switching=true
+  try {
+    const current=await checkpoint(info)
+    if (playback!==info || info.requestID!==playbackRequest) return false
+    const changes={...resumeDetails(info,current),auto:automatic,manualSource,
+      adaptiveHeight:action==='quality'?-1:fixed ?? -1,
+      attempted:action==='adapt'?info.attempted:new Set(),
+      notice:action==='adapt'?'Automatisch · '+variant.height+'p':null}
+    if (action==='source' && community.rejected(info)) {
+      changes.expectedDuration=undefined
+      changes.position=0
+    } else if (!info.failed) changes.restore={selection:info.selection,auto:info.request.auto,manualSource:info.request.manualSource,
+      adaptiveHeight:info.request.adaptiveHeight}
+    if (info.waitStart && Date.now()-info.waitStart>750) noteSource(info,'stall',(Date.now()-info.waitStart)/1000)
+    return mountVariant(info.title,info.episode,info.profile,{source,quality},changes,info.requestID)
+  } finally {info.switching=false}
+}
+function resumeDetails(info,current=info.lastObserved) {
   return {...info.request,position:current?.time ?? info.resumePosition,
-    autoplay:current ? !current.paused : info.request.autoplay,skipped:info.skipped,audioChoice:info.audioChoice}
+    autoplay:current && !info.request.together ? !current.paused : info.request.autoplay,skipped:info.skipped,
+    expectedDuration:info.request.expectedDuration || info.duration,adaptiveHeight:fixedHeight(info) ?? -1,
+    audioChoice:info.audioChoice || current?.audioTrack,subtitleChoice:info.subtitleChoice || current?.textTrack,
+    restore:undefined}
+}
+function restoreVariant(info) {
+  const restore=info.request.restore
+  if (!restore || info.attempted.has(info.episode.sources[restore.selection.source].variants[restore.selection.quality].url)) return false
+  info.attempted.add(info.mediaURL)
+  return mountVariant(info.title,info.episode,info.profile,restore.selection,
+    {...info.request,restore:undefined,auto:restore.auto,adaptiveHeight:restore.adaptiveHeight,manualSource:restore.manualSource,attempted:info.attempted,
+      notice:'Die Variante passt nicht oder ist nicht verfügbar. Bisherige Fassung wiederhergestellt.'},info.requestID)
 }
 function recoverVariant(info, mediaFailed = false) {
   if (playback!==info || info.requestID!==playbackRequest || info.failed) return false
@@ -358,10 +483,12 @@ function recoverVariant(info, mediaFailed = false) {
       },info.requestID)
     }
   }
+  if (!info.localIssue) noteSource(info,'failure')
+  if (!info.resumed && restoreVariant(info)) return true
   const {sources}=info.episode
   const attempted=info.attempted
   attempted.add(sources[info.selection.source].variants[info.selection.quality].url)
-  const selection=fallbackVariant(sources,info.selection,attempted)
+  const selection=remainingOption(info)
   if (selection) {
     const notice=selection.source===info.selection.source?'Andere Qualität wird geladen':
       'Andere Quelle wird geladen · '+sources[selection.source].name
@@ -371,11 +498,12 @@ function recoverVariant(info, mediaFailed = false) {
   clearInterval(timer)
   info.failed=true
   const primary=!info.title.offline && decodeTitle(info.title.url)
-  if (primary) {
+  if (primary && !info.request.manualSource) {
     const excluded=new Set(info.excludedCatalogs)
     excluded.add(info.title.playbackCatalogId || primary.id)
     if (catalog.list().some(source=>!excluded.has(source.id))) return recoverCatalog(info,excluded)
   }
+  if (info.request.together) void community.act('missing',{key:info.request.together}).catch(()=>{})
   fullscreen.update({ready:false,notice:null,error:'Dieses Video konnte nicht abgespielt werden. Prüfe die Datei oder den Link und öffne es erneut.'})
   return false
 }
@@ -386,12 +514,26 @@ async function recoverCatalog(info,excluded) {
       info.title,{excludeCatalogIds:excluded})
     if (playback!==info || info.requestID!==playbackRequest) return false
     const provider=title.playbackProvider || catalog.list().find(source=>source.id===decodeTitle(title.url)?.id)?.name
-    return mountVariant(title,episode,info.profile,{source:0,quality:0},{
-      ...resumeDetails(info),excludedCatalogs:excluded,attempted:new Set(),
+    const old=info.episode.sources[info.selection.source],variant=old.variants[info.selection.quality]
+    const selection=episode.sources.flatMap((src,source)=>src.variants.map((v,quality)=>({v,source,quality,src})))
+      .find(x=>fitsHeight(x.v,fixedHeight(info)) &&
+        compatible({}, {...old,edition:old.edition||info.title.edition,language:old.language||info.title.language},variant,
+          {...x.src,edition:x.src.edition||title.edition,language:x.src.language||title.language},x.v) && !info.attempted.has(x.v.url))
+    if(!selection) {
+      const id=title.playbackCatalogId || decodeTitle(title.url)?.id
+      if(id && !excluded.has(id)) {
+        excluded.add(id)
+        if(catalog.list().some(source=>!excluded.has(source.id))) return recoverCatalog(info,excluded)
+      }
+      throw Error('Weitere Kataloge bieten keine passende Fassung in der gewählten Qualität.')
+    }
+    return mountVariant(title,episode,info.profile,{source:selection.source,quality:selection.quality},{
+      ...resumeDetails(info),excludedCatalogs:excluded,attempted:info.attempted,
       notice:provider ? 'Wiedergabe über '+provider : 'Andere Quelle wird geladen',
     },info.requestID)
   } catch (error) {
     if (playback===info && info.requestID===playbackRequest) {
+      if (info.request.together) void community.act('missing',{key:info.request.together}).catch(()=>{})
       fullscreen.update({ready:false,notice:null,error:error.message || 'Kein weiterer Katalog kann diese Folge abspielen.'})
     }
     return false
@@ -405,11 +547,18 @@ async function poll(info, view, token) {
     const frame=view.mainFrame
     const value=await frame.executeJavaScript(readVideo).catch(()=>null)
     if (token !== playToken) return
-    if (value?.error) return recoverVariant(info,true)
+    if(value?.error || value?.adaptiveError) {
+      info.mediaError=value.error
+      return recoverVariant(info,true)
+    }
     const now=Date.now()
     if (!value || !Number.isFinite(value.duration) || value.duration<=0) {
       if (now-(info.stalledAt ??= now)>mediaTimeout) return recoverVariant(info)
       return
+    }
+    if(!info.resumed && !sameLength(info.request.expectedDuration,value.duration)) {
+      info.localIssue=true
+      return recoverVariant(info)
     }
     const stalled=value.seeking || (!info.resumed && value.readyState<2) || (!value.ended && !value.paused &&
       (value.readyState<2 || Math.abs(value.time-(info.lastObserved?.time ?? -1))<.05))
@@ -440,13 +589,24 @@ async function poll(info, view, token) {
       }
       if (token!==playToken) return
       info.resumed = true
+      info.request.restore=undefined
+      noteSource(info,'start',now-info.mounted)
       info.lastObserved={...value,paused:info.request.autoplay===false}
       fullscreen.update({ready:true})
-      if (info.request.autoplay!==false) void control(frame,'play')
+      if (info.request.together) void community.ready(info)
+      else if (info.request.autoplay!==false) void control(frame,'play')
       return
     }
+    measureSource(info,value,stalled,now)
+    const adaptive=watchLink(info,value,now)
+    if (adaptive>=0 && await switchVariant(info,'adapt',adaptive)) return
+    if (info.request.together) {
+      await community.tick(info,value,now)
+      if (token!==playToken || !community.canRecord(info,value)) return
+    }
+    features.sample(info,value,now)
     const justUndidSkip = Date.now() < (info.skipPausedUntil ?? 0)
-    const skip = !justUndidSkip && !value.paused && !value.seeking && autoSkip(info.markers,info.skipped,value.time,value.duration)
+    const skip = !info.request.together && !justUndidSkip && !value.paused && !value.seeking && autoSkip(info.markers,info.skipped,value.time,value.duration)
     if (skip && await control(frame,'seek',skip.target) && token === playToken) {
       info.skipped.add(segmentKey(skip.mark))
       info.undo = {type:skip.mark.type,time:value.time}
@@ -474,7 +634,7 @@ async function poll(info, view, token) {
         await control(frame,'pause')
         fullscreen.update({notice:'Schlaftimer · Wiedergabe angehalten'})
       }
-      else countdown(info)
+      else if (!info.request.together) countdown(info)
     }
   } finally { info.polling = false }
 }
@@ -484,7 +644,7 @@ async function playbackDetails(details) {
 }
 async function startPlayer(details) {
   const request=++playbackRequest
-  const offline=downloads && decodeTitle(details.url) && downloads.playback(details)
+  const offline=downloads && downloads.playback(details)
   if (downloads && details.offline && !offline) throw Error('Öffne die Downloads und lade die Datei erneut.')
   let result
   if (offline && (details.offline || !net.isOnline())) result=offline
@@ -497,12 +657,19 @@ async function startPlayer(details) {
   }
   const {title,episode}=result
   if (request!==playbackRequest || !win || win.isDestroyed()) return false
-  const selection = {source:details.source ?? 0,quality:details.quality ?? 0}
+  community.check(details,title,episode)
+  if (!episode?.sources?.length) throw Error('Für diesen Titel ist keine passende Quelle verfügbar.')
+  const language=deviceLibrary.audioLanguage()
+  const selection = details.source==null && details.quality==null ? features.selection(title,episode,language) :
+    {source:details.source ?? features.ranked(title,episode,language,details.quality),quality:details.quality ?? 0}
+  details={...details,auto:details.quality==null}
+  if (details.together) details={...details,autoplay:false,position:0}
   return mountVariant(title,episode,library.profile(),selection,details,request)
 }
 function mountVariant(title,episode,profile,selection,details,requestID) {
   const variant = episode?.sources[selection.source]?.variants[selection.quality]
   if (!variant) throw Error('Diese Quelle oder Qualitätsstufe ist nicht verfügbar.')
+  community.check(details,title,episode)
   stop(false)
   player = new WebContentsView({webPreferences:{...webOptions,enableBlinkFeatures:'AudioVideoTracks',
     partition:'kino-public-player',preload:path.join(__dirname,'preload.cjs'),
@@ -516,13 +683,14 @@ function mountVariant(title,episode,profile,selection,details,requestID) {
   const previous=profile.history[title.url]?.episodes[episode.season+':'+episode.episode]
   const resumePosition=Number.isFinite(details.position) && details.position>=0?details.position:
     previous && !previous.finished?previous.time:0
-  const info = playback = {contents:view,audioReady:false,title,episode,profile,selection,
+  const info = playback = {mounted:Date.now(),contents:view,audioReady:false,title,episode,profile,selection,
     excludedCatalogs:details.excludedCatalogs instanceof Set ? details.excludedCatalogs : new Set(),
     skipped:details.skipped instanceof Set ? details.skipped : new Set(),request:details,requestID,resumePosition,
-    audioChoice:details.audioChoice,
+    audioChoice:details.audioChoice,subtitleChoice:details.subtitleChoice,features,
     attempted:details.attempted instanceof Set ? details.attempted : new Set(),resumed:false,lastSaved:0,
     mediaURL:variant.url,startedWithSecureDns:networkSettings.state().secureActive,
     stalledAt:Date.now(),markers:readSegments(null,local)}
+  info.networkPolicy=playbackNetwork(info,catalog)
   updateOutputMute(info)
   view.on('before-input-event',playerKey)
   if (!title.offline) void getMarkers(title,episode,local).then(markers=>{
@@ -534,13 +702,14 @@ function mountVariant(title,episode,profile,selection,details,requestID) {
   fullscreen.bounds(details.bounds)
   fullscreen.attach(player,{title:title.title+(title.isSeries?' · S'+episode.season+' F'+episode.episode:''),audio,
     sources:episode.sources.map(value=>({name:value.name,heights:value.variants.map(item=>item.height)})),
-    ...selection,next:Boolean(nextEpisode(info)),sleep:sleepAtEnd?'episode':sleepMinutes,segments:[],
+    ...selection,automatic:details.auto!==false,next:Boolean(nextEpisode(info)),sleep:sleepAtEnd?'episode':sleepMinutes,segments:[],
     notice:details.notice ?? (title.offline ? 'Offline · Auf diesem Gerät' : title.playbackProvider ? 'Wiedergabe über '+title.playbackProvider : null),
-    audioChoice:info.audioChoice,audioLanguage:deviceLibrary.audioLanguage(),
+    captions:episode.captions?.map(({label,language})=>({label,language})),audioChoice:info.audioChoice,subtitleChoice:info.subtitleChoice,audioLanguage:deviceLibrary.audioLanguage(),
     macOS:process.platform==='darwin'})
-  void view.loadFile(path.join(__dirname,'media.html'),{hash:encodeURIComponent(variant.url)})
+  const address=isPlaylist(variant)?JSON.stringify({url:variant.url,hls:true,height:fixedHeight(info)}):variant.url
+  void view.loadFile(path.join(__dirname,'media.html'),{hash:encodeURIComponent(address)})
     .catch(()=>{if (token===playToken) recoverVariant(info)})
-  timer=setInterval(()=>void poll(info,view,token).catch(()=>{}),750)
+  timer=setInterval(()=>void poll(info,view,token).catch(()=>{}),details.together ? 150 : 450)
   return true
 }
 
@@ -548,6 +717,7 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
   if (action === 'player-control' && fullscreen?.contains(event.sender)
       && event.senderFrame?.url === event.sender.getURL()) {
     if (payload.action === 'state') return fullscreen.snapshot()
+    if (payload.action==='captions') return playback?.episode.captions || []
     if (payload.action === 'back') { notify({type:'player-back'}); return true }
     if (payload.action === 'next') return goNext(playback)
     if (payload.action === 'cancel') {
@@ -565,6 +735,21 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
       return videoCommand('seek',time)
     }
     if (payload.action === 'source' || payload.action === 'quality') return switchVariant(playback,payload.action,payload.value)
+    if (payload.action==='subtitle-track') {
+      const row=payload.value
+      if(!playback || !row || !Number.isInteger(row.index) || row.index< -1 || row.index>255 ||
+        typeof row.language!=='string' || typeof row.label!=='string') return false
+      playback.subtitleChoice={index:row.index,label:row.label.slice(0,100),language:row.language.slice(0,40)}
+      fullscreen.update({subtitleChoice:playback.subtitleChoice})
+      return true
+    }
+    if (payload.action==='adaptive-choice') {
+      if(!playback || !Number.isInteger(payload.value) || payload.value< -1 || payload.value>8640) return false
+      playback.request.adaptiveHeight=payload.value
+      playback.request.auto=payload.value===-1
+      fullscreen.update({automatic:playback.request.auto})
+      return true
+    }
     if (payload.action === 'audio-track') {
       if (!playback || !payload.value || typeof payload.value.language!=='string' ||
           typeof payload.value.label!=='string' || !Number.isInteger(payload.value.index) ||
@@ -581,6 +766,38 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
     return false
   }
   if (!win || event.sender !== win.webContents || event.senderFrame?.url !== win.webContents.getURL()) throw Error('Zugriff verweigert.')
+  if (action==='preview-open') return playback?null:trailers.open(payload.item,payload.token)
+  if (action==='preview-read') return trailers.range(payload)
+  if (action==='preview-stop') return trailers.close(payload.token)
+  if (action==='experience-colors') return coverColor(event.sender)
+  if (typeof action==='string' && action.startsWith('travel-')) return downloads.travel(action,payload,{features,discover})
+  if (action==='experience') return features.summary()
+  if (action==='experience-save') return features.preferences(payload)
+  if (action==='experience-sync') { await features.sync(); return features.summary() }
+  if (action==='experience-wrapped') return features.wrapped(payload.year)
+  if (action==='experience-suggestions') return discover.related(payload)
+  if (action==='experience-taste') {
+    const rows=await discover.rows(false)
+    return discovery.taste(visibleLibrary().history,rows)
+  }
+  if (action==='experience-search') return discover.smartSearch(String(payload.query||'').slice(0,240))
+  if (action==='experience-titles') {
+    const rows=await discover.rows()
+    const q=core.norm(String(payload.query||'').slice(0,120))
+    return rows.filter(r=>!q || core.norm(r.title).includes(q)).slice(0,80).map(compact)
+  }
+  if (action==='community-open') return community.open(payload)
+  if (action==='community-action') {
+    if (payload.op==='leave') await checkpoint()
+    return community.act(payload.op,payload)
+  }
+  if (action==='community-suspend') { await checkpoint();return community.suspend() }
+  if (action==='community-code') {const code=pendingInvite;pendingInvite='';return code}
+  if (action==='community-copy') {
+    const link=inviteText(community.state()?.code)
+    if (link) require('electron').clipboard.writeText(link)
+    return !!link
+  }
   if (downloads && typeof action==='string' && action.startsWith('download-')) return downloads.handle(action,payload)
   if (action === 'tv-devices') return tv.list()
   if (action === 'tv-play') {
@@ -615,7 +832,7 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
   if (action === 'sync-phone-confirm') return sync.confirmPhone()
   if (action === 'sync-phone-cancel') return sync.cancelPhone()
   if (action === 'sync-sign-out') { await closePlayback(); return sync.signOut() }
-  if (action === 'sync-refresh') { await sync.exchange(); return sync.status() }
+  if (action === 'sync-refresh') { await sync.exchange(); await features.sync().catch(()=>{});return sync.status() }
   if (action === 'media-local-candidates') return media===deviceMedia ? [] : media.copyable()
   if (action === 'media-copy-local') {
     if (media===deviceMedia || !Array.isArray(payload.ids) || payload.ids.length>1000) {
@@ -651,7 +868,7 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
     const target=catalog
     const result=await inspectSource(payload.url,target)
     if (target!==catalog) throw Error('Das Konto hat sich geändert. Prüfe die Adresse erneut.')
-    if (result.kind==='video') return rememberMedia(addDirectMedia(payload,result.url))
+    if (result.kind==='video') return rememberMedia(addDirectMedia(payload,result.url,result.hls))
     if (result.kind==='catalog') {
       sync.recordCatalog(target.importSource(result.source))
       return {kind:'catalog'}
@@ -727,7 +944,7 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
       const result=await inspectSource(payload.url,target)
       if (target!==catalog) throw Error('Das Konto hat sich geändert. Prüfe die Adresse erneut.')
       if (result.kind!=='video') throw Error(result.message)
-      item=addDirectMedia(payload,result.url)
+      item=addDirectMedia(payload,result.url,result.hls)
     } else item=deviceMedia.addURL(payload.url,payload)
     applyProgress(item.episodes.map(entry=>sync.remoteProgress(entry.id)).filter(Boolean))
     return item
@@ -766,7 +983,8 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
     }
     if (owner!==library.profile()) throw Error('Das Profil hat sich geändert.')
     applyProgress(title.episodes.map(entry=>sync.remoteProgress(entry.id)).filter(Boolean))
-    return title
+    library.newEpisodes(owner,title)
+    return discovery.enrich(title)
   }
   if (action === 'history') return visibleLibrary().history
   if (action === 'library') return visibleLibrary()
@@ -789,7 +1007,23 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
     if (!list || !title) throw Error('Die Liste oder der Titel fehlt.')
     return library.toggle(list,title)
   }
-  if (action === 'list-check') return library.snapshot()
+  if (action === 'list-check') {
+    const owner=library.profile()
+    const limit=Date.now()-(payload.auto?6*3600000:0)
+    const pending=[...new Map(owner.lists.flatMap(list=>Object.values(list.items))
+      .filter(item=>item.isSeries && (item.lastChecked || 0)<limit).map(item=>[item.url,item])).values()]
+      .sort((a,b)=>(a.lastChecked||0)-(b.lastChecked||0)).slice(0,payload.auto?8:100)
+    await Promise.all([1,2].map(async()=>{
+      while(pending.length && library.profile()===owner) {
+        const item=pending.shift()
+        try {
+          const title=await getTitle(item.url,item)
+          if (library.profile()===owner) library.newEpisodes(owner,title)
+        } catch { /* Keep offline list entries and their known last episode. */ }
+      }
+    }))
+    return library.snapshot()
+  }
   if (action === 'news-seen') return library.viewed(payload.url)
   if (action === 'hide') {
     const item = library.profile().history[payload.url]
@@ -797,7 +1031,9 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
     return library.snapshot()
   }
   if (action === 'play') {
+    trailers.close()
     await checkpoint()
+    if (!payload.together && community.state()) community.suspend()
     return startPlayer(payload)
   }
   if (action === 'mark') {
@@ -842,16 +1078,39 @@ function createWindow() {
   firstWindow = false
   win.loadFile(path.join(__dirname,'index.html'), options).catch(console.error)
 }
-app.on('second-instance', () => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.focus() } })
+function handleInvite(arg) {
+  if (!/^kinotix:\/\/join\//i.test(arg || '')) return
+  const value=invitationCode(arg)
+  if (!value) return
+  pendingInvite=value
+  notify({type:'invitation'})
+}
+app.on('open-url',(event,value)=>{event.preventDefault();handleInvite(value)})
+process.argv.forEach(handleInvite)
+app.on('second-instance', (_event,argv) => { argv.forEach(handleInvite); if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.focus() } })
 app.whenReady().then(() => {
+  if (process.platform==='win32' && app.isPackaged && !app.isDefaultProtocolClient('kinotix')) app.setAsDefaultProtocolClient('kinotix')
   folder = app.getPath('userData')
   fs.mkdirSync(folder,{recursive:true})
   networkSettings = openNetworkSettings(folder, app)
   const playerSession = session.fromPartition('kino-public-player')
   playerSession.setPermissionRequestHandler((_contents,_permission,finish)=>finish(false))
+  // Enforce catalog host rules on both native byte requests and HLS XHR,
+  // including redirects and timeline previews. Never weaken browser CORS.
+  playerSession.webRequest.onBeforeRequest({urls:['https://*/*','http://*/*']},(details,done)=>{
+    done({cancel:!playback?.networkPolicy?.allowed(details)})
+  })
+  playerSession.webRequest.onBeforeRedirect({urls:['https://*/*']},details=>{
+    playback?.networkPolicy?.redirect(details)
+  })
+  playerSession.webRequest.onCompleted({urls:['https://*/*']},details=>{
+    if(playback && details.statusCode>=400 && details.url===playback.mediaURL &&
+        (details.webContentsId ?? details.webContents?.id)===playback.contents.id) playback.httpError=details.statusCode
+  })
   playerSession.webRequest.onErrorOccurred({urls:['https://*/*']},details=>{
     const info=playback
     // Preview and buffering failures cannot restart an already loaded stream.
+    if (info && details.url===info.mediaURL && (isDnsError(details.error) || /INTERNET_DISCONNECTED|NETWORK_CHANGED/.test(details.error))) info.localIssue=true
     if (!info || info.failed || info.resumed || info.startedWithSecureDns || info.requestID!==playbackRequest) return
     if (details.resourceType!=='media' || (details.webContentsId ?? details.webContents?.id)!==info.contents.id ||
         details.url!==info.mediaURL || !isDnsError(details.error)) return
@@ -867,6 +1126,8 @@ app.whenReady().then(() => {
   sync = createAccountSync({folder,safeStorage,openExternal:url=>shell.openExternal(url),bind:bindAccount,apply:applyProgress,
     applyCatalogs:items=>{if(catalog.apply(items)) notify({type:'library'})},
     applyMedia:items=>{if(media!==deviceMedia && media.apply(items)) notify({type:'library'})},notify,config})
+  profileInterval=setInterval(()=>features.schedule(0),60000)
+  profileInterval.unref?.()
   updater = createUpdater({app,notify})
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { role:'appMenu' }, { role:'editMenu' }, { role:'viewMenu', submenu:[{ role:'togglefullscreen' }] }, { role:'windowMenu' },
@@ -883,7 +1144,9 @@ app.on('before-quit', event => {
   saveAudio()
   quitting=true
   event.preventDefault()
+  clearInterval(profileInterval)
+  features?.finish()
   void Promise.all([closePlayback(),Promise.race([downloads?.close(),delay(1500)])])
-    .then(()=>Promise.race([sync.stop(),delay(1250)])).finally(()=>app.quit())
+    .then(()=>{community?.stop();features?.stop();return Promise.race([sync.stop(),delay(1250)])}).finally(()=>app.quit())
 })
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })

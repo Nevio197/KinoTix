@@ -144,6 +144,13 @@ function mimeType(response) {
 function manifestType(type, pathname) {
   return type === catalogType || type === 'application/json' || /\.json$/i.test(pathname)
 }
+// A public link may lead to a short-lived signed playlist. Keep the original
+// link and communicate only the playback format, never the temporary target.
+function hlsVideo(type,...paths) {
+  if (['application/vnd.apple.mpegurl','application/x-mpegurl','application/mpegurl',
+    'audio/mpegurl','audio/x-mpegurl'].includes(type)) return true
+  return (!type || type==='application/octet-stream') && paths.some(name=>/\.m3u8$/i.test(name))
+}
 function supportedVideo(type, ...paths) {
   if (['video/mp4','video/x-m4v','video/webm','video/quicktime','video/ogg'].includes(type)) return true
   return (!type || type === 'application/octet-stream' || type === 'application/ogg') &&
@@ -187,15 +194,20 @@ async function checkSource(value,{fetcher=fetch,detectBlock=blockedHost,verifyCa
   if (loaded.issue) return unavailable(loaded.issue)
   const {response,target} = loaded
   const type = mimeType(response)
-  if (supportedVideo(type,target.pathname,url.pathname) && response.headers.get('content-length') !== '0') {
+  const hls=hlsVideo(type,target.pathname,url.pathname)
+  if ((hls || supportedVideo(type,target.pathname,url.pathname)) && response.headers.get('content-length') !== '0') {
     await response.body?.cancel().catch(()=>{})
-    return result('video','Direkter Videolink erkannt.')
+    return result('video','Direkter Videolink erkannt.',hls?{hls:true}:undefined)
   }
   if (manifestType(type,target.pathname) && type !== 'text/html') return recognizeCatalog(loaded)
   if (!type || type === 'text/html' || type === 'application/xhtml+xml' || type === 'text/plain') {
     let contents
     try { contents = await textPrefix(response) }
     catch (error) { return unavailable(await networkIssue(error,target,detectBlock)) }
+    if ((!type || type==='text/plain') && /^#EXTM3U[ \t]*\r?\n/.test(contents.text) &&
+      /^#EXT-X-(?:STREAM-INF|TARGETDURATION):/m.test(contents.text)) {
+      return result('video','Direkter Videolink erkannt.',{hls:true})
+    }
     const link = linkedCatalog(contents.text,target)
     if (link) {
       const manifest = await load(link)

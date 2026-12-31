@@ -175,7 +175,17 @@ function createAccountSync({folder,safeStorage,openExternal,bind,apply,applyCata
     schedule(0)
     emit()
   }
+  let refreshFlight
   async function access(owner) {
+    if (account!==owner || !owner || !session) throw Error('Melde dich zuerst mit deinem KinoTix-Konto an.')
+    if (session.until>=Date.now()+60000) return session.access
+    if (refreshFlight?.owner===owner) return refreshFlight.promise
+    const pending={owner}
+    refreshFlight=pending
+    pending.promise=refreshAccess(owner).finally(()=>{if (refreshFlight===pending) refreshFlight=undefined})
+    return pending.promise
+  }
+  async function refreshAccess(owner) {
     if (account!==owner) throw Error('Die Sitzung wurde beendet.')
     if (session.until<Date.now()+60000) {
       const fresh=await token('refresh_token',{refresh_token:session.refresh})
@@ -250,6 +260,23 @@ function createAccountSync({folder,safeStorage,openExternal,bind,apply,applyCata
   }
   return {
     status,exchange,
+    async experience(kind,p) {
+      const owner=account
+      if (!owner || !['room','profile','network'].includes(kind)) throw Error('Bitte zuerst anmelden.')
+      const call=async()=>{
+        const auth=await access(owner)
+        const reply=kind==='network' ? await api('/functions/v1/kinotix-netcheck',{},auth) :
+          await api('/rest/v1/rpc/kinotix_'+kind,{method:'POST',body:JSON.stringify({p})},auth)
+        if (account!==owner) throw Error('Das aktive Konto wurde gewechselt.')
+        return reply
+      }
+      try { return await call() }
+      catch(error) {
+        if (error.status!==401 || owner!==account) throw error
+        session.until=0
+        return call()
+      }
+    },
     remoteProgress:id=>downloaded.get(id),
     record(id,saved,catalog) { if (saved) queue('progress',[progress({id,...saved,catalog})].filter(Boolean)) },
     recordCatalog(value) { queue('catalog',[catalogRecord(value)].filter(Boolean)) },

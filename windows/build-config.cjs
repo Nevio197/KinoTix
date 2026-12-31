@@ -13,6 +13,7 @@ if (repository && process.platform==='win32' && !publisher) throw Error('KINOTIX
 
 module.exports = {
   appId:'de.kinotix.desktop',
+  protocols:[{name:'KinoTix Together',schemes:['kinotix']}],
   productName:'KinoTix',
   electronVersion:'45.3.2',
   directories:{app:'../app',output:'../dist'},

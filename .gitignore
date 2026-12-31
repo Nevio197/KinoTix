@@ -9,3 +9,5 @@
 *.pem
 *.p12
 *.pfx
+
+/supabase/.temp/

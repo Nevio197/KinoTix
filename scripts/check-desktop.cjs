@@ -51,6 +51,7 @@ async function check(qa) {
     console.log('Verified',script,env.QA_RESTART ? 'after restart' : 'first run',result)
   }
   run('catalog-fetch','network','Katalogtest bestanden')
+  run('experience','features','Erlebnis OK')
   run('downloads','profile','OK')
   env.QA_RESTART = '1'
   run('downloads','profile','OK')

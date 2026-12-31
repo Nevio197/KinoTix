@@ -3,3 +3,7 @@ project_id = "kinotix"
 [functions.kinotix-tv-auth]
 # Before sign-in: the endpoints validate short-lived, purpose-specific pairing credentials.
 verify_jwt = false
+
+[functions.kinotix-netcheck]
+# The function checks the user JWT against Auth, including asymmetric signing keys.
+verify_jwt = false

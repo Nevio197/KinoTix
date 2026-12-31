@@ -2,7 +2,7 @@
 
 KinoTix speichert Gastkataloge und den Gastverlauf auf dem Gerät. Nach der Google-Anmeldung lädt die App Kataloge, direkte HTTPS-Videolinks und den Wiedergabestand aus dem eigenen Supabase-Konto. Neue Kataloge und Videolinks, die du im Konto hinzufügst, erscheinen auf den verbundenen Geräten. Ein Katalog, der im Gastmodus eingerichtet wurde, lässt sich über **Einstellungen → Kataloge → Lokale Kataloge ins Konto übernehmen** kopieren. Beim Abmelden öffnet KinoTix wieder den Gastbereich.
 
-Auf Fire TV liegen An- und Abmeldung, der manuelle Abgleich und die Katalogübernahme unter **Einstellungen → Google-Konto**. Der Fire TV nutzt denselben Dienst und speichert seine eigene Anmeldung verschlüsselt im Android-Keystore. [Fire TV einrichten](FIRE-TV.md)
+Auf Fire TV liegen An- und Abmeldung, der manuelle Abgleich und die Katalogübernahme unter **Einstellungen → Google-Konto**. Der Fire TV nutzt denselben Dienst und speichert seine eigene Anmeldung verschlüsselt im Android-Keystore. [Fire TV einrichten](https://github.com/Nevio197/KinoTix/blob/codex/fire-tv/docs/FIRE-TV.md)
 
 ## Eigenes Projekt einrichten
 
@@ -35,3 +35,22 @@ Der Publishable Key ist für Desktop-Clients vorgesehen. Die Datenbank prüft zu
 ## Handy-Anmeldung auf Windows
 
 Die Desktop-App verwendet denselben PKCE-Kopplungsdienst wie die TV-App. Das konfigurierte Projekt benötigt die Migration für TV-Kopplung, die Edge Function `kinotix-tv-auth` und deren Callback-URL in den erlaubten Auth-Weiterleitungen. Am PC wird das Konto erst nach Bestätigung der angezeigten E-Mail-Adresse gespeichert.
+
+## Zusammen schauen und zusätzliche Profildaten ab Desktop 0.5.0
+
+Die drei Migrationen für KinoTix Together werden nach den vorhandenen Migrationen in der Reihenfolge ihrer Zeitstempel eingespielt.
+
+1. [Tabellen, Rollen und zwei RPCs](../supabase/migrations/20261231161816_kinotix_together_v1.sql)
+2. [Pufferzustand und Countdown beim Springen](../supabase/migrations/20261231180104_kinotix_together_buffering.sql)
+3. [Erneute Quellenprüfung im Wartezimmer](../supabase/migrations/20261231183406_kinotix_together_lobby_reentry.sql)
+
+Die bisherigen Tabellen für Konten, Kataloge und Positionen bleiben unverändert. Das private Schema `kinotix_social` enthält Räume, Teilnehmer, Anfragelimits, Profildaten und Zeitintervalle. Alle fünf Tabellen haben RLS, ohne direkten Tabellenzugriff für App-Rollen. Das Schema gehört weder in die Liste der exportierten REST-Schemas noch in eine Realtime-Publikation. Die öffentlichen Funktionen `kinotix_room` und `kinotix_profile` laufen mit den Rechten des Aufrufers. Nur angemeldete Konten können sie aufrufen. Die internen Funktionen prüfen `auth.uid()`, Mitgliedschaft und Aktion, bevor sie Daten lesen oder ändern. Einzelne Befehle nutzen eine Sperre auf dem Raum und eine Revisionsnummer. [Nachrichten und Messung der Serverzeit](TOGETHER-API.md)
+
+- Die Zuordnung zum Konto ist für das Hauptprofil eindeutig. Zusatzprofile und Gäste speichern lokal. Die Reihenfolge und Sichtbarkeit der Startreihen werden abgeglichen. Der jüngste Stand der Anordnung gilt.
+- Der persönliche Reiseplan enthält Kennungen, Staffel, Folge, Qualität, Zeit- und Speicherrahmen. Die Übertragung erfordert eine bewusste Auswahl. Jeder Rechner löst die Kennungen lokal auf, prüft das Budget und verlangt vor dem Laden eine Bestätigung.
+- Die Statistik sendet bei aktiver Erfassung kurze Wiedergabeintervalle mit eigener Kennung, Start, Dauer, Titelkennung, Staffel, Folge und Genres. Erneute Übertragung derselben Kennung erzeugt keine zweite Zeile. Die Auswertung zählt Überschneidungen einmal. Ohne Erfassung werden keine Zeitintervalle abgeglichen. Bestehende Daten bleiben bestehen. Die Quellenbewertung bleibt lokal.
+- Beim Matching werden bis zu 200 Filmkennungen zur Bestimmung der Schnittmenge im Raum hinterlegt. Nur gemeinsame Treffer und die eigenen Stimmen werden angezeigt. Raumantworten verwenden Sitzplätze statt E-Mail-Adressen oder Kontokennungen. Ein Titelhash ist eine Zuordnungshilfe und keine Verschlüsselung des Filmtitels.
+- Einladungen verfallen nach zwei Stunden, Räume nach zwölf Stunden. Der Dienst verweigert abgelaufenen Räumen den Zugriff und räumt sie beim Erstellen weiterer Räume auf. Die Apps verwenden authentifizierte Abfragen mit einer Pause nach Fehlern. Dadurch entstehen laufende Datenbank- und Übertragungsanfragen.
+- Die Funktion [kinotix-netcheck](../supabase/functions/kinotix-netcheck/index.ts) prüft die Sitzung bei einer Verbindungsprobe. Sie liefert die Zeit und speichert keine Quellen. Nur URL und veröffentlichbarer Schlüssel gehören in die App. Beim Anmelden werden reguläre Sitzungen verwendet.
+
+Für die Serverprüfung enthält [test-rooms.mjs](../scripts/test-rooms.mjs) einen wiederholbaren Test mit vier getrennten Konten. Der Aufrufer stellt isolierte, kurzlebige Testanmeldungen und eine Funktion für die beiden RPCs bereit. Die optionale Verwaltungsfunktion für künstlich abgelaufene Einladungen und Uhrzeiten wurde nur an einer lokalen Testdatenbank eingesetzt. Zugangsdaten gehören nicht ins Testprotokoll.

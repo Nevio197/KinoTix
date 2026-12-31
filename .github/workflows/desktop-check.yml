@@ -2,6 +2,7 @@ name: KinoTix Windows upgrade and playback
 on:
   push:
     branches: ['qa/desktop-0.5.0']
+    paths: ["scripts/room-pair.electron.cjs", "scripts/upgrade-desktop.cjs", "scripts/clock-24.mp4"]
 permissions:
   contents: read
 jobs:
@@ -81,3 +82,20 @@ jobs:
           Write-Host "New app opened $($run.MainWindowTitle)"
           if (!$run.CloseMainWindow() -or !$run.WaitForExit(45000)) {throw 'New app did not stop cleanly'}
           node scripts/upgrade-desktop.cjs upgrade
+      - name: Optional real playback with a Mac in another network
+        shell: bash
+        env:
+          KINOTIX_QA_SESSION: ${{ secrets.KINOTIX_QA_SESSION }}
+        run: |
+          if [[ -n "$KINOTIX_QA_SESSION" ]]; then
+            node scripts/upgrade-desktop.cjs pair
+          else
+            echo 'No live session configured'
+          fi
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        if: always()
+        with:
+          name: watch-results
+          if-no-files-found: ignore
+          retention-days: 3
+          path: ${{ runner.temp }}/kt-upgrade-win/windows.json

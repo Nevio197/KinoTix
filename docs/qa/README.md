@@ -28,4 +28,24 @@ node scripts/compare-rooms.cjs docs/qa/mac-2.json docs/qa/windows-2.json
 node scripts/compare-rooms.cjs docs/qa/mac-3.json docs/qa/windows-3.json
 ```
 
-Der Ein-Sekunden-Zielwert gilt nach dem Einpendeln. Die Messung belegt den Ablauf mit kurzen Videos und einem Windows-Rechner in einer anderen Umgebung. Sie misst Videopositionen. Die reale Ausgabezeit zweier Monitore und Lautsprecher sowie ein abendfüllender Film über wechselnde Anschlüsse bleiben gesonderte Prüfungen.
+## Zehn Minuten mit nummerierten Videobildern
+
+Im [vierten Lauf](https://github.com/Nevio197/KinoTix/actions/runs/53021221008) nutzten beide Rechner die App-Archive aus den öffentlich von 0.4.11 auf 0.5.0 aktualisierten Installationen. Die Testprozesse luden die Archive mit derselben Electron-Version wie KinoTix. Ein [selbst erzeugtes Video](https://github.com/Nevio197/KinoTix/blob/41d98fe0eb167665d7503beb40cd2acbb4a7ee2b/scripts/generate-clock.cjs) trug in jedem Bild eine 14-Bit-Nummer und zwei Kontrollfelder. Der [Messablauf](https://github.com/Nevio197/KinoTix/blob/41d98fe0eb167665d7503beb40cd2acbb4a7ee2b/scripts/room-pair.electron.cjs) las die Streifen direkt aus dem dekodierten H.264-Bild im Videoelement. Das 640 × 360 Pixel große Video läuft mit 24 Bildern pro Sekunde. Es enthält keine Tonspur. Beide Geräte hielten eine eigene Datei vor.
+
+Der Mac erfasste 2.540 Bildnummern, Windows 2.554. Alle Kontrollfelder waren lesbar. Aus 1.686 Messpaaren erfüllten 1.568 die obige Bedingung für die stabile Phase, darunter 1.556 während laufender Wiedergabe. Die längere Beobachtung nach der Wiederverbindung umfasste 598 Sekunden. Ein direktes Bildpaar kann durch die Messzeitpunkte allein bis zu 80 ms Abstand haben.
+
+| Vergleich nach dem Einpendeln | Median | 95. Perzentil | Maximum |
+|---|---:|---:|---:|
+| Playerposition mit Zeitkorrektur | 12 ms | 19 ms | 111 ms |
+| Bildnummer mit Zeitkorrektur | 35 ms | 74 ms | 118 ms |
+| Bildnummer ohne Zeitkorrektur | 42 ms | 125 ms | 167 ms |
+| Bildnummer nach Wiederverbindung, 1.515 stabile Paare mit Zeitkorrektur | 35 ms | 73 ms | 89 ms |
+
+Der kombinierte Ausfall und Rücksprung erzeugte kurzzeitig bis zu 17,667 Sekunden Bildunterschied. Über alle Messungen nach noch als online gemeldeten Antworten einschließlich Sprüngen lag das unkorrigierte Bildmaximum bei 708 ms. Die Zahlen beziehen sich auf die beiden Testumgebungen. Sie messen weder die physische Ausgabe der Monitore noch Lautsprecherlatenz oder die Unterbrechungen bei unterschiedlich langsamen Videoanbietern.
+
+```sh
+node scripts/compare-rooms.cjs docs/qa/mac-4.json docs/qa/windows-4.json
+node scripts/compare-rooms.cjs docs/qa/mac-4.json docs/qa/windows-4.json --pictures
+```
+
+Die Dateien enthalten ausschließlich relative Zeitstempel, Abspielzustände, Bildnummern und numerische Messwerte. Im Bildmodus ist die Position die Nummer `pic` geteilt durch 24. Im normalen Modus bleibt sie die vom Player gemeldete Zeit `pos`.

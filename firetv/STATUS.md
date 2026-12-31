@@ -1,4 +1,20 @@
-# KinoTix für Fire TV 0.2.3
+# KinoTix für Fire TV 0.2.4
+
+## Videoprüfung im Wartezimmer und Pufferposition vom 31. Dezember 2026
+
+Das neutrale Paket KinoTix-0.2.4-FireTV.apk hat die App-ID de.kinotix.firetv, Versionscode 2004 und 21.329.100 Byte. SHA-256 97d42e8009aab6b41c956ad613fdad803f21dafd0f75813917ba61cfce3eb69f. Die APK-Signaturen v2 und v3 verwenden weiter dasselbe Zertifikat wie 0.1.7 und 0.2.0 bis 0.2.3. Programmcode und Ressourcen stimmen bytegenau mit dem instrumentierten Paket überein. Das separate Prüfprogramm und die Testfilme sind im Release nicht enthalten.
+
+Für den Vorher-Nachher-Vergleich wurden drei jeweils 90 Sekunden lange MP4-Dateien aus demselben synthetischen Film erzeugt. Eine enthielt ausschließlich AAC-Ton, eine H.264-Bild und AAC-Ton, die dritte ausschließlich H.264-Bild. ffprobe und der Android-Player bestätigten die Spuren unabhängig. Der lokale Testadapter lieferte alle drei Fälle als video/mp4. Auf Android TV 12 meldete der native Player für beide Dateien mit Ton jeweils 90.023 ms, für das Video ohne Ton 90.000 ms.
+
+Die instrumentierte 0.2.3 mit identischem Programmcode zum veröffentlichten Paket bestätigte im Wartezimmer selbst bei null erkannten Videospuren die Bereitschaft. Beim manuellen Wechsel blieb die frühere Bereitschaft während der Ladezeit erhalten. Zehn Prüfbedingungen schlugen fehl. Der erste Korrekturversuch lehnte zwar die reine Audiodatei ab, aber auch ein echtes HLS-Video, für das Android bei der Vorbereitung keine Videospur auflistete.
+
+0.2.4 verlangt für Together eine vom aktuellen Player bestätigte Videospur oder eine positive Bildbreite und Bildhöhe aus dem Decoder. Die App verwirft den Nachweis beim Wechsel der Quelle und nimmt eine frühere Bereitschaft im Wartezimmer zurück. Eine verfügbare Ersatzquelle muss zur Sprache und Fassung passen. Die reine Audioquelle blieb auch nach erneuter Raumabfrage gesperrt. Ein Film ohne Ton lieferte nach dem Countdown ein Videobild. Die lokale Einzelwiedergabe erhält keine zusätzliche Bedingung.
+
+Bei einer Pufferpause nimmt die App die aktuelle Raumrevision zusammen mit der lokalen Position in Sekunden in die Warteschlange auf. Die HLS-Gegenprobe mit zurückgehaltenen Segmenten meldete bei Revision 2 exakt die gemessenen 8,132 Sekunden. Innerhalb von 1.650 ms Pufferpause erfolgte kein automatischer Sprung. Der Wechsel per Steuerkreuz und die Rückkehr einer ausgefallenen Quelle ohne Wechsel wurden getrennt geprüft.
+
+Auf dem isolierten Android-TV-12-Emulator bestanden nach der Aktualisierung von 0.2.3 auf 0.2.4 insgesamt 165 lokale Prüfungen. Darunter waren 62 zur Videoprüfung, 58 zu Pufferpausen und 45 unter anderem zu Raumsteuerung, Profilen, Tonspurwahl, Untertiteln, manuellem Qualitätswechsel und Abbruch.
+
+Zusätzlich bestanden 49 Prüfungen mit zwei kurzlebigen Testkonten und dem echten Raumdienst. Die Gegenstelle sah die fehlende Bereitschaft, und der Dienst lehnte einen verfrühten Start ab. Nach dem Austausch der Audiodatei unter derselben Adresse, **Erneut prüfen** und dem Start über die Fernbedienung erschien nach dem Countdown ein Videobild. Im separaten HLS-Lauf bestätigte die Gegenstelle die Pause und Fortsetzung. Der Player meldete bei Revision 1 die Position 7,263 Sekunden. Die nachfolgende lokale Probe ergab 7,320 Sekunden. Die Pufferzeit betrug 1.889 ms ohne automatischen Sprung. Das zweite Konto beobachtete die Raumschnittstelle ohne eigenen Decoder. Die Proben belegen die gesendete Position und Revision, keine bestimmte serverseitige Korrektur des Zeitankers. Physische Fire-TV-Hardware war nicht beteiligt.
 
 ## Öffentliches Update auf 0.2.3 vom 31. Dezember 2026
 

@@ -28,6 +28,21 @@ if [[ ! -s "$out/assets/clip.mp4" ]]; then
         -f lavfi -i "sine=frequency=380:duration=90" -c:v libx264 -preset ultrafast \
         -threads 2 -g 15 -b:v 190k -c:a aac -b:a 48k -y "$out/assets/clip.mp4"
 fi
+# The three streams differ only in which of the same original tracks they
+# contain. Use real MP4 files, including one with no video track at all.
+ffmpeg -nostdin -v error -threads 1 -i "$out/assets/clip.mp4" -map 0:a:0 -vn -c copy \
+    -movflags +faststart -y "$out/assets/audio.mp4"
+ffmpeg -nostdin -v error -threads 1 -i "$out/assets/clip.mp4" -map 0:v:0 -an -c copy \
+    -movflags +faststart -y "$out/assets/muted.mp4"
+python3 - "$out/assets" <<'PY'
+import json, pathlib, subprocess, sys
+for name, types in [('clip', ['video','audio']), ('audio',['audio']), ('muted',['video'])]:
+    path = pathlib.Path(sys.argv[1]) / (name + '.mp4')
+    media = json.loads(subprocess.check_output(['ffprobe','-v','error','-show_entries',
+        'stream=codec_type:format=duration','-of','json',str(path)]))
+    if [track['codec_type'] for track in media['streams']] != types or float(media['format']['duration']) != 90:
+        raise ValueError(f'Unexpected MP4 tracks or duration in {name}')
+PY
 if [[ ! -s "$out/assets/tvproof.m3u8" || ! -s "$out/assets/tvseg020.ts" ]]; then
     (cd "$out/assets" && ffmpeg -nostdin -v error -i clip.mp4 -t 42 -map 0 -codec copy \
         -f hls -hls_time 2 -hls_list_size 0 -hls_flags independent_segments \

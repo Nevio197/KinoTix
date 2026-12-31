@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify a native HLS stall and source replacement using a second account as an RPC observer."""
+"""Verify an HLS stall or MP4 video preflight with a second account as an RPC observer."""
 import hashlib
 import http.client
 import json
@@ -28,20 +28,25 @@ class Account:
         self.headers = {'Content-Type': 'application/json', 'apikey': config['publishableKey'],
                         'Authorization': 'Bearer ' + session['access']}
 
-    def call(self, operation):
+    def call(self, operation, expected_error=None):
         self.client.request('POST', '/rest/v1/rpc/kinotix_room', json.dumps({'p': operation}), self.headers)
         response = self.client.getresponse()
         data = response.read(200_000)
         if response.status != 200:
             raise RuntimeError('Room service HTTP ' + str(response.status))
         value = json.loads(data)
+        if expected_error is not None:
+            if not value.get('ok') and value.get('error') == expected_error:
+                return value
+            raise RuntimeError('Expected operation to be denied: ' + operation['op'])
         if not value.get('ok'):
             raise RuntimeError('Rejected QA operation ' + operation['op'])
         return value
 
 
-def verify(serial, first, second):
-    tv = Client('room-buffer-live', serial, first)
+def verify(serial, first, second, *, video=False):
+    role = 'room-video-live' if video else 'room-buffer-live'
+    tv = Client(role, serial, first)
     if 'KinoTix' not in subprocess.check_output([*tv.adb, 'emu', 'avd', 'name']).decode():
         raise ValueError('Isolated KinoTix AVD required')
     host, peer = Account(first), Account(second)
@@ -50,13 +55,14 @@ def verify(serial, first, second):
     room, media, last = None, None, 0
     ready = stalls = 0
     paused = resumed = False
+    missing = blocked = started = False
     files = ['files/qa-buffer-out.json', 'files/qa-buffer-in.json', 'files/qa-buffer-in.json.tmp',
              'files/qa-buffer.tmp']
     tv.shell('am', 'force-stop', PACKAGE)
     tv.shell('run-as', PACKAGE, 'mkdir', '-p', 'files')
     tv.shell('run-as', PACKAGE, 'rm', '-f', *files)
     process = subprocess.Popen([*tv.adb, 'shell', 'am', 'instrument', '-w',
-                                '-e', 'role', 'room-buffer-live', COMPONENT],
+                                '-e', 'role', role, COMPONENT],
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     expires, ping = time.monotonic() + 85, 0
     try:
@@ -78,7 +84,7 @@ def verify(serial, first, second):
             op = request['op']
             if op == 'create':
                 media = request['media']
-                expected = 'n' + hashlib.sha256(b'pufferprobe|2026').hexdigest()
+                expected = 'n' + hashlib.sha256(b'spurprobe|2026' if video else b'pufferprobe|2026').hexdigest()
                 if room or media['id'] != expected or request.get('mode') != 'watch':
                     raise ValueError('Unexpected room fixture')
                 response = host.call(request)
@@ -86,17 +92,37 @@ def verify(serial, first, second):
                 peer.call(dict(op='join', code=response['code'], items=[expected]))
                 ping = time.monotonic() + 4
             else:
-                if not room or request.get('room') != room or op not in ('state','ready','buffer'):
+                allowed = ('state','ready','start') if video else ('state','ready','buffer')
+                if not room or request.get('room') != room or op not in allowed:
                     raise ValueError('Unexpected QA operation')
+                if video and op == 'start' and not (blocked and ready == 1):
+                    raise ValueError('Unexpected early start')
                 response = host.call(request)
+            if video and op == 'ready' and not request.get('ready'):
+                state = peer.call(dict(op='state',room=room))
+                missing = not state['started'] and any(person['host'] and not person['ready']
+                        and person['reason'] == 'missing' for person in state['members'])
+                if not missing:
+                    raise RuntimeError('The observer did not see the missing video')
+                host.call(dict(op='start',room=room,rev=state['rev'],position=0),expected_error='waiting')
+                blocked = True
             if op == 'ready' and request.get('ready'):
                 ready += 1
-                if ready == 1:
+                if video:
+                    if not (blocked and ready == 1 and abs(request['duration'] - 90) <= .05):
+                        raise RuntimeError('Audio accepted or duration mismatch')
+                    peer.call(dict(op='ready',room=room,ready=True,media=media,duration=90))
+                    response = host.call(dict(op='state',room=room))
+                    if response['started'] or not all(person['ready'] for person in response['members']):
+                        raise RuntimeError('Both participants must wait for Play')
+                elif ready == 1:
                     peer.call(dict(op='ready',room=room,ready=True,media=media,duration=request['duration']))
                     state = host.call(dict(op='state',room=room))
                     response = host.call(dict(op='start',room=room,rev=state['rev'],position=0))
                 else:
                     resumed = peer.call(dict(op='state',room=room))['playing']
+            if video and op == 'start':
+                started = peer.call(dict(op='state',room=room))['started']
             if op == 'buffer' and request.get('buffering'):
                 stalls += 1
                 state = peer.call(dict(op='state',room=room))
@@ -107,6 +133,11 @@ def verify(serial, first, second):
             if line.startswith('INSTRUMENTATION_RESULT:'):
                 print(line)
         final = bool(room and peer.call(dict(op='state',room=room))['playing'])
+        if video:
+            print('missing',missing,'early start blocked',blocked,'ready',ready,'started',started,'playing',final)
+            if 'result=ok' not in output or ready != 1 or not (missing and blocked and started and final):
+                raise RuntimeError('Video preflight was not confirmed')
+            return
         print('ready',ready,'stalls',stalls,'peer pause',paused,'replacement ready',resumed,'peer playing',final)
         if 'result=ok' not in output or ready != 2 or stalls != 1 or not (paused and resumed and final):
             raise RuntimeError('Shared HLS stall was not recovered')
@@ -126,6 +157,6 @@ def verify(serial, first, second):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 4:
-        sys.exit('buffer.py emulator-PORT session-a.json session-b.json')
-    verify(*sys.argv[1:])
+    if len(sys.argv) != 4 and not (len(sys.argv) == 5 and sys.argv[4] == '--video'):
+        sys.exit('buffer.py emulator-PORT session-a.json session-b.json [--video]')
+    verify(*sys.argv[1:4], video=len(sys.argv) == 5)

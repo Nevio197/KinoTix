@@ -292,7 +292,10 @@ final class TvRoom implements AutoCloseable {
 
     void buffer(boolean buffering, long positionMs) {
         if (state != null && !state.matching && state.ready()) {
-            enqueue(object("op","buffer","room",state.room,"buffering",buffering,"position",Math.max(0, positionMs) / 1000d));
+            // Capture the revision together with the local clock before
+            // queuing, so a later room seek cannot retarget a stale stall.
+            enqueue(object("op","buffer","room",state.room,"buffering",buffering,
+                    "position",Math.max(0, positionMs) / 1000d,"rev",buffering ? state.rev : null));
         }
     }
 

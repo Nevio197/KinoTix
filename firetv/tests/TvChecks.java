@@ -93,6 +93,7 @@ public final class TvChecks extends Instrumentation {
                 return null;
             });
             if ("trailer".equals(role)) trailer();
+            else if ("room-video".equals(role) || "room-video-live".equals(role)) roomVideo();
             else if ("room-buffer-hls".equals(role) || "room-buffer-switch".equals(role) || "room-buffer-return".equals(role)
                     || "room-buffer-live".equals(role)) roomBuffer(!"room-buffer-switch".equals(role));
             else if ("catalog-identity".equals(role)) catalogIdentity();
@@ -830,6 +831,149 @@ public final class TvChecks extends Instrumentation {
         throw new IOException("Buffer relay timeout");
     }
 
+    private static int trackCount(android.media.MediaPlayer player, int type) {
+        int count = 0;
+        for (android.media.MediaPlayer.TrackInfo track : player.getTrackInfo())
+            if (track != null && track.getTrackType() == type) count++;
+        return count;
+    }
+
+    private void verifyMp4(String name, int video, int audio) throws Exception {
+        copyClip(name);
+        android.media.MediaPlayer player = new android.media.MediaPlayer();
+        try {
+            player.setDataSource(new File(directory,name).getAbsolutePath());
+            player.prepare();
+            int duration = player.getDuration();
+            measurements.putInt(name + "_durationMs",duration);
+            check(Math.abs(duration-90_000) <= 50, name + " duration");
+            check(trackCount(player,android.media.MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_VIDEO)==video,name + " video tracks");
+            check(trackCount(player,android.media.MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO)==audio,name + " audio tracks");
+        } finally {
+            player.release();
+        }
+    }
+
+    private void roomVideo() throws Exception {
+        check(!activity.library.isAccountLibrary(),"guest-only track test");
+        verifyMp4("audio.mp4",0,1);
+        verifyMp4("clip.mp4",1,1);
+        verifyMp4("muted.mp4",1,0);
+        FixtureHls media = new FixtureHls(getContext().getAssets());
+        java.net.URL.setURLStreamHandlerFactory(protocol -> "https".equals(protocol) ? media : null);
+        roomVideoCase(media, "retry");
+        if ("room-video".equals(role)) {
+            roomVideoCase(media,"fallback");
+            roomVideoCase(media,"language");
+            roomVideoCase(media,"silent");
+            roomVideoCase(media,"manual");
+        }
+        check(regressions.isEmpty(),"Failed " + regressions.size() + " " + regressions);
+    }
+
+    private void roomVideoCase(FixtureHls media, String step) throws Exception {
+        boolean retry = "retry".equals(step), fallback = "fallback".equals(step);
+        boolean language = "language".equals(step), manual = "manual".equals(step);
+        boolean silent = "silent".equals(step);
+        media.audioRequests.set(0);
+        media.videoRequests.set(0);
+        media.primary = "audio.mp4";
+        TvLibrary prior = activity.library;
+        TvLibrary library = new TvLibrary(activity,java.util.UUID.randomUUID().toString());
+        FixtureVideoLobby lobby = new FixtureVideoLobby(media,"room-video-live".equals(role) ? this::bufferRelay : null);
+        JSONObject audio = object("url",FixtureHls.BASE+"a/feature.mp4","height",manual ? 360 : 720,"language","de");
+        JSONObject movie = object("url",FixtureHls.BASE+"b/feature.mp4","height",manual ? 720 : 360,
+                "language",language ? "en" : "de");
+        JSONArray variants = new JSONArray();
+        if (silent) variants.put(object("url",FixtureHls.BASE+"c/feature.mp4","height",720));
+        else {
+            variants.put(audio);
+            if (fallback || language || manual) variants.put(movie);
+        }
+        TvLibrary.Title title = library.importJson(object("id","track-"+step,"title","Spurprobe",
+                "year",2026,"sources",new JSONArray().put(object("name","Test","variants",variants))).toString()).get(0);
+        TvRoom connection = new TvRoom(lobby,party);
+        try {
+            main(() -> {
+                activity.library = library;
+                field(party,"room").set(party,connection);
+                connection.create(TvTogether.media(title,title.episodes.get(0)));
+                return null;
+            });
+            check(awaitMain(16000,() -> connection.state()!=null && (connection.state().ready()
+                    || "missing".equals(string(connection.state().self,"reason")))),step + " readiness reply");
+            if (retry || language) {
+                check(media.audioRequests.get()>0,step + " audio fetched");
+                measurements.putBoolean(step+"_readyOnAudio",main(() -> connection.state().ready()));
+                if (lobby.reports>0) {
+                    measurements.putLong(step+"_acceptedAudioMs",lobby.reportedDuration);
+                    measurements.putInt(step+"_acceptedVideoTracks",main(() -> trackCount(
+                            (android.media.MediaPlayer)get(activity.player,"player"),
+                            android.media.MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_VIDEO)));
+                }
+                verify(lobby.reports==0 && lobby.missing>0,step + " rejects audio");
+                verify(main(() -> !connection.state().allReady() && !(boolean)get(party,"verified")
+                        && activity.player==null),step + " cannot start");
+                verify(media.videoRequests.get()==0,step + " no other language");
+                if (lobby.reports>0 || language) return;
+                check(main(() -> findText(activity.getWindow().getDecorView(),"Erneut prüfen")!=null),"retry control");
+                check(main(() -> findText(activity.getWindow().getDecorView(),
+                        "Diese Quelle hat keine bestätigte Videospur.")!=null),"video-specific message");
+                main(() -> party.command("play",0));
+                SystemClock.sleep(2500);
+                check(lobby.starts==0 && lobby.reports==0,"polling and play do not accept audio");
+                media.primary = "clip.mp4";
+                sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_CENTER);
+            }
+            if (fallback) verify(media.audioRequests.get()>0,"audio tried before fallback");
+            boolean accepted = awaitMain(10000,() -> activity.player!=null && connection.state().allReady()
+                    && (boolean)get(party,"verified") && !activity.player.busySeeking());
+            verify(accepted,step + " video verified");
+            if (!accepted) return;
+            verify(lobby.premature==0 && lobby.reports==1 && media.videoRequests.get()>0,step + " no premature ready");
+            verify(main(() -> (Integer)get(activity,"choiceIndex")== (fallback ? 1 : 0)),step + " right source");
+            verify(main(() -> !connection.state().started && !activity.player.isPlaying()),step + " waiting for countdown");
+            verify(main(() -> trackCount((android.media.MediaPlayer)get(activity.player,"player"),
+                    android.media.MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_VIDEO)==1),step + " video present");
+            verify(Math.abs(lobby.reportedDuration-90_000)<=50,step + " measured duration");
+            if (manual) {
+                media.waitForPrimary = new CountDownLatch(1);
+                main(() -> { invoke(activity,"showChoices"); return null; });
+                SystemClock.sleep(500);
+                sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_DOWN);
+                sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_DOWN);
+                sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_CENTER);
+                check(awaitMain(5000,() -> media.audioRequests.get()>0),"picked audio source");
+                boolean revoked = awaitMain(1800,() -> lobby.missing>0 && !connection.state().ready());
+                measurements.putBoolean("manualReadyWhileLoading",!revoked);
+                verify(revoked,"previous lobby readiness revoked before switching");
+                media.waitForPrimary.countDown();
+                verify(awaitMain(7000,() -> media.audioRequests.get()>0 && !connection.state().ready()
+                        && (boolean)get(party,"missing") && activity.player==null),"manual audio revokes readiness");
+                verify(lobby.reports==1 && lobby.missing>0,"manual change no false ready");
+                return;
+            }
+            if (lobby.premature>0) return;
+            sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_MEDIA_PLAY);
+            check(awaitMain(11000,() -> connection.state().started && activity.player!=null
+                    && activity.player.actuallyPlaying() && activity.player.getPositionMs()>=500
+                    && (boolean)get(activity.player,"firstFrame")),step + " video frame after countdown");
+            check(lobby.starts==1,step + " exactly one start");
+        } finally {
+            if (media.waitForPrimary!=null) media.waitForPrimary.countDown();
+            media.waitForPrimary = null;
+            measurements.putInt(step+"_prematureReady",lobby.premature);
+            measurements.putInt(step+"_ready",lobby.reports);
+            measurements.putInt(step+"_missing",lobby.missing);
+            main(() -> {
+                party.reset();
+                activity.library = prior;
+                return null;
+            });
+            library.remove(title);
+        }
+    }
+
     private void roomBuffer(boolean nativeHls) throws Exception {
         TvLibrary prior = activity.library;
         check(!prior.isAccountLibrary(),"guest-only buffering test");
@@ -878,6 +1022,11 @@ public final class TvChecks extends Instrumentation {
             check(awaitMain(700,() -> activity.player.waitingMs() > 0 && (boolean)get(party,"buffering")),"local stall");
             long pausedAt = main(() -> activity.player.getPositionMs());
             measurements.putLong("pausePositionMs",pausedAt);
+            measurements.putLong("reportedPositionMs",service.stalledPosition);
+            measurements.putLong("reportedRevision",service.stalledRevision);
+            verify(Math.abs(pausedAt-service.stalledPosition)<400,"local stall position in seconds");
+            verify(service.stalledRevision>=0 && (service.upstream!=null || service.stalledRevision==2),
+                    "revision when local stall was sampled");
             // Android can report low water several seconds before the last
             // decodable segment. The fixture has twelve seconds available.
             if (nativeHls) verify(pausedAt >= 5000 && pausedAt <= 12500,"stalled inside the available prefix");

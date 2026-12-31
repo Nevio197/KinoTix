@@ -1,10 +1,10 @@
 # Fire-TV-Prüfungen
 
-Verwende zwei eigene, leere Android-TV-Emulatoren. Die Tests erzeugen ein lokales Gastprofil und synthetische Kataloge. Der Mehrgeräte-Test trennt vorübergehend das WLAN des zweiten Emulators. Die Android-Instrumentierung ist ein eigenes Testpaket. Das signierte Release enthält weder Testzugänge noch einen Einstieg zur Instrumentierung.
+Verwende ausschließlich eigene, leere Android-TV-Emulatoren. Die Tests erzeugen ein lokales Gastprofil und synthetische Kataloge. Der Mehrgeräte-Test trennt vorübergehend das WLAN des zweiten Emulators. Die Android-Instrumentierung ist ein eigenes Testpaket. Das signierte Release enthält weder Testzugänge noch einen Einstieg zur Instrumentierung.
 
 ## Bauen und installieren
 
-Erforderlich sind JDK 17, Android Platform 34, Build-Tools 35.0.0, adb, Python 3, FFmpeg mit libvpx, libopus und libx264 sowie die beiden gestarteten Emulatoren. Setze JAVA_HOME und ANDROID_SDK_ROOT. Für die optische Messung wird Android ab API 26 benötigt. Der Referenzlauf verwendete Android TV 12, API 31. Befehle ab Projektwurzel mit den eigenen Emulatornummern ausführen.
+Erforderlich sind JDK 17, Android Platform 34, Build-Tools 35.0.0, adb, Python 3, FFmpeg mit libvpx, libopus und libx264 sowie ffprobe. Starte für Einzelprüfungen einen leeren Testemulator, für Mehrgeräteprüfungen zwei. Setze JAVA_HOME und ANDROID_SDK_ROOT. Für die optische Messung wird Android ab API 26 benötigt. Der Referenzlauf verwendete Android TV 12, API 31. Befehle ab Projektwurzel mit den eigenen Emulatornummern ausführen.
 
     firetv/tests/build.sh
     for tv in emulator-5574 emulator-5576; do
@@ -16,7 +16,7 @@ Die Tests verwenden eine lokale Wegwerfsignatur. Verwende für ein echtes Upgrad
 
 ## Einzelprüfungen
 
-    for role in offline identity-filters catalog-identity conflict-ui discovery extras tracks automatic cancel room-buffer-switch room-buffer-hls room-buffer-return trailer; do
+    for role in offline identity-filters catalog-identity conflict-ui discovery extras tracks automatic cancel room-video room-buffer-switch room-buffer-hls room-buffer-return trailer; do
         adb -s emulator-5574 shell am instrument -w -e role "$role" \
             de.kinotix.firetv.qa/de.kinotix.firetv.TvChecks
     done
@@ -34,6 +34,7 @@ Jeder Durchlauf muss eine Zeile mit result=ok ausgeben. Die letzte Zahl von am i
 | tracks | 720p und 360p mit zwei Tonspuren und Untertiteln, manuelle Wahl bei Pause, Weiterschauen |
 | automatic | Zwei simulierte Pufferereignisse führen zum echten Auflösungswechsel. Eine zweite, zeitlich unpassende Variante muss zum Rückfall führen. |
 | cancel | Fernbedienung während eines fehlgeschlagenen HTTPS-Ladevorgangs, anschließende Wiedergabe |
+| room-video | Videospur im Wartezimmer, Austausch einer Audiodatei, Ersatzquelle, falsche Sprache, stummer Film, manueller Wechsel |
 | room-buffer-switch | Kontrollfall mit einem pausierten WebM-Decoder, künstlich ausgelöster Puffermeldung und echtem Wechsel der Variante |
 | room-buffer-hls | Nativer HLS-Player mit vorenthaltenen Segmenten, verzögerter Raumantwort und Wechsel auf eine zweite verfügbare Quelle |
 | room-buffer-return | Derselbe HLS-Player erhält die fehlenden Segmente wieder und setzt ohne Quellenwechsel fort |
@@ -54,13 +55,18 @@ Auf einem leeren Testgerät mit der instrumentierten 0.2.1 und dem Prüfprogramm
 
 Verwende ausschließlich zwei kurzlebige Testkonten mit getrennten IDs. Pro Konto wird eine private JSON-Datei mit den Feldern id und access und den Dateirechten 0600 außerhalb des Projekts benötigt. access enthält den Zugriffstoken ohne Präfix. Das bestehende öffentliche Konto-Setup im Build muss auf das Projekt mit den Raum- und Profilschnittstellen zeigen.
 
-Für den HLS-Test mit echtem Raumdienst genügt ein einzelner isolierter KinoTix-Emulator. Die zweite Kennung beobachtet den Raum über den Dienst. Sie spielt kein eigenes Video ab. Nur die beiden Testkonten verwenden. Der Rechner überträgt die Raumaktionen per HTTPS und hält die Anmeldedaten außerhalb der TV-App. Nach dem Test werden die temporären Dateien im Emulator entfernt und die beiden Teilnehmer verlassen den Raum.
+Für die HLS- und MP4-Prüfungen mit echtem Raumdienst genügt ein einzelner isolierter KinoTix-Emulator. Die zweite Kennung beobachtet den Raum über den Dienst. Sie spielt kein eigenes Video ab. Nur die beiden Testkonten verwenden. Der Rechner überträgt die Raumaktionen per HTTPS und hält die Anmeldedaten außerhalb der TV-App. Nach dem Test werden die temporären Dateien im Emulator entfernt und die beiden Teilnehmer verlassen den Raum.
 
     PYTHONDONTWRITEBYTECODE=1 python3 firetv/tests/buffer.py emulator-5574 "$QA_A" "$QA_B"
+    PYTHONDONTWRITEBYTECODE=1 python3 firetv/tests/buffer.py emulator-5574 "$QA_A" "$QA_B" --video
 
 Falls der verwendeten Python-Installation die Stammzertifikate fehlen, kann auf dem Mac mit vorhandenem Systemzertifikatsspeicher dem Befehl SSL_CERT_FILE=/etc/ssl/cert.pem vorangestellt werden. Die HTTPS-Zertifikatsprüfung bleibt aktiv.
 
-Die drei lokalen Fälle verwenden eine kontrollierte Antwort des Raumdienstes. Bei den HLS-Prüfungen spielt der Android-Player ein synthetisches Video ab. Der Adapter im Prüfprogramm hält nach zwölf Sekunden Videomaterial die nächsten Segmente der ersten Quelle zurück. Während der Meldung an den Raum bleibt die Bestätigung über 1,6 Sekunden aus. Der Test misst die Position vor und nach der Freigabe und prüft auf unerwünschte Positionssprünge und übernommene Puffermeldungen. Ab Android 10 lässt sich auch der weiter aktive 25-Sekunden-Timer direkt prüfen.
+Mit --video prüft das zweite Konto die fehlende Bereitschaft einer reinen Audiodatei im Wartezimmer und den späteren Start nach Austausch gegen ein Video. Der Dienst muss den vorzeitigen Start ablehnen. Der Player muss nach der Korrektur des Inhalts unter derselben Adresse per **Erneut prüfen** bereit werden und nach dem Countdown ein Videobild ausgeben.
+
+Die drei MP4-Dateien im Prüfprogramm sind jeweils 90 Sekunden lang. Sie enthalten H.264 mit AAC, nur AAC oder nur H.264. Der Build prüft das mit ffprobe, der laufende Test noch einmal mit dem Android-Player. Der lokale Testadapter liefert alle drei als video/mp4 aus. Die Auflösungsangabe in der Medienliste und die Dateiendung sind bewusst für Audio und Video gleichartig. Bei einem manuellen Wechsel hält die Probe die Antwort der neuen Quelle zunächst zurück und kontrolliert den Bereitschaftsstatus während des Ladens.
+
+Die drei lokalen Pufferproben verwenden eine kontrollierte Antwort des Raumdienstes. Bei den HLS-Prüfungen spielt der Android-Player ein synthetisches Video ab. Der Adapter im Prüfprogramm hält nach zwölf Sekunden Videomaterial die nächsten Segmente der ersten Quelle zurück. Während der Meldung an den Raum bleibt die Bestätigung über 1,6 Sekunden aus. Der Test misst die Position vor und nach der Freigabe und prüft auf unerwünschte Positionssprünge und übernommene Puffermeldungen. Ab Android 10 lässt sich auch der weiter aktive 25-Sekunden-Timer direkt prüfen.
 
 Die Wechseltests öffnen den regulären Auswahldialog und bedienen ihn mit den Richtungstasten und OK. Die blockierte HLS-Quelle bleibt bis zum Abschluss der Prüfung gesperrt. Beim Vergleich mit der instrumentierten 0.2.2 dasselbe Prüfprogramm verwenden. Die Fälle room-buffer-switch und room-buffer-hls sollen auf der alten Version die Fehler nachweisen und nach dem Upgrade auf die instrumentierte 0.2.3 erfolgreich sein.
 

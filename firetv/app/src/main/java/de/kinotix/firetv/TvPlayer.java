@@ -109,6 +109,7 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
     private Uri source;
     private boolean surfaceReady;
     private boolean prepared;
+    private boolean videoTrack;
     private boolean started;
     private boolean wantsPlayback;
     private boolean completed;
@@ -443,6 +444,30 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
     }
 
     boolean ready() { return prepared && player != null && durationMs > 0; }
+    // Audio-only MP4 files can prepare successfully, report a valid duration
+    // and even use a video MIME type. Inspect this decoder's actual tracks.
+    boolean hasVideoTrack() {
+        if (!prepared || player == null) return false;
+        if (videoTrack) return true;
+        try {
+            MediaPlayer.TrackInfo[] tracks = player.getTrackInfo();
+            if (tracks != null) {
+                for (MediaPlayer.TrackInfo track : tracks) {
+                    if (track != null && track.getTrackType() == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_VIDEO) {
+                        videoTrack = true;
+                        return true;
+                    }
+                }
+            }
+        } catch (RuntimeException unavailable) { /* Try the native output size below. */ }
+        // Android's HLS stack can omit the video entry from getTrackInfo.
+        // These dimensions come from this prepared decoder, never the manifest.
+        try {
+            videoTrack = player.getVideoWidth() > 0 && player.getVideoHeight() > 0;
+        } catch (RuntimeException unavailable) { return false; }
+        return videoTrack;
+    }
+
     boolean busySeeking() { return seekInFlight >= 0 || queuedSeek >= 0; }
     boolean actuallyPlaying() {
         if (!prepared || !started || !wantsPlayback || completed || buffering || backgrounded || busySeeking()) return false;
@@ -937,6 +962,7 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
         boolean decoded = prepared && started;
         player = null;
         prepared = false;
+        videoTrack = false;
         started = false;
         buffering = false;
         queuedSeek = seekInFlight = -1;

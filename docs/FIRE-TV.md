@@ -20,6 +20,8 @@ Ab 0.2.1 prüft KinoTix die eigene Quelle beim Wiedereinstieg vor dem gemeinsame
 
 Wenn dein Video in Together nachladen muss, pausiert der Raum. Ab 0.2.3 wartet die automatische Zeitsynchronisation, bis der Player wieder Daten hat. Du kannst währenddessen unter **Wiedergabe → Quelle und Qualität** eine andere Variante wählen. Sobald die neue Quelle geprüft und die Gruppe bereit ist, kann der Film weiterlaufen. Eine bewusst gewählte gemeinsame Pause bleibt bestehen.
 
+Ab 0.2.4 prüft Together vor der Bereitschaft, ob der Player eine Videospur oder eine tatsächliche Bildgröße erkennt. Eine MP4-Datei mit reinem Ton reicht auch bei passender Laufzeit nicht aus. Ein stummer Film mit Bild ist möglich. Bei einem Quellenwechsel im Wartezimmer erlischt die bisherige Bereitschaft. Falls du die Meldung „Diese Quelle hat keine bestätigte Videospur“ siehst, korrigiere die Datei oder den Link und wähle **Erneut prüfen**.
+
 Bei widersprüchlichen Filmangaben bleibt die eigene Wiedergabe möglich. KinoTix blendet die unklare Zuordnung für Trailer und Filmreihen aus und verwendet sie weder für Film-Match und Together noch für die Reiseübergabe. Korrigiere Titel, Jahr und IMDb-Kennung in der Medienliste oder im Katalog und aktualisiere die Quelle.
 
 Ab 0.2.2 merkt sich KinoTix erkannte Widersprüche zwischen einer HTML-Katalogliste und der Detailseite auch nach einer Aktualisierung. Nach der Korrektur öffnest du den Titel erneut. Die Detailseite muss eine passende Kennung oder denselben Titel und dasselbe Jahr sowie eine Videoquelle liefern. Ein Suchtreffer aus der Sitemap kann die Sperre nicht aufheben. Die Sprache der Webseite allein zählt nicht als Tonspur.

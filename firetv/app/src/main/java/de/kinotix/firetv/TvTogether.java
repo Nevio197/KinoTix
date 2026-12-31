@@ -374,6 +374,9 @@ final class TvTogether implements TvRoom.Listener, AutoCloseable {
 
     void reloading() {
         if (state() == null || state().matching) return;
+        // A ready lobby member can change source before the countdown.
+        // Keep the host from starting on a previous decoder's confirmation.
+        if (!state().started && (state().ready() || loadedDuration > 0)) room.ready(0, "");
         verified = false;
         // The old decoder can no longer clear its own stall once it is
         // detached. The new source's ready response clears it on the server.
@@ -384,7 +387,8 @@ final class TvTogether implements TvRoom.Listener, AutoCloseable {
 
     private void reportReadiness() {
         if (!active() || suspended || missing || loadedDuration <= 0 || state() == null
-                || !state().mediaKey.equals(loadedKey) || ui.player == null || !ui.player.ready()) return;
+                || !state().mediaKey.equals(loadedKey) || ui.player == null || !ui.player.ready()
+                || !ui.player.hasVideoTrack()) return;
         submitted = SystemClock.elapsedRealtime();
         room.ready(loadedDuration, submittedEdition);
     }

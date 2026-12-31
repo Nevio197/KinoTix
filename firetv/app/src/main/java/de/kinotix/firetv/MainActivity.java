@@ -928,6 +928,11 @@ public final class MainActivity extends Activity {
             @Override public void onBack() { closePlayer(); }
             @Override public void onReady(long durationMs) {
                 if (quality == null || choices.isEmpty()) return;
+                if (together.active() && !player.hasVideoTrack()) {
+                    player.discardSource();
+                    failedChoice("Diese Quelle hat keine bestätigte Videospur.");
+                    return;
+                }
                 int restore = quality.ready(durationMs);
                 if (restore >= 0) {
                     player.discardSource();

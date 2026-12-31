@@ -23,7 +23,7 @@ import javax.net.ssl.HttpsURLConnection;
 import static de.kinotix.firetv.TvJson.*;
 
 /**
- * Instrumentation-only HLS transport for Android's real MediaPlayer.
+ * Instrumentation-only HLS and MP4 transport for Android's real MediaPlayer.
  * The first source stops after twelve seconds. The replacement stays available.
  * All bytes come from the runner APK and all transport overrides are process-local.
  */
@@ -32,6 +32,9 @@ final class FixtureHls extends URLStreamHandler {
     final CountDownLatch blocked = new CountDownLatch(1);
     final CountDownLatch resume = new CountDownLatch(1);
     final AtomicInteger segments = new AtomicInteger(), replacement = new AtomicInteger();
+    final AtomicInteger audioRequests = new AtomicInteger(), videoRequests = new AtomicInteger();
+    volatile String primary = "audio.mp4";
+    volatile CountDownLatch waitForPrimary;
     private final AssetManager assets;
 
     FixtureHls(AssetManager assets) { this.assets = assets; }
@@ -42,12 +45,16 @@ final class FixtureHls extends URLStreamHandler {
 
     @Override protected URLConnection openConnection(URL url) throws IOException {
         String path = url.getPath();
-        if (!"127.0.0.1".equals(url.getHost()) || !path.matches("/[ab]/(?:tvproof\\.m3u8|tvseg[0-9]{3}\\.ts)"))
-            throw new IOException("HLS fixture only");
+        boolean mp4 = path.matches("/[abc]/feature\\.mp4");
+        if (!"127.0.0.1".equals(url.getHost()) || !mp4 && !path.matches("/[ab]/(?:tvproof\\.m3u8|tvseg[0-9]{3}\\.ts)"))
+            throw new IOException("Media fixture only");
         boolean first = path.startsWith("/a/");
-        String name = path.substring(3);
+        String name = !mp4 ? path.substring(3) : first ? primary : path.startsWith("/b/") ? "clip.mp4" : "muted.mp4";
         boolean manifest = name.endsWith(".m3u8");
-        if (!manifest) {
+        if (mp4) {
+            if ("audio.mp4".equals(name)) audioRequests.incrementAndGet();
+            else videoRequests.incrementAndGet();
+        } else if (!manifest) {
             if (first) segments.incrementAndGet();
             else replacement.incrementAndGet();
         }
@@ -60,9 +67,18 @@ final class FixtureHls extends URLStreamHandler {
         return new HttpsURLConnection(url) {
             volatile boolean closed;
             private int start;
-            private String type() { return manifest ? "application/vnd.apple.mpegurl" : "video/mp2t"; }
+            private String type() { return mp4 ? "video/mp4" : manifest ? "application/vnd.apple.mpegurl" : "video/mp2t"; }
             @Override public int getResponseCode() throws IOException {
-                if (first && !manifest && Integer.parseInt(name.substring(5,8)) >= 6) {
+                CountDownLatch hold = waitForPrimary;
+                if (mp4 && first && hold!=null) {
+                    try {
+                        if (!hold.await(10,TimeUnit.SECONDS)) throw new IOException("MP4 fixture timeout");
+                    } catch (InterruptedException stopped) {
+                        Thread.currentThread().interrupt();
+                        throw new IOException(stopped);
+                    }
+                }
+                if (!mp4 && first && !manifest && Integer.parseInt(name.substring(5,8)) >= 6) {
                     blocked.countDown();
                     try {
                         long deadline = SystemClock.elapsedRealtime() + 40_000;
@@ -108,6 +124,7 @@ final class FixtureHls extends URLStreamHandler {
         final TvRoom.Transport upstream;
         volatile int loads, stalls;
         volatile long stalledAt;
+        volatile long stalledPosition, stalledRevision = -1;
         volatile boolean buffering;
         private JSONObject media;
         private long revision = 1, at, position;
@@ -135,6 +152,8 @@ final class FixtureHls extends URLStreamHandler {
                 boolean next = request.getBoolean("buffering");
                 if (next && !buffering) {
                     stalls++;
+                    stalledPosition = Math.round(request.getDouble("position")*1000);
+                    stalledRevision = request.optLong("rev",-1);
                     position += Math.max(0,now-at);
                     stalledAt = now;
                     if (stalls == 1) {

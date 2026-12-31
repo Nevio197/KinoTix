@@ -23,7 +23,7 @@ fs.writeFileSync(list,'{}',{flag:'wx'})
 for(const file of ['one.mp4','two.mp4']) fs.copyFileSync(video,path.join(folder,file))
 const sources=[{name:'Nord',language:'de',edition:'Kino',variants:[{file:'one.mp4',height:1080},{file:'two.mp4',height:480}]},
   {name:'Süd',language:'de',edition:'Kino',variants:[{file:'two.mp4',height:480}]}]
-const add=(id,fields)=>media.addList(list,{id,...fields,sources})
+const add=(id,fields)=>media.addList(list,{id,sources:sources.map(s=>({...s,language:fields.language})),...fields})
 const german={language:'Deutsch'}
 const potter=data.filter(x=>x.collection==='Harry Potter')
 assert.equal(potter.length,8)
@@ -35,6 +35,8 @@ add('inter',{title:'Interstellar',imdb:'tt0816692',...german})
 add('space-missing',{title:'Im All',genres:['Science-Fiction'],runtime:85})
 add('runtime-missing',{title:'Außenstation',genres:['Science-Fiction'],...german})
 add('english',{title:'Die Reise',genres:['Science-Fiction'],runtime:93,language:'Englisch'})
+add('mislabel',{title:'Das Weltall',genres:['Science-Fiction'],runtime:93,language:'Deutsch',
+  sources:[{name:'Ton',language:'Deutsch',variants:[{file:'one.mp4',height:720,language:'English (Deutsch Untertitel)'}]}]})
 add('ser',{title:'Weltall',episodes:[1,2,3].map(episode=>({season:1,episode,runtime:43,sources}))})
 let win
 const errors=[]
@@ -76,6 +78,17 @@ async function check(){
   await wait("!!document.querySelector('#startup-intro[open] button')")
   await click('#startup-intro button')
   await wait("!!document.querySelector('.home-customize') && !!document.querySelector('.card')")
+  const reader=fs.readFileSync(path.join(root,'catalog-reader.js'),'utf8')
+  const readDetail=html=>ui(reader+'({detail:{title:"h1",imdb:".imdb"}},'+JSON.stringify(html)+',"https://catalog.example.org/film")')
+  const html='<h1 data-year="2004" data-imdb="tt0298148">Shrek 2</h1>'
+  const link='<a class="imdb" href="https://www.imdb.com/title/tt0304141/">IMDb</a>'
+  for(const input of [html+link,'<body data-imdb="tt0304141">'+html+'</body>',
+    '<script type="application/ld+json">{"@type":"Movie","name":"Shrek 2","sameAs":["https://imdb.com/title/tt0304141","https://imdb.com/title/tt0298148"]}</script>'+html]){
+    const info=await readDetail(input)
+    assert(info.identityConflict && !info.imdb)
+  }
+  assert.equal((await readDetail(html+link.replace('tt0304141','tt0298148'))).imdb,'tt0298148')
+  console.log('PASS contradictory catalog IDs rejected across HTML, JSON-LD and links')
   win.setContentSize(1280,828)
   await shot('home')
   await click('.home-customize')
@@ -85,8 +98,15 @@ async function check(){
   await click('#settings-content .primary')
   await wait("document.querySelector('.home-line')?.dataset.row==='new' && document.querySelector('[data-row=lists]').hidden")
   const original=await ui("library.profile.id")
+  await ui('settings.showModal()')
+  app.emit('open-url',{preventDefault(){}},'kinotix://join/ABCDEF123456')
+  await wait("invitation==='ABCDEF123456' && document.querySelector('#together').classList.contains('has-invite')")
+  await ui('settings.close()')
   await ui("request('profile-new',{name:'Kinder'}).then(()=>showHome())")
   assert.equal(await ui("document.querySelector('.home-line').dataset.row"),'continue')
+  assert.equal(await ui("invitation==='' && !document.querySelector('#together').classList.contains('has-invite')"),true)
+  assert.equal(await ui("request('community-code')"),'')
+  console.log('PASS profile switch clears a pending invitation from both processes')
   await ui('request("profile-select",{id:'+JSON.stringify(original)+'}).then(()=>showHome())')
   assert.equal(await ui("document.querySelector('.home-line').dataset.row"),'new')
   console.log('PASS home ordering, hidden rows and profile separation')

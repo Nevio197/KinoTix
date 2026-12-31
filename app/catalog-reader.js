@@ -54,6 +54,16 @@
     if (value('genres')) data.genres=value('genres')
     return data
   }
+  // Titles and the player remain usable if a page contradicts itself. Do not
+  // silently pick one ID and expose another film in previews or shared rooms.
+  const metadata=(...rows)=>{
+    const data=Object.assign({},...rows)
+    if (rows.some(row=>row.identityConflict) ||
+        ['imdb','year'].some(k=>new Set(rows.map(row=>row[k]).filter(Boolean)).size>1)) {
+      return {identityConflict:true}
+    }
+    return data
+  }
   const schema=title=>{
     const normalize=v=>normalizeTitle(String(v||'').replace(/\s*[([]\d{4}[)\]]\s*$/,''))
     const matches=[]
@@ -73,13 +83,15 @@
           if (f.audioLanguage) info.language=f.audioLanguage
           for (const url of [f.sameAs].flat().slice(0,10)) {
             const id=String(url).match(/^https:\/\/(?:www\.)?imdb\.com\/title\/(tt\d{7,12})(?:[/?#]|$)/)?.[1]
+            if (id && info.imdb && info.imdb!==id) info.identityConflict=true
             if (id) info.imdb=id
           }
           matches.push(info)
         }
       } catch {}
     }
-    return matches.length===1?matches[0]:{}
+    if(matches.length===1) return matches[0]
+    return metadata(...matches).identityConflict?{identityConflict:true}:{}
   }
   if (rules.cover) {
     return image(pick(doc,rules.cover)) || absolute(pick(doc,'meta[property="og:image"]')?.getAttribute('content'))
@@ -90,7 +102,8 @@
       items:find(doc,items).slice(0,200).map(node=>{
         const title=text(node) || node.getAttribute('title') || node.querySelector('img')?.getAttribute('alt') || ''
         const url=absolute(node.getAttribute('href'))
-        return {title,url,poster:listingPoster(node,title,url),year:year(title),...attributes(node.closest('article,.short')),...attributes(node)}
+        return {title,url,poster:listingPoster(node,title,url),year:year(title),
+          ...metadata(attributes(node.closest('article,.short')),attributes(node))}
       })}
   }
   function literalSource(input) {
@@ -236,8 +249,7 @@
     const field=rules.detail
     const title=text(pick(doc,field.title))
     const imdb=pick(doc,field.imdb)?.getAttribute('href')?.match(/tt\d{7,12}/)?.[0]
-    const info={...schema(title),...attributes(doc.body),...attributes(pick(doc,field.title))}
-    if (imdb && info.imdb && imdb!==info.imdb) { delete info.imdb;delete info.year }
+    const info=metadata(schema(title),attributes(doc.body),attributes(pick(doc,field.title)),imdb?{imdb}:{})
     const episodes=new Map()
     const add=(season,episode,value)=>{
       const url=absolute(value)
@@ -271,7 +283,7 @@
     }
     const description=pick(doc,field.description)?.cloneNode(true)
     description?.querySelectorAll('script,style,img').forEach(node=>node.remove())
-    return {ready:Boolean(title && (episodes.size || html!==undefined || doc.readyState==='complete')),title,year:year(title),...info,imdb:imdb||info.imdb,
+    return {ready:Boolean(title && (episodes.size || html!==undefined || doc.readyState==='complete')),title,year:year(title),...info,
       poster:image(pick(doc,field.poster)) || absolute(pick(doc,'meta[property="og:image"]')?.getAttribute('content')),
       description:text(description).replace(/\s+/g,' ').slice(0,600),
       isSeries:Boolean(field.seriesPrefix && new URL(base).pathname.startsWith(field.seriesPrefix)) || episodes.size>1,

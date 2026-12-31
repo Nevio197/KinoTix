@@ -51,6 +51,51 @@ test('Concurrent controls preserve gesture revisions and discard obsolete accoun
   await assert.rejects(late,{code:'closed'})
   assert.equal(client.state,null);assert.equal(events.length,3);assert.equal(errors.length,0)
 })
+test('A canceled catalog lookup cannot reopen a room or send candidates to a replacement',async t=>{
+  const record=[],callbacks=[]
+  const film={id:'tt0304141',alias:'tt0304141',season:0,episode:0}
+  const api=desktopRoom({player:()=>null,remember(){},notify(){},update(){},control(){},
+    discover:{candidates:()=>new Promise(resolve=>callbacks.push(resolve))},
+    cloud:()=>({experience:async(_,p)=>{
+      record.push(p)
+      const room=p.room || 'canceled'
+      return {ok:true,room,mode:room==='new'?'watch':'match',media:film,rev:0,now:Date.now(),
+        members:[{seat:1,me:true,ready:true}]}
+    }})
+  })
+  t.after(()=>api.stop())
+  const delayed=api.open({mode:'match'})
+  api.suspend()
+  await api.open({mode:'resume',room:'new'})
+  callbacks.shift()(new Map([[film.id,{title:'Local'}]]))
+  await assert.rejects(delayed,/nicht mehr geöffnet/)
+  assert.equal(record.length,1)
+  assert.equal(record[0].rejoin,true)
+  const inFlight=api.open({mode:'resume',room:'old'})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(callbacks.length,1)
+  await api.open({mode:'resume',room:'new'})
+  callbacks.shift()(new Map([[film.id,{title:'Local'}]]))
+  await assert.rejects(inFlight,/nicht mehr geöffnet/)
+  assert.equal(api.state().room,'new')
+  assert.deepEqual(record.map(p=>p.op),['state','state','state'])
+  await assert.rejects(api.act('vote',{room:'old',id:film.id,vote:'yes'}),/nicht mehr geöffnet/)
+  await assert.rejects(api.act('start'),/Player/)
+  assert.equal(record.length,3)
+})
+test('A player from a different room cannot record or steer the same movie',async t=>{
+  const film={id:'tt0304141',alias:'tt0304141',season:0,episode:0}
+  const prior={request:{together:mediaKey(film),room:'old'},roomChecked:true,resumed:true}
+  const api=desktopRoom({player:()=>prior,remember(){},notify(){},update(){},control(){},
+    cloud:()=>({experience:async()=>({ok:true,room:'new',mode:'watch',media:film,started:true,rev:0,
+      members:[{me:true,ready:true}],now:Date.now()})})})
+  t.after(()=>api.stop())
+  await api.open({mode:'resume',room:'new'})
+  assert(!api.isCurrent(prior))
+  assert(!api.canRecord(prior,{time:32,readyState:4}))
+  assert.equal(await api.drive(prior,'seek',90),false)
+  assert.throws(()=>api.check(prior.request,{imdb:film.id,title:'Film'},{season:1,episode:1}),/nicht zum Raum/)
+})
 test('Local drift correction waits, adjusts speed, then seeks for large differences',()=>{
   const server={position:10,at:4000,playing:true}
   assert.deepEqual(core.correction(server,1000,10),{position:10,rate:1,play:false,seek:false,countdown:3})
@@ -63,7 +108,7 @@ test('A rejected guest, countdown or unconfirmed late seek never replaces privat
   const film={id:'tt0304141',alias:'tt0304141',season:0,episode:0}
   const source={edition:'Kino',variants:[{edition:'Lange Fassung'},{edition:'Kurzfassung'}]}
   const current={frame:{},duration:150,episode:{sources:[source]},title:{edition:'Andere'},
-    request:{together:mediaKey(film)},selection:{source:0,quality:0}}
+    request:{together:mediaKey(film),room:'abc'},selection:{source:0,quality:0}}
   const own={me:true,ready:false,buffering:false,online:true}
   const submitted=[],commands=[]
   const state={room:'abc',ok:true,rev:1,mode:'watch',members:[own],started:true,playing:true,at:Date.now(),position:23,media:film}
@@ -124,6 +169,45 @@ test('Semantic ranking uses stored embeddings and hard catalog evidence',()=>{
   assert.match(hits[0].reason,/Interstellar/);assert.match(hits[0].reason,/100 Min/)
   assert(catalog.cosine(catalog.vector('Weltraum'),catalog.vector('Weltall'))>.15)
   assert.equal(catalog.search(query,[]).length,0)
+})
+test('Audio declarations and composite duration requests are confirmed, including strict boundaries',()=>{
+  const choices=[75,90,90.01,100,120,125,null].map((runtime,i)=>({
+    title:'Beispiel '+i,language:'Deutsch',genres:['Drama'],runtime}))
+  const durations=q=>catalog.search(q,choices).map(r=>r.item.runtime).sort((a,b)=>a-b)
+  for (const q of ['höchstens 1h30min','maximal 1 Stunde 30 Minuten','höchstens 1,5 Std.',
+    'nicht länger als anderthalb Stunden','maximal 1 Stunde und 30 Minuten'])
+    assert.deepEqual(durations(q),[75,90],q)
+  assert.deepEqual(durations('mindestens 90 Minuten und unter zwei Stunden'),[90,90.01,100])
+  assert.deepEqual(durations('zwischen 90 und 120 Minuten'),[90,90.01,100,120])
+  assert.deepEqual(durations('mehr als 120 Minuten'),[125])
+  assert.deepEqual(durations('über zwei Stunden'),[125])
+  const rows=['English (Deutsch Untertitel)','kein Deutsch','keine deutsche Tonspur','deutsch','Englisch, Deutsch',
+    'English',null,'Deutsch (Untertitel)','de-DE'].map((language,i)=>({language,title:'Film '+i,genres:['Drama']}))
+  const tracks=q=>catalog.search(q,rows).map(r=>r.item.language).sort()
+  for (const q of ['auf Deutsch','mit deutscher Tonspur','deutschsprachige Filme'])
+    assert.deepEqual(tracks(q),['deutsch','Englisch, Deutsch','de-DE'].sort(),q)
+  assert.deepEqual(tracks('kein Deutsch'),['English','English (Deutsch Untertitel)'])
+  assert.deepEqual(tracks('auf Englisch'),['English','English (Deutsch Untertitel)','Englisch, Deutsch'].sort())
+})
+test('Incompatible film IDs disable trailers, collection mapping and shared identity even on subsequent reads',async()=>{
+  const {ids,matchesMedia}=require('../app/discovery.cjs')
+  const {trailerInfo}=require('../app/previews.cjs')
+  const film={title:'Shrek 2',year:2004,imdb:'tt0304141'}
+  const hp=films.find(f=>f.imdb==='tt0304141')
+  for(const candidate of [film,{...film,year:undefined},{...hp,year:2025},{...hp,identityConflict:true}]){
+    const updated=catalog.enrich(catalog.enrich(candidate))
+    assert.equal(updated.identityConflict,true)
+    assert.equal(updated.collection,undefined)
+    assert.equal(updated.imdb,undefined)
+    assert.equal(trailerInfo(candidate),null)
+    assert.equal(trailerInfo(updated),null)
+    assert.equal(ids(candidate).id,null)
+    assert.equal(matchesMedia(candidate,ids(hp)),false)
+    assert.equal(catalog.related(hp,[updated]).parts.length,0)
+    await assert.rejects(core.identity(updated,sha))
+  }
+  assert.equal(catalog.enrich({...film,imdb:'tt0298148'}).imdb,'tt0298148')
+  assert.equal(catalog.enrich({...film,imdb:undefined}).imdb,'tt0298148')
 })
 test('Watch time folds overlaps, duplicates, midnight boundaries and consecutive episodes',()=>{
   const start=new Date(2026,11,31,23,59,0).getTime()

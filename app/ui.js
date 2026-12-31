@@ -752,8 +752,8 @@ async function showLists(selected = 'default') {
   main.append(tools,items.length ? group(list.name,items,item => openTitle(item)) : notice('Die Liste ist leer','Öffne einen Film oder eine Serie und wähle „Merken“.'))
 }
 function titleRequest(item) {
-  const {url,title,isSeries,year,imdb}=item
-  return url.startsWith('catalog:') ? {url,title,isSeries,year,imdb} : {url}
+  const {url,title,isSeries,year,imdb,identityConflict}=item
+  return url.startsWith('catalog:') ? {url,title,isSeries,year,imdb,identityConflict} : {url}
 }
 function savedEpisode(record) {
   if (!progressFor(record)) return null

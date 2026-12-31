@@ -12,6 +12,7 @@ function trackData(row) {
 }
 function filmFields(row) {
   const fields=trackData(row)
+  if(row?.identityConflict===true) fields.identityConflict=true
   if(Number.isInteger(+row?.year) && +row.year>=1888 && +row.year<=2100) fields.year=+row.year
   if(runtime(row?.runtime)) fields.runtime=runtime(row.runtime)
   const description=text(row?.description,700)

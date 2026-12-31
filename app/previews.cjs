@@ -4,6 +4,7 @@ const {parseTrailerPage}=require('./kino-core.js')
 // This service accepts a title identity only. A catalog URL, player URL or
 // arbitrary og:video must never become a source for an automatic preview.
 function trailerInfo(row) {
+  if(row?.identityConflict) return null
   const identity={title:String(row?.title||'').slice(0,180),year:row?.year,imdb:row?.imdb,isSeries:!!row?.isSeries}
   const item=discovery.enrich(identity)
   const direct=discovery.trailer(identity)

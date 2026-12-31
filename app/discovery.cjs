@@ -12,6 +12,7 @@ const compact=row=>{
 }
 function ids(input,episode={}) {
   const item=discovery.enrich(input)
+  if(item.identityConflict) return {id:null,alias:null,season:0,episode:0}
   const year=core.yearOf(item)
   let title=String(item.title || '').trim()
   // Match iPhone normalization. Never hash an empty normalized name, since
@@ -165,7 +166,7 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
   async function candidates() {
     const set=new Map()
     const wanted=new Set(profile.lists.flatMap(list=>Object.keys(list.items)))
-    const all=(await rows()).filter(x=>!x.isSeries && !x.unavailable && (verified(x.imdb) || core.norm(x.title)))
+    const all=(await rows()).filter(x=>!x.identityConflict && !x.isSeries && !x.unavailable && (verified(x.imdb) || core.norm(x.title)))
     const knownAliases=new Set(all.filter(row=>verified(row.imdb)).map(row=>ids(row).alias))
     // The round shares IDs for a bounded selection, never catalog/link data.
     const rank=x=>wanted.has(x.url)?0:x.imdb?1:x.poster?2:3
@@ -181,14 +182,14 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
     if (!model) throw Error('Das lokale Suchmodell ist nicht verfügbar. Nutze die normale Titelsuche.')
     const all=await rows()
     const intent=core.intent(text)
-    if (intent.lang || intent.min || intent.max) {
+    if (intent.lang || intent.excludedLang || intent.min || intent.max) {
       // A language cannot be inferred from a title, trailer or country.
       // Relax filters only for deciding which details to fetch. Even a bare
       // catalog title with no genres, runtime or language can be a candidate.
       const soft=intent.q.replace(/\b(?:auf )?(?:deutsch|deu|ger|german|englisch|eng|english|franzosisch|fra|italienisch|ita|spanisch|spa)\b/g,' ')
         .replace(/\b\d{1,3}(?:[. ]\d)?\s*(?:stunden?|std|h|minuten?|min|m)\b/g,' ')
       const unknown=all.filter(r=>r.url.startsWith('catalog:') && !r.unavailable &&
-        ((intent.lang && !r.language && !r.languages?.length && !r.audioLanguages?.length) ||
+        (((intent.lang || intent.excludedLang) && !r.language && !r.languages?.length && !r.audioLanguages?.length) ||
           ((intent.min || intent.max) && !(Number(r.runtime)>0))))
       const normalized=core.norm(soft)
       const priority=new Map(discovery.search(soft,unknown).map((result,index)=>[result.item.url,index]))

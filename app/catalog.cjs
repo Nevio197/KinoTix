@@ -122,8 +122,9 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
       const cached=titles.get(item.url)
       const known=cached?.until>Date.now() ? cached.value : saved.get(item.url)
       if (!known) return item
-      if (known.imdb && item.imdb && known.imdb!==item.imdb ||
-          known.year && item.year && Number(known.year)!==Number(item.year)) return item
+      if (known.identityConflict || item.identityConflict ||
+          known.imdb && item.imdb && known.imdb!==item.imdb ||
+          known.year && item.year && Number(known.year)!==Number(item.year)) return {...item,identityConflict:true,imdb:undefined}
       const {poster,...details}=filmFields(known)
       const key=reliableID(known.imdb)
       return {...details,...item,...(key?{imdb:key}:{}),title:clean(known.title,180) || item.title,isSeries:known.isSeries===true || item.isSeries,

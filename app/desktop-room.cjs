@@ -16,8 +16,13 @@ function invitation(value) {
   return {link,image:qr.createDataURL(5,20)}
 }
 function desktopRoom({cloud,discover,notify,remember,player,control,update,command}) {
-  let selection=new Map(), preferred, live=true, lastStatus='', clock=0, preparing
+  let selection=new Map(), preferred, live=true, lastStatus='', clock=0, preparing, generation=0
   const requireAccount=()=>{ if (!live || !cloud()) throw Error('Für Together brauchst du dein angemeldetes Hauptprofil.') }
+  const session=()=>generation
+  function verify(epoch,room) {
+    requireAccount()
+    if (generation!==epoch || room && state()?.room!==room) throw Error('Der Raum ist nicht mehr geöffnet.')
+  }
   const client=new Client({
     rpc:p=>{requireAccount();return cloud().experience('room',p)},
     onState(s) {
@@ -34,7 +39,7 @@ function desktopRoom({cloud,discover,notify,remember,player,control,update,comma
   })
   const state=()=>client.state
   const isCurrent=info=>live && state()?.mode==='watch' && info?.request?.together &&
-    info.request.together===mediaKey(state().media)
+    info.request.room===state().room && info.request.together===mediaKey(state().media)
   // Neither decoding the first frame nor opening an already started room
   // may overwrite personal progress. Wait for the acknowledged position.
   const readyMember=info=>isCurrent(info) && info.roomChecked && !info.declined &&
@@ -50,8 +55,10 @@ function desktopRoom({cloud,discover,notify,remember,player,control,update,comma
   }
   const rejected=info=>isCurrent(info) && !me(state())?.ready && me(state())?.reason==='version'
   const report=message=>{if(live) update({notice:message})}
-  async function members() {
-    selection=await discover.candidates()
+  async function members(epoch,room) {
+    const items=await discover.candidates()
+    verify(epoch,room)
+    selection=items
     return [...selection.keys()]
   }
   function roomItems() {
@@ -59,30 +66,41 @@ function desktopRoom({cloud,discover,notify,remember,player,control,update,comma
   }
   async function open(payload) {
     requireAccount()
+    suspend()
+    const epoch=generation
     let reply
-    preferred=undefined
     if (payload.mode==='watch') {
       const title=await discover.hints(payload.item)
+      verify(epoch)
       const episode=title.episodes?.find(ep=>ep.season===payload.season && ep.episode===payload.episode)
       if (!episode || !ids(title,episode).id) throw Error('Wähle einen abspielbaren Film oder eine Folge mit eindeutiger Kennung.')
       preferred=title
       reply=await client.open({op:'create',mode:'watch',media:ids(title,episode)})
     } else if(payload.mode==='match') {
-      const items=await members()
+      const items=await members(epoch)
+      verify(epoch)
       if (!items.length) throw Error('Füge deiner Mediathek einen Film oder einen Katalog hinzu.')
       reply=await client.open({op:'create',mode:'match',items})
     } else {
-      reply=await client.open(payload.mode==='resume'?{op:'state',room:payload.room}:{op:'join',code:payload.code})
-      if (reply.mode==='match') reply=await client.send('items',{items:await members()})
+      reply=await client.open(payload.mode==='resume'?{op:'state',room:payload.room,rejoin:true}:{op:'join',code:payload.code})
+      verify(epoch,reply.room)
+      if (reply.mode==='match') {
+        const items=await members(epoch,reply.room)
+        verify(epoch,reply.room)
+        reply=await client.send('items',{items})
+      }
     }
+    verify(epoch,reply.room)
     return {room:reply,items:roomItems(),delta:client.offset}
   }
   async function resolve(request) {
     const s=state()
+    const epoch=generation
     if (s?.mode!=='watch') throw Error('Der Raum wurde beendet.')
     const key=mediaKey(s.media)
     const resolved=await discover.select(s.media,request?.item || preferred || selection.get(s.media.id))
-    if (key!==mediaKey(state()?.media) || !live) return null
+    verify(epoch,s.room)
+    if (key!==mediaKey(state()?.media)) return null
     if (!resolved) {
       await client.send('ready',{ready:false,media:s.media}).catch(()=>{})
       return null
@@ -92,6 +110,7 @@ function desktopRoom({cloud,discover,notify,remember,player,control,update,comma
   }
   async function ready(info,value=true) {
     if (!isCurrent(info) || preparing===info) return
+    const epoch=generation
     const media=state().media
     const source=info.episode.sources[info.selection.source]
     const {edition}=track(info.title,source,source.variants[info.selection.quality])
@@ -99,31 +118,44 @@ function desktopRoom({cloud,discover,notify,remember,player,control,update,comma
     try {
       const reply=await client.send('ready',{media,ready:value,
         ...(value && {duration:info.duration,...edition && {edition:sha(norm(edition))}})})
-      if (isCurrent(info) && info===player()) {
+      if (generation===epoch && isCurrent(info) && info===player()) {
         info.roomChecked=true
         if (me(reply).reason==='version') report('Andere Fassung. Bitte eine zeitlich passende Quelle wählen.')
       }
     } catch (e) {
       info.retryAt=Date.now()+1500
-      if(e.code!=='waiting') report(e.message)
+      if(generation===epoch && info===player() && e.code!=='waiting') report(e.message)
     } finally { if (preparing===info) preparing=null }
   }
   async function act(op,payload={}) {
-    requireAccount()
+    const epoch=generation,room=state()?.room
+    verify(epoch,payload.room)
     if (op==='vote' && ['yes','no','later'].includes(payload.vote)) return client.send(op,{id:payload.id,vote:payload.vote})
     if (op==='watch') {
       preferred=selection.get(payload.id)
       return client.send(op,{id:payload.id})
     }
     if (op==='lock') return client.send(op,{locked:Boolean(payload.locked)})
-    if (op==='start') return client.send(op,{position:0})
+    if (op==='start') {
+      const info=player()
+      if(!readyMember(info) || !info.resumed || info.failed || info.switching)
+        throw Error('Warte, bis dein Player die Fassung geprüft hat.')
+      return client.send(op,{position:0})
+    }
     if (op==='prepare') return resolve(payload)
     if (op==='missing' && mediaKey(state()?.media)===payload.key) return client.send('ready',{media:state().media,ready:false})
-    if (op==='items') return {room:await client.send('items',{items:await members()}),items:roomItems()}
+    if (op==='items') {
+      const items=await members(epoch,room)
+      verify(epoch,room)
+      const reply=await client.send('items',{items})
+      verify(epoch,room)
+      return {room:reply,items:roomItems()}
+    }
     if (op==='qr') return invitation(state()?.code)
     if (op==='leave') {
+      const leaving=++generation
       try { return await client.leave() }
-      finally { remember(null); selection.clear();preferred=undefined }
+      finally { if(generation===leaving) {remember(null);suspend()} }
     }
     if (op==='ready' && isCurrent(player()) && player().resumed) {
       const info=player()
@@ -203,10 +235,15 @@ function desktopRoom({cloud,discover,notify,remember,player,control,update,comma
   }
   function check(details,title,episode) {
     if (!details.together) return
-    if (details.together!==mediaKey(state()?.media) || !matchesMedia(title,state()?.media,episode))
+    if (details.room!==state()?.room || details.together!==mediaKey(state()?.media) || !matchesMedia(title,state()?.media,episode))
       throw Error('Dieser Titel oder diese Folge passt nicht zum Raum.')
   }
-  function suspend() { client.stop();preferred=undefined;selection.clear() }
-  return {state,open,act,drive,tick,check,next,ready,suspend,isCurrent,canRecord,rejected,stop(){live=false;suspend()}}
+  function suspend() {
+    generation++
+    client.stop()
+    preferred=preparing=undefined
+    selection=new Map()
+  }
+  return {state,session,open,act,drive,tick,check,next,ready,suspend,isCurrent,canRecord,rejected,stop(){live=false;suspend()}}
 }
 module.exports={desktopRoom,invitation,inviteText,mediaKey}

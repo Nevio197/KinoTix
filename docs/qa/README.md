@@ -129,3 +129,28 @@ Als Gegenprobe erlaubt `--wide` bis zu 140 ms Abstand zwischen zwei Messzeitpunk
 | 5 | 1.407 | 2.419 | 113 ms | 608,3 s | 113 ms |
 | 6 | 1.701 | 2.589 | 875 ms | 608,8 s | 108 ms |
 | 7 | 1.684 | 2.662 | 667 ms | 608,5 s | 98 ms |
+
+## Zwei Folgen, Gastgeberwechsel und privater Abgleich in 0.5.3
+
+Im [achten Lauf](https://github.com/Nevio197/KinoTix/actions/runs/53033600228) stammten beide Programmarchive aus direkten Updates von 0.4.11 auf 0.5.3. Beide Kataloge enthielten [zwei synthetische Folgen](https://github.com/Nevio197/KinoTix/blob/d62436314d2713d90dd3ecb98a137b84d0e239af/scripts/room-episodes.cjs) mit je 660 Sekunden Laufzeit. Die lokalen Kennungen und Dateinamen unterschieden sich. Die erste Windows-Quelle hatte dieselbe Länge und dasselbe nummerierte Bild wie die Mac-Quelle, war aber als andere Schnittfassung gekennzeichnet. Die App sperrte den Start, bis der Gast zur passenden Fassung wechselte. Bis zum Countdown blieben Abspielstand und Wrapped unverändert.
+
+Der Mac verließ die laufende Folge. Windows übernahm und sperrte die Steuerung. Der zurückkehrende Mac holte die Wiedergabe auf und durfte den Film nicht steuern. Für Folge zwei prüften beide die Quelle erneut und beobachteten den Countdown. Windows pausierte, sprang auf Sekunde 42 und setzte fort. Während einer unterbrochenen Raumverbindung am Mac sprang Windows auf Sekunde 15. Am Ende gab Windows die Gastgeberrolle an den Mac zurück.
+
+Alle 2.201 Messungen vom Mac und 2.224 von Windows lieferten eine lesbare Bildnummer. Von 2.170 Bildpaaren blieben 1.978 nach dem Einpendeln, davon 1.951 laufend und 27 pausiert.
+
+| Vergleich nach dem Einpendeln | Median | 95. Perzentil | Maximum |
+|---|---:|---:|---:|
+| Playerposition mit Zeitkorrektur | 3 ms | 73 ms | 284 ms |
+| Bildnummer mit Zeitkorrektur | 16 ms | 88 ms | 291 ms |
+| Bildnummer ohne Zeitkorrektur | 42 ms | 125 ms | 292 ms |
+| Nach Wiederverbindung, 1.771 stabile Bildpaare mit Zeitkorrektur | 15 ms | 41 ms | 60 ms |
+
+Während des kombinierten Ausfalls und Rücksprungs waren die Bilder bis zu 32,458 Sekunden auseinander. Einschließlich der Sprungübergänge und Folgenwechsel erreichte der ungefilterte Abstand 34,958 Sekunden. Die stabile Messung nach Wiederverbindung deckte 209,5 Sekunden mit maximal 2,094 Sekunden zwischen zwei Paaren ab. Die Gegenprobe bis 140 ms ergab 1.977 stabile Paare mit höchstens 293 ms Bildversatz.
+
+Der Windows-Client setzte den Statistikabgleich bei laufender Raumverbindung aus und übertrug anschließend die zurückgestellten Messungen. Der Jahresstand stieg von 294 Sekunden und fünf Folgen auf 537 Sekunden und sieben Folgen, die fünf Filme blieben unverändert. Zwei weitere Abgleiche erzeugten keine Doppelzählung. Der Mac des anderen Kontos bekam den Reiseplan nicht. Ein frischer Mac-Testclient mit dem Windows-Konto erhielt beim ersten Versuch unter hoher Systemlast die gespeicherte Startseite, Messungen und beide Planpositionen, die vollständige Prüfung des lokalen Pakets schlug jedoch fehl. Die genaue Ursache blieb offen. Zwei Wiederholungen mit je neuem Profil und neuen Datei-IDs bestätigten die Startseite samt ausgeblendeten Reihen, dieselben Wrapped-Summen und zwei lokal dekodierbare 360p-Folgen mit zusammen 1.320 Sekunden im Plan für sechs Stunden und 15 GB.
+
+```sh
+node scripts/compare-rooms.cjs docs/qa/mac-8.json docs/qa/windows-8.json
+node scripts/compare-rooms.cjs docs/qa/mac-8.json docs/qa/windows-8.json --pictures
+node scripts/compare-rooms.cjs docs/qa/mac-8.json docs/qa/windows-8.json --pictures --wide
+```

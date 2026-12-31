@@ -166,9 +166,17 @@ extension KinoStore {
             } else {
                 readinessTask = Task { await reportMissing(ambiguous: choices.count > 1, state: state) }
             }
+        } else if state.me?.reason == "recheck", state.started != true, !state.playing, !pendingReady,
+                  !preparingRoom, let staged {
+            // After a long gap or a host cut change, verify the local source again before opting in.
+            checkRoomSource(staged.playback.title, preferredSource: staged.playback.variants.first?.group)
         } else if pendingReady, !preparingRoom, let staged, state.host || state.members.contains(where: { $0.host && $0.ready }) {
             pendingReady = false
-            readinessTask = Task { await signalReady(staged, state: state) }
+            preparingRoom = true
+            readinessTask = Task {
+                defer { if !Task.isCancelled, self.staged === staged { preparingRoom = false } }
+                await signalReady(staged, state: state)
+            }
         }
         if let staged, staged.playback.together == media, state.me?.ready == true,
            !roomHidden && (state.started == true || state.playing) {

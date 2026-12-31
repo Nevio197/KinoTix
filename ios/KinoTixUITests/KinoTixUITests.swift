@@ -126,6 +126,30 @@ final class KinoTixUITests: XCTestCase {
         capture("KI-Ergebnis")
     }
 
+    func testSpokenLanguageAndCompactRuntimeQuery() throws {
+        guard containing("Mein Testfilm").exists else { throw XCTSkip("Isolierte Testmediathek fehlt.") }
+        app.tabBars.buttons["Suche"].tap()
+        app.buttons["KI-Filmsuche"].tap()
+        let input = element("search-input")
+        input.tap()
+        input.typeText("mit deutscher Tonspur, höchstens 1h30min")
+        guard containing("Sintel").waitForExistence(timeout: 6) else {
+            if containing("Keine bestätigten Treffer").exists {
+                throw XCTSkip("Testmediathek ohne bestätigte deutsche Tonspur.")
+            }
+            return XCTFail("Sintel fehlt in der Kurzfilmauswahl.")
+        }
+        XCTAssertTrue(containing("Deutsch · 14 Min.").exists)
+        XCTAssertFalse(containing("Gravity").exists)
+        capture("Deutsche Tonspur bis 90 Minuten")
+        app.buttons["Suchfeld leeren"].tap()
+        input.tap()
+        input.typeText("mit deutscher Tonspur, mehr als 160 Minuten")
+        XCTAssertTrue(containing("Interstellar").waitForExistence(timeout: 6))
+        XCTAssertFalse(containing("Sintel").exists)
+        capture("Deutsche Tonspur über 160 Minuten")
+    }
+
     func testFilmSeriesAndRecommendations() throws {
         app.tabBars.buttons["Suche"].tap()
         let field = element("search-input")

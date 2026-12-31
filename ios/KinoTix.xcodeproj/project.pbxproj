@@ -92,17 +92,17 @@
 		A14D0C64C8F6B2EF00000001 = { isa = PBXProject; attributes = { LastUpgradeCheck = 2700; }; buildConfigurationList = A14D0C64C8F6B2EF0000000A; compatibilityVersion = "Xcode 14.0"; developmentRegion = de; knownRegions = (de, Base,); mainGroup = A14D0C64C8F6B2EF00000002; packageReferences = (A14D0C64C8F6B2EF00000010,); productRefGroup = A14D0C64C8F6B2EF00000003; projectDirPath = ""; projectRoot = ""; targets = (A14D0C64C8F6B2EF00000005, 704AF1A40000270000000409, 704AF1A40000270000000509,); };
 		A14D0C64C8F6B2EF0000000A = { isa = XCConfigurationList; buildConfigurations = (A14D0C64C8F6B2EF0000000C, A14D0C64C8F6B2EF0000000D,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		A14D0C64C8F6B2EF0000000B = { isa = XCConfigurationList; buildConfigurations = (A14D0C64C8F6B2EF0000000E, A14D0C64C8F6B2EF0000000F,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		A14D0C64C8F6B2EF0000000C = { isa = XCBuildConfiguration; buildSettings = { SDKROOT = iphoneos; }; name = Debug; };
+		A14D0C64C8F6B2EF0000000C = { isa = XCBuildConfiguration; buildSettings = { SDKROOT = iphoneos; ONLY_ACTIVE_ARCH = YES; }; name = Debug; };
 		A14D0C64C8F6B2EF0000000D = { isa = XCBuildConfiguration; buildSettings = { SDKROOT = iphoneos; }; name = Release; };
 		A14D0C64C8F6B2EF0000000E = { isa = XCBuildConfiguration; buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
-				ONLY_ACTIVE_ARCH = YES;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				ENABLE_TESTABILITY = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = "$(KINOTIX_SIMULATOR_ENTITLEMENTS)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = KinoTix/Info.plist;
@@ -112,7 +112,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.3.0;
+				MARKETING_VERSION = 0.3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = de.kinotix.ios;
 				PRODUCT_NAME = KinoTix;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -127,8 +127,9 @@
 			STRIP_INSTALLED_PRODUCT = YES;
 			STRIP_STYLE = "non-global";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = "$(KINOTIX_SIMULATOR_ENTITLEMENTS)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = KinoTix/Info.plist;
@@ -138,7 +139,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.3.0;
+				MARKETING_VERSION = 0.3.1;
 				PRODUCT_BUNDLE_IDENTIFIER = de.kinotix.ios;
 				PRODUCT_NAME = KinoTix;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

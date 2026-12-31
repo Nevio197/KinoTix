@@ -1,12 +1,18 @@
-# KinoTix 0.3.0 für iPhone
+# KinoTix 0.3.1 für iPhone
 
-Die native App benötigt iOS 17 oder neuer. Der öffentliche Xcode-Build verwendet die Kennung `de.kinotix.ios` und die Buildnummer 7. Bereits importierte Dateien, Merkliste und Fortschritt bleiben beim Update mit derselben App-Kennung erhalten. Die App vor dem Update auf dem Gerät lassen.
+Die native App benötigt iOS 17 oder neuer. Der öffentliche Xcode-Build verwendet die Kennung `de.kinotix.ios` und die Buildnummer 8. Bereits importierte Dateien, Merkliste und Fortschritt bleiben beim Update mit derselben App-Kennung erhalten. Die App vor dem Update auf dem Gerät lassen.
+
+## Änderungen in 0.3.1
+
+- Widersprechen sich IMDb-Kennung und der eindeutige Titel mit Erscheinungsjahr, hält KinoTix den Eintrag aus Film-Match und Together heraus. Das verhindert auch eine falsche Filmreihe oder Vorschau. Die lokale Datei bleibt in der Mediathek.
+- Einladungen verfallen in der App beim Abmelden. Wenn du eine Lobby wieder öffnest, prüft das iPhone deine Fassung erneut. Nach einer längeren Verbindungsunterbrechung kann der Server diese Prüfung erneut anfordern.
+- Die KI-Filmsuche versteht „mit deutscher Tonspur, höchstens 1h30min“, „maximal 1 Stunde 30 Minuten“ und „mehr als 120 Minuten“. Bei „kein Deutsch“ zeigt sie nur Titel mit bekannter Tonspur an, für die keine deutsche Spur gemeldet wurde. Deutsche Untertitel allein zählen in keinem dieser Fälle als deutsche Tonspur.
 
 ## Installation und Aktualisierung
 
 - **iPhone mit Xcode**. Öffne `KinoTix.xcodeproj`, wähle das Schema **KinoTix**, dein Entwicklungsteam und das angeschlossene iPhone. Verwende bei einem Update dasselbe Team und dieselbe Bundle-ID wie bei der früheren Installation.
-- **Gerätepaket**. `KinoTix-0.3.0-iPhone-unsigned.ipa` enthält den ARM64-Build. Zur Installation muss die App mit einem passenden Apple-Zertifikat und einem gültigen Geräteprofil signiert werden. GitHub liefert hier keine automatische Installation.
-- **Simulator**. Entpacke `KinoTix-0.3.0-iOS-Simulator.zip` und ziehe `KinoTix.app` in einen gestarteten iPhone-Simulator. Das ZIP enthält ARM64 und x86_64.
+- **Gerätepaket**. `KinoTix-0.3.1-iPhone-unsigned.ipa` enthält den ARM64-Build. Zur Installation muss die App mit einem passenden Apple-Zertifikat und einem gültigen Geräteprofil signiert werden. GitHub liefert hier keine automatische Installation.
+- **Simulator**. Entpacke `KinoTix-0.3.1-iOS-Simulator.zip` und ziehe `KinoTix.app` in einen gestarteten iPhone-Simulator. Das ZIP enthält ARM64 und x86_64. Die Simulatorausgabe nutzt eine neutrale Schlüsselbund-Kennung. Beim Wechsel vom früheren Simulatorarchiv kann eine erneute Anmeldung erforderlich sein.
 - Ein mit einem Personal Team erstelltes Entwicklungsprofil ist zeitlich begrenzt. Für TestFlight ist ein entsprechendes Apple-Entwicklungskonto mit Zugang zu App Store Connect nötig. [Apple-Kontotypen](https://developer.apple.com/help/account/basics/about-your-developer-account) und [TestFlight](https://developer.apple.com/help/app-store-connect/test-a-beta-version/testflight-overview/) erklären die Möglichkeiten.
 
 ## Konto und Mediathek

@@ -13,9 +13,12 @@ struct KinoFacts: Codable, Hashable, Sendable {
     var trailer: URL?
     var collection: String?
     var part: Int?
+    // Optional so pre-0.3.1 libraries keep decoding. A conflict must survive a second enrichment.
+    var identityConflict: Bool?
 
     func filling(_ other: Self?) -> Self {
-        guard let other, !(imdb != nil && other.imdb != nil && imdb != other.imdb),
+        guard identityConflict != true, let other, other.identityConflict != true,
+              !(imdb != nil && other.imdb != nil && imdb != other.imdb),
               !(year != nil && other.year != nil && year != other.year) else { return self }
         return Self(imdb: imdb ?? other.imdb, year: year ?? other.year,
                     minutes: minutes ?? other.minutes, genres: genres.isEmpty ? other.genres : genres,
@@ -78,7 +81,17 @@ enum KinoID {
     }
 
     static func language(_ raw: String) -> String? {
-        let tag = raw.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? ""
+        // Audio labels can carry an explanatory suffix, e.g. "English (Deutsch Untertitel)".
+        // Never use the subtitle language or assume that a negated label denotes a track.
+        let label = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = label.replacingOccurrences(of: #"\s*[\(\[][^()\[\]]*[\)\]]\s*$"#, with: "", options: .regularExpression)
+        if label != base, label.range(of: #"\b(?:untertitel|subtitles?|subs?|ut)\b"#, options: .regularExpression) != nil {
+            let note = String(label.dropFirst(base.count))
+            guard note.range(of: #"\b(?:deutsch\w*|englisch\w*|german|english|français|french|spanish|italian|de|en|fr|it|es)\b"#,
+                             options: .regularExpression) != nil else { return nil }
+        }
+        let tag = base.wholeMatch(of: #/([a-z]{2,3})(?:[-_][a-z]{4})?(?:[-_](?:[a-z]{2}|[0-9]{3}))?/#)
+            .map { String($0.1) } ?? base
         switch tag {
         case "de", "deutsch", "deu", "ger", "german": return "de"
         case "en", "englisch", "eng", "english": return "en"
@@ -88,11 +101,22 @@ enum KinoID {
         default: return tag.range(of: #"^[a-z]{2}$"#, options: .regularExpression) != nil ? tag : nil
         }
     }
+
+    static func audioLanguages(_ label: String) -> [String] {
+        label.components(separatedBy: CharacterSet(charactersIn: ",/;|+")).compactMap(language)
+    }
 }
 
 extension KinoTitle {
-    var identity: String? { KinoID.imdb(facts?.imdb) ?? alias }
-    var alias: String? { KinoID.alias(name, year: facts?.year) }
+    var identityConflict: Bool {
+        facts?.identityConflict == true ||
+            KinoIndex.shared.conflicts(name: name, imdb: facts?.imdb, year: facts?.year, series: isSeries)
+    }
+    var identity: String? {
+        guard !identityConflict else { return nil }
+        return KinoID.imdb(facts?.imdb) ?? KinoID.alias(name, year: facts?.year)
+    }
+    var alias: String? { identityConflict ? nil : KinoID.alias(name, year: facts?.year) }
     var year: Int? { KinoID.titleAndYear(name, year: facts?.year).year }
     var editionHash: String? {
         guard let raw = facts?.edition, !KinoID.normalize(raw).isEmpty else { return nil }
@@ -101,7 +125,12 @@ extension KinoTitle {
 
     func enriched(from known: KinoTitle? = nil) -> KinoTitle {
         var item = self
-        let own = (facts ?? KinoFacts()).filling(known?.facts)
+        let own = (facts ?? KinoFacts()).filling(known?.identityConflict == true ? nil : known?.facts)
+        if own.identityConflict == true ||
+            KinoIndex.shared.conflicts(name: name, imdb: own.imdb, year: own.year, series: isSeries) {
+            item.facts = KinoFacts(year: own.year, identityConflict: true)
+            return item
+        }
         item.facts = own.filling(KinoIndex.shared.lookup(name: name, imdb: own.imdb, year: own.year, series: isSeries))
         return item
     }
@@ -129,11 +158,12 @@ struct KinoRoomMedia: Codable, Equatable, Sendable {
 
     var valid: Bool {
         KinoID.valid(id) && KinoID.valid(alias) &&
+            KinoIndex.shared.compatible(id: id, alias: alias, series: season != 0) &&
             ((season == 0 && episode == 0) || ((1...999).contains(season) && (1...9999).contains(episode)))
     }
 
     func matches(_ title: KinoTitle) -> Bool {
-        guard valid, title.isSeries == (season != 0) else { return false }
+        guard valid, !title.identityConflict, title.isSeries == (season != 0) else { return false }
         if let theirs = KinoID.imdb(id), let ours = KinoID.imdb(title.facts?.imdb) { return theirs == ours }
         guard let local = title.alias else { return false }
         return local == alias || local == id

@@ -186,7 +186,14 @@ actor KinoCatalogClient {
         let header = titleElement.map { Self.attributes($0) }
         let structured = Self.structuredFacts(document, name: name, hosts: allowed.union(catalog.resourceHosts),
                                               address: reply.url, episodes: items)
+        if let headerID = header?.imdb, let structuredID = structured.imdb, headerID != structuredID {
+            throw CatalogError.invalidTitle
+        }
+        if let headerYear = header?.year, let structuredYear = structured.year, headerYear != structuredYear {
+            throw CatalogError.invalidTitle
+        }
         var facts = structured.filling(header)
+        if header?.identityConflict == true { facts = KinoFacts(identityConflict: true) }
         if let old = title.facts?.imdb, let new = facts.imdb, old != new { throw CatalogError.invalidTitle }
         if let old = title.year, let new = facts.year, old != new { throw CatalogError.invalidTitle }
         if !description.isEmpty { facts.synopsis = String(description.prefix(600)) }
@@ -411,12 +418,15 @@ actor KinoCatalogClient {
         let minutes = Int(value("runtime"))
         let part = Int(value("part"))
         let collection = value("collection-id")
+        let primary = KinoID.imdb(value("imdb"))
+        let secondary = KinoID.imdb(value("imdb-id"))
+        if let primary, let secondary, primary != secondary { return KinoFacts(identityConflict: true) }
         return KinoFacts(
-            imdb: KinoID.imdb(value("imdb")) ?? KinoID.imdb(value("imdb-id")),
+            imdb: primary ?? secondary,
             year: KinoID.year(value("year")),
             minutes: minutes.flatMap { (1...1440).contains($0) ? $0 : nil },
             genres: Array(value("genres").components(separatedBy: ",").compactMap { KinoID.safeLabel($0) }.prefix(6)),
-            languages: value("audio-language").components(separatedBy: ",").compactMap { KinoID.language($0.trimmingCharacters(in: .whitespaces)) },
+            languages: KinoID.audioLanguages(value("audio-language")),
             edition: KinoID.safeLabel(value("edition")),
             collection: collection.range(of: #"^[A-Za-z0-9_-]{1,60}$"#, options: .regularExpression) != nil ? collection : nil,
             part: part.flatMap { (1...999).contains($0) ? $0 : nil }
@@ -454,14 +464,14 @@ actor KinoCatalogClient {
         var result = KinoFacts()
         result.year = KinoID.year(record["datePublished"] as? String)
         result.genres = Array(list(record["genre"]).compactMap { KinoID.safeLabel($0) }.prefix(6))
-        result.languages = list(record["audioLanguage"]).compactMap(KinoID.language)
+        result.languages = list(record["audioLanguage"]).flatMap(KinoID.audioLanguages)
         result.edition = (record["videoEdition"] as? String).flatMap { KinoID.safeLabel($0) }
         for reference in list(record["sameAs"]) + list(record["url"]) {
             guard let url = URL(string: reference),
                   ["www.imdb.com", "imdb.com", "m.imdb.com"].contains(url.host()?.lowercased() ?? ""),
                   url.pathComponents.count >= 3, url.pathComponents[1] == "title",
                   let id = KinoID.imdb(url.pathComponents[2]) else { continue }
-            if let other = result.imdb, other != id { return KinoFacts() }
+            if let other = result.imdb, other != id { return KinoFacts(identityConflict: true) }
             result.imdb = id
         }
         if let raw = record["duration"] as? String, let match = raw.wholeMatch(of: #/^PT(?:(\d{1,2})H)?(?:(\d{1,3})M)?(?:(\d{1,2})S)?$/#) {

@@ -56,36 +56,55 @@ struct KinoIntent: Sendable {
     var simpler = false
     var series: Bool?
 
+    var excludedLanguages: Set<String> = []
+
+    /// Remove exact filters before embedding. A query made up entirely of filters needs no topic score.
+    private mutating func parseAudio(_ raw: String) -> String {
+        var rest = raw.replacingOccurrences(
+            of: #"\b(?:deutsch|englisch|franzosisch|italienisch|spanisch|german|english|french|spanish|italian)(?:e[rnms]?)?\s+(?:untertiteln?|subtitles?|subs?|ut)\b"#,
+            with: " ", options: .regularExpression)
+        let expression = #/\b(?:(kein(?:e[rnms]?)?|ohne|nicht|no)\s+)?(?:(?:auf|in|mit)\s+)?(deutsch|englisch|franzosisch|italienisch|spanisch|german|english|french|spanish|italian)(?:e[rnms]?)?(?:\s+(?:tonspur(?:en)?|ton|sprache|audio|fassung|synchronisierung))?\b/#
+        for match in rest.matches(of: expression).reversed() {
+            let label = String(match.2)
+            guard let tag = KinoID.language(label == "franzosisch" ? "französisch" : label) else { continue }
+            if match.1 != nil { excludedLanguages.insert(tag) }
+            else { language = tag }
+            rest.replaceSubrange(match.range, with: " ")
+        }
+        return rest
+    }
+
+    private mutating func parseRuntime(_ raw: String) -> String {
+        let numbers: [String: Double] = ["eineinhalb": 1.5, "anderthalb": 1.5, "eine": 1, "einer": 1, "eins": 1,
+            "zwei": 2, "drei": 3, "vier": 4, "funf": 5, "sechs": 6, "sieben": 7,
+            "acht": 8, "neun": 9, "zehn": 10, "halb": 0.5, "halbe": 0.5]
+        let expression = #/\b(?:(nicht langer als|nicht mehr als|nicht unter|nicht weniger als|langer als|kurzer als|weniger als|mehr als|uber|ab|unter|hochstens|mindestens|maximal|max\.?|bis)\s+)?([0-9]{1,4}(?:[.,][0-9]{1,3})?|[a-z]+)\s*(?:(?:stunden?|std\.?|h)(?:\s*(?:und\s+)?([0-5]?[0-9])(?:\s*(?:minuten?|min))?)?|(minuten?|min))\b/#
+        var rest = raw
+        for match in raw.matches(of: expression).reversed() {
+            let amount = String(match.2).replacingOccurrences(of: ",", with: ".")
+            guard let number = Double(amount) ?? numbers[amount] else { continue }
+            let minutes = Int((number * (match.4 == nil ? 60 : 1)).rounded()) + (Int(match.3 ?? "0") ?? 0)
+            switch String(match.1 ?? "") {
+            case "langer als", "mehr als", "uber": minMinutes = max(minMinutes ?? 0, minutes + 1)
+            case "mindestens", "nicht unter", "nicht weniger als", "ab": minMinutes = max(minMinutes ?? 0, minutes)
+            case "unter", "kurzer als", "weniger als": maxMinutes = min(maxMinutes ?? Int.max, minutes - 1)
+            default: maxMinutes = min(maxMinutes ?? Int.max, minutes)
+            }
+            rest.replaceSubrange(match.range, with: " ")
+        }
+        return rest
+    }
+
     init(_ input: String, available: [KinoTitle]) {
         let raw = String(input.prefix(240)).lowercased()
             .folding(options: .diacriticInsensitive, locale: Locale(identifier: "de_DE"))
             .replacingOccurrences(of: "ß", with: "ss")
-        let words = KinoSemantics.tokenize(raw)
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        let withoutAudio = parseAudio(raw)
+        let words = KinoSemantics.tokenize(parseRuntime(withoutAudio))
         let text = " " + words.joined(separator: " ") + " "
-        for (key, label) in [("de","deutsch"),("en","englisch"),("fr","franzosisch"),("es","spanisch"),("it","italienisch")] {
-            if text.contains(" auf \(label) ") || text.contains(" \(label) ") || text.contains(" \(label)e tonspur ") {
-                language = key
-            }
-        }
         if text.contains(" serie ") || text.contains(" serien ") { series = true }
         else if text.contains(" film ") || text.contains(" filme ") { series = false }
-        let durationWords = ["eineinhalb": "1.5", "anderthalb": "1.5", "eine": "1", "einer": "1", "eins": "1",
-                             "zwei": "2", "drei": "3", "vier": "4", "funf": "5", "sechs": "6", "sieben": "7",
-                             "acht": "8", "neun": "9", "zehn": "10", "halb": "0.5", "halbe": "0.5"]
-        var durationText = raw.replacingOccurrences(of: ",", with: ".")
-        for (name, number) in durationWords {
-            durationText = durationText.replacingOccurrences(of: "\\b\(name)\\b", with: number, options: .regularExpression)
-        }
-        if let matched = durationText.firstMatch(of: #/(\d{1,4}(?:\.\d+)?)\s*(stunden?|std\b|h\b|minuten?|min\b)(?:\s*(?:und)?\s*(\d{1,2})\s*(?:minuten?|min\b))?/#) {
-            let minutes = Double(matched.1) ?? 0
-            let amount = Int((minutes * (matched.2.hasPrefix("min") ? 1 : 60)).rounded()) + (Int(matched.3 ?? "0") ?? 0)
-            let before = String(durationText[..<matched.range.lowerBound].suffix(25))
-            if before.contains("mindestens") || before.contains("langer als") && !before.contains("nicht langer als") {
-                minMinutes = amount + (before.contains("langer als") ? 1 : 0)
-            } else {
-                maxMinutes = amount - (before.contains("unter") || before.contains("kurzer als") ? 1 : 0)
-            }
-        }
         if let matched = raw.firstMatch(of: #/\b(ab|vor|nach|bis|aus(?: dem jahr)?)\s+((?:18|19|20)\d\d)\b/#),
            let year = Int(matched.2) {
             switch matched.1 {
@@ -138,11 +157,18 @@ struct KinoIntent: Sendable {
 
     func accepts(_ title: KinoTitle) -> Bool {
         if let series, series != title.isSeries { return false }
-        if let maxMinutes, (title.facts?.minutes ?? Int.max) > maxMinutes { return false }
-        if let minMinutes, (title.facts?.minutes ?? 0) < minMinutes { return false }
+        if maxMinutes != nil || minMinutes != nil {
+            guard let minutes = title.facts?.minutes, minutes > 0 else { return false }
+            if let maxMinutes, minutes > maxMinutes { return false }
+            if let minMinutes, minutes < minMinutes { return false }
+        }
         if let earliest, (title.year ?? Int.min) < earliest { return false }
         if let latest, (title.year ?? Int.max) > latest { return false }
-        if let language, title.facts?.languages.contains(language) != true { return false }
+        if language != nil || !excludedLanguages.isEmpty {
+            let known = Set((title.facts?.languages ?? []).flatMap(KinoID.audioLanguages))
+            guard !known.isEmpty, known.isDisjoint(with: excludedLanguages) else { return false }
+            if let language, !known.contains(language) { return false }
+        }
         if let reference, reference.identity == title.identity || reference.alias == title.alias ||
             KinoID.normalize(reference.name) == KinoID.normalize(title.name) && reference.year == title.year { return false }
         return true
@@ -212,9 +238,15 @@ enum KinoDiscovery {
                 reason.append(strongest.map { "Passende Stimmung aus \($0)" } ?? "Ähnliche Themen im Katalog")
             }
             if let language = intent.language { reason.append(language == "de" ? "Deutsch" : language.uppercased()) }
+            if intent.language == nil, !intent.excludedLanguages.isEmpty {
+                let tracks = Set((candidate.facts?.languages ?? []).flatMap(KinoID.audioLanguages)).sorted().map {
+                    Locale(identifier: "de").localizedString(forLanguageCode: $0) ?? $0.uppercased()
+                }
+                reason.append("Ton auf " + tracks.joined(separator: ", "))
+            }
             if let minutes = candidate.facts?.minutes { reason.append("\(minutes) Min.") }
             if let year = candidate.year { reason.append(String(year)) }
-            guard !reason.isEmpty && (knowledge || intent.language != nil || intent.maxMinutes != nil ||
+            guard !reason.isEmpty && (knowledge || intent.language != nil || !intent.excludedLanguages.isEmpty || intent.maxMinutes != nil ||
                                       intent.minMinutes != nil || intent.earliest != nil || intent.latest != nil || intent.series != nil)
             else { return nil }
             return KinoSuggestion(title: candidate, reason: reason.joined(separator: " · "), score: score)

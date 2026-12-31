@@ -15,6 +15,7 @@ struct KinoRoomRequest: Encodable, Sendable {
     var mode: String?
     var room: String?
     var code: String?
+    var rejoin: Bool?
     var rev: Int?
     var items: [String]?
     var media: KinoRoomMedia?
@@ -38,6 +39,7 @@ struct KinoRoomRequest: Encodable, Sendable {
 
     var valid: Bool {
         guard room.map({ UUID(uuidString: $0) != nil }) ?? (op == .create || op == .join),
+              rejoin == nil || op == .state,
               media?.valid ?? true, items.map({ $0.count <= 200 && $0.allSatisfy(KinoID.valid) }) ?? true,
               id.map(KinoID.valid) ?? true, vote.map({ ["yes", "no", "later"].contains($0) }) ?? true,
               code.map({ Self.invitation($0) == $0 }) ?? true,
@@ -70,6 +72,7 @@ struct KinoMember: Decodable, Equatable, Identifiable, Sendable {
         switch reason {
         case "missing": return "Quelle fehlt"
         case "version": return "Andere Fassung"
+        case "recheck": return "Prüft die Fassung"
         default: return "Wartet"
         }
     }
@@ -188,6 +191,8 @@ final class KinoTogether: ObservableObject {
     init(transport: @escaping Transport) { self.transport = transport }
 
     func configure(owner: String?, lastRoom: String?) {
+        // A deep link may arrive before login. Never let an authenticated user's invite follow a sign-out.
+        if let ownerID, ownerID != owner { invite = "" }
         poll?.cancel()
         reading?.task.cancel()
         reading = nil
@@ -234,7 +239,8 @@ final class KinoTogether: ObservableObject {
             await reading.task.value
             return
         }
-        await send(KinoRoomRequest(op: .state, room: id))
+        // Only opening a saved room resets its lobby readiness. Polls must leave readiness intact.
+        await send(KinoRoomRequest(op: .state, room: id, rejoin: state == nil ? true : nil))
     }
 
     func leave() async {

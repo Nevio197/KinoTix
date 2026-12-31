@@ -33,6 +33,7 @@ struct KinoIndex: Sendable {
 
     private let byIMDb: [String: Film]
     private let byNameYear: [String: [String]]
+    private let byAlias: [String: String]
 
     init(_ films: [Film]) {
         var byID: [String: Film] = [:], matches: [String: [String]] = [:]
@@ -44,10 +45,33 @@ struct KinoIndex: Sendable {
         }
         byIMDb = byID
         byNameYear = matches
+        byAlias = Dictionary(uniqueKeysWithValues: matches.compactMap { key, ids in
+            guard ids.count == 1, let id = ids.first else { return nil }
+            return ("n" + KinoID.sha(key), id)
+        })
+    }
+
+    /// Two independently established IDs must agree, even when both films share a release year.
+    func conflicts(name: String, imdb: String?, year: Int?, series: Bool) -> Bool {
+        guard !series else { return false }
+        let label = KinoID.titleAndYear(name)
+        if let printed = label.year, let year, printed != year { return true }
+        guard let id = KinoID.imdb(imdb) else { return false }
+        let pair = KinoID.titleAndYear(name, year: year ?? label.year ?? byIMDb[id]?.year)
+        guard let release = pair.year else { return false }
+        if let film = byIMDb[id], film.year != release { return true }
+        let matches = byNameYear[KinoID.normalize(pair.name) + "|\(release)"] ?? []
+        return matches.count == 1 && matches.first != id
+    }
+
+    func compatible(id: String, alias: String, series: Bool) -> Bool {
+        if id == alias { return true }
+        guard let primary = KinoID.imdb(id), KinoID.imdb(alias) == nil else { return false }
+        return series || byAlias[alias].map { $0 == primary } ?? true
     }
 
     func lookup(name: String, imdb: String?, year: Int?, series: Bool) -> KinoFacts? {
-        guard !series else { return nil }
+        guard !series, !conflicts(name: name, imdb: imdb, year: year, series: series) else { return nil }
         let pair = KinoID.titleAndYear(name, year: year)
         let film: Film
         if let imdb {
@@ -68,7 +92,7 @@ struct KinoIndex: Sendable {
     var films: [Film] { Array(byIMDb.values) }
 
     func trailerPage(for title: KinoTitle) -> Film.Page? {
-        guard let imdb = title.facts?.imdb, let film = byIMDb[imdb], !title.isSeries,
+        guard !title.identityConflict, let imdb = title.facts?.imdb, let film = byIMDb[imdb], !title.isSeries,
               title.year == nil || title.year == film.year else { return nil }
         return film.trailerPage
     }

@@ -45,6 +45,7 @@ enum KinoTrailerResolver {
     }
 
     static func verifiedURL(for title: KinoTitle, excluding links: Set<URL>) async throws -> URL? {
+        guard !title.identityConflict else { return nil }
         let explicit = title.facts?.trailer
         var result: URL?
         if let page = KinoIndex.shared.trailerPage(for: title) { result = try? await resolve(page) }
@@ -153,7 +154,8 @@ struct KinoPreviewButton: View {
 
     var body: some View {
         let active = preview.key == detail.title.id
-        if detail.title.facts?.trailer != nil || KinoIndex.shared.trailerPage(for: detail.title) != nil {
+        if !detail.title.identityConflict,
+           detail.title.facts?.trailer != nil || KinoIndex.shared.trailerPage(for: detail.title) != nil {
             VStack(spacing: 8) {
                 if active, let player = preview.player {
                     KinoPreviewVideo(player: player)

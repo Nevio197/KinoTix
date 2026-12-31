@@ -892,3 +892,220 @@ extension KinoTixTests {
         XCTAssertNotNil(target.episode(in: resolved))
     }
 }
+
+extension KinoTixTests {
+    func testConflictingCatalogAndRoomIdentitiesStayLocal() throws {
+        let local = film("Shrek 2", 2004)
+        let prisoner = film("Harry Potter und der Gefangene von Askaban", 2004)
+        let foreign = try XCTUnwrap(prisoner.facts?.imdb)
+        let alias = try XCTUnwrap(local.alias)
+        let episode = KinoEpisode(id: "test", season: 1, number: 1, links: [])
+        XCTAssertEqual(local.identity, "tt0298148")
+        XCTAssertEqual(foreign, "tt0304141")
+        XCTAssertNil(KinoIndex.shared.lookup(name: "Shrek 2", imdb: foreign, year: 2004, series: false))
+        var bad = local
+        bad.facts = KinoFacts(imdb: foreign, year: 2004)
+        XCTAssertEqual(local.enriched(from: bad).identity, local.identity)
+        for item in [bad, bad.enriched(), bad.enriched().enriched()] {
+            XCTAssertNil(item.identity)
+            XCTAssertNil(item.alias)
+            XCTAssertNil(KinoIndex.shared.trailerPage(for: item))
+            XCTAssertNil(KinoRoomMedia(item, episode))
+            XCTAssertFalse(try XCTUnwrap(KinoRoomMedia(prisoner, episode)).matches(item))
+            XCTAssertFalse(try XCTUnwrap(KinoRoomMedia(local, episode)).matches(item))
+        }
+        let wrong = KinoRoomMedia(id: foreign, alias: alias, season: 0, episode: 0)
+        XCTAssertFalse(wrong.valid)
+        XCTAssertFalse(wrong.matches(local))
+        XCTAssertFalse(wrong.matches(prisoner))
+        XCTAssertFalse(KinoRoomMedia(id: foreign, alias: "tt0298148", season: 0, episode: 0).valid)
+        XCTAssertTrue(KinoRoomMedia(id: foreign, alias: foreign, season: 0, episode: 0).matches(prisoner))
+        XCTAssertTrue(KinoRoomMedia(id: "tt0298148", alias: alias, season: 0, episode: 0).matches(local))
+        var translated = film("Übersetzter Titel", 2004)
+        translated.facts?.imdb = foreign
+        XCTAssertEqual(translated.enriched().identity, foreign)
+        var wrongYear = film("Gravity", 2013)
+        wrongYear.facts?.imdb = "tt0816692"
+        XCTAssertNil(wrongYear.identity)
+    }
+
+    func testSearchUsesExactRuntimeBoundsAndDoesNotRankFilterWords() throws {
+        func timed(_ minutes: Int?) -> KinoTitle {
+            var title = film("Testfilm \(minutes ?? 0)")
+            title.facts?.minutes = minutes
+            return title
+        }
+        let candidates = [timed(89), timed(90), timed(91), timed(120), timed(121), timed(nil)]
+        for query in ["höchstens 1h30min", "maximal 1 Stunde 30 Minuten", "höchstens 1h 30", "1,5 Stunden", "bis 90 Min."] {
+            let intent = KinoIntent(query, available: candidates)
+            XCTAssertEqual(intent.maxMinutes, 90, query)
+            XCTAssertNil(intent.minMinutes, query)
+            let found = try XCTUnwrap(KinoDiscovery.search(query, available: candidates))
+            XCTAssertEqual(found.compactMap { $0.title.facts?.minutes }.sorted(), [89,90], query)
+        }
+        for query in ["über 120 Minuten", "mehr als 120 Minuten", "länger als 2h", "ab 121 min"] {
+            let intent = KinoIntent(query, available: candidates)
+            XCTAssertEqual(intent.minMinutes, 121, query)
+            XCTAssertNil(intent.maxMinutes, query)
+            let found = try XCTUnwrap(KinoDiscovery.search(query, available: candidates))
+            XCTAssertEqual(found.compactMap { $0.title.facts?.minutes }, [121], query)
+        }
+        let capped = KinoIntent("nicht mehr als 120 Minuten", available: [])
+        XCTAssertEqual(capped.maxMinutes, 120)
+        XCTAssertNil(capped.minMinutes)
+        XCTAssertEqual(KinoIntent("mindestens 90 Minuten und unter 2 Stunden", available: []).maxMinutes, 119)
+        XCTAssertEqual(KinoIntent("mindestens 90 Minuten und unter 2 Stunden", available: []).minMinutes, 90)
+    }
+
+    func testSearchOnlyUsesConfirmedAudioAndHonorsNegation() throws {
+        XCTAssertEqual(KinoID.language("English (Deutsch Untertitel)"), "en")
+        XCTAssertNil(KinoID.language("Deutsch Untertitel"))
+        XCTAssertNil(KinoID.language("kein Deutsch"))
+        let en = film("Erster", languages: ["English (Deutsch Untertitel)"])
+        let de = film("Zweiter", languages: ["Deutsch"])
+        let mixed = film("Dritter", languages: ["de-DE","en"])
+        let missing = film("Vierter", languages: ["kein Deutsch"])
+        let unknown = film("Fünfter")
+        let available = [en,de,mixed,missing,unknown]
+        for query in ["auf Deutsch", "mit deutscher Tonspur", "deutsche Tonspur", "mit deutschem Ton"] {
+            let intent = KinoIntent(query, available: available)
+            XCTAssertEqual(intent.language, "de", query)
+            let result = try XCTUnwrap(KinoDiscovery.search(query, available: available))
+            XCTAssertEqual(Set(result.map(\.id)), Set([de.id,mixed.id]), query)
+        }
+        let negative = try XCTUnwrap(KinoDiscovery.search("kein Deutsch", available: available))
+        XCTAssertEqual(negative.map(\.id), [en.id])
+        let combined = try XCTUnwrap(KinoDiscovery.search("auf Englisch, aber ohne deutsche Tonspur", available: available))
+        XCTAssertEqual(combined.map(\.id), [en.id])
+        let english = try XCTUnwrap(KinoDiscovery.search("auf Englisch", available: available))
+        XCTAssertEqual(Set(english.map(\.id)), Set([en.id,mixed.id]))
+    }
+
+    @MainActor
+    func testPendingInvitationDoesNotCrossSignedInOwners() {
+        let room = KinoTogether { _,_ in throw CancellationError() }
+        room.invite = "012345ABCDEF"
+        room.configure(owner: "A", lastRoom: nil)
+        XCTAssertEqual(room.invite, "012345ABCDEF")
+        room.configure(owner: nil, lastRoom: nil)
+        XCTAssertTrue(room.invite.isEmpty)
+        room.configure(owner: "A", lastRoom: nil)
+        room.invite = "012345ABCDEF"
+        room.configure(owner: "B", lastRoom: nil)
+        XCTAssertTrue(room.invite.isEmpty)
+    }
+}
+
+private actor KinoLobbyFixture {
+    let room = UUID().uuidString
+    let media: String
+    private var ready = true
+    private(set) var reads: [Bool?] = []
+    private(set) var confirmations = 0
+
+    init(media: String) { self.media = media }
+    func simulateIdleGap() { ready = false }
+
+    func send(_ body: Data) throws -> Data {
+        guard let request = try JSONSerialization.jsonObject(with: body) as? [String: [String: Any]],
+              let fields = request["p"], let op = fields["op"] as? String else { throw URLError(.badURL) }
+        if op == "state" {
+            let rejoin = fields["rejoin"] as? Bool
+            reads.append(rejoin)
+            if rejoin == true { ready = false }
+        } else if op == "ready" {
+            ready = fields["ready"] as? Bool == true && (fields["duration"] as? Double ?? 0) > 1
+            if ready { confirmations += 1 }
+        }
+        let now = Int64(Date.now.timeIntervalSince1970 * 1000)
+        let answer: [String: Any] = [
+            "ok": true, "room": room, "mode": "watch", "now": now, "at": now,
+            "expires": now + 60_000, "host": true, "locked": false, "rev": 1,
+            "media": ["id": media, "alias": media, "season": 0, "episode": 0],
+            "position": 0, "playing": false, "started": false,
+            "members": [["seat": 1, "me": true, "host": true, "online": true, "ready": ready,
+                         "buffering": false, "reason": ready ? "" : "recheck"]],
+            "items": [], "votes": [String: String](), "matches": []
+        ]
+        return try JSONSerialization.data(withJSONObject: answer)
+    }
+}
+
+private final class KinoListingFixture: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let contents = """
+        <a href="/contradiction" data-imdb="tt0304141" data-year="2004">Shrek 2</a>
+        <a href="/duplicate" data-imdb="tt0304141" data-imdb-id="tt0298148">Fehler im Katalog</a>
+        <a href="/english" data-audio-language="English (Deutsch Untertitel)" data-runtime="90">Tonspur A</a>
+        <a href="/missing" data-audio-language="kein Deutsch" data-runtime="83">Tonspur B</a>
+        <a href="/german" data-audio-language="de-DE, English" data-runtime="91">Tonspur C</a>
+        """
+        guard let url = request.url, let reply = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                                                 headerFields: ["Content-Type": "text/html"]) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        client?.urlProtocol(self, didReceive: reply, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(contents.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+extension KinoTixTests {
+    @MainActor
+    func testRejoinOnlyOnceAndFreshAVPlayerAfterStaleLobby() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let media = try XCTUnwrap(KinoID.alias("startup-intro"))
+        let wire = KinoLobbyFixture(media: media)
+        let store = KinoStore(root: root, account: KinoAccountClient(keychainNamespace: UUID().uuidString),
+                              transport: { body, _ in try await wire.send(body) })
+        await store.start()
+        let source = try XCTUnwrap(Bundle.main.url(forResource: "startup-intro", withExtension: "mp4"))
+        await store.importFile(source)
+        let room = store.room
+        room.configure(owner: UUID().uuidString, lastRoom: wire.room)
+        defer { room.forget() }
+        await room.refresh()
+        try await waitForPlayback { room.state?.me?.ready == true && store.staged != nil && !store.preparingRoom }
+        let first = try XCTUnwrap(store.staged)
+        await room.refresh()
+        XCTAssertTrue(first === store.staged)
+        await wire.simulateIdleGap()
+        await room.refresh()
+        try await waitForPlayback { room.state?.me?.ready == true && store.staged != nil && !store.preparingRoom }
+        XCTAssertFalse(first === store.staged)
+        let reads = await wire.reads
+        XCTAssertEqual(reads.first, true)
+        XCTAssertTrue(reads.dropFirst().allSatisfy { $0 == nil })
+        let confirmations = await wire.confirmations
+        XCTAssertEqual(confirmations, 2)
+    }
+
+    func testRealCatalogParsingPreservesAudioEvidenceAndIsolatesContradictoryIDs() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [KinoListingFixture.self]
+        let client = KinoCatalogClient(configuration: configuration)
+        let origin = try XCTUnwrap(URL(string: "https://catalog.example.org"))
+        let catalog = KinoCatalog(id: "fixture", name: "Test", origin: origin, mediaHosts: ["media.example.org"],
+                                  listing: ["items": "a"], detail: ["title": "h1", "groups": "section"])
+        let rows = try await client.listing(catalog)
+        XCTAssertEqual(rows.count, 5)
+        for row in rows.prefix(2) {
+            XCTAssertTrue(row.identityConflict)
+            XCTAssertNil(row.enriched().identity)
+            XCTAssertNil(row.facts?.collection)
+            XCTAssertNil(KinoIndex.shared.trailerPage(for: row))
+        }
+        func results(_ query: String) throws -> [String] {
+            try XCTUnwrap(KinoDiscovery.search(query, available: rows)).map { $0.title.name }
+        }
+        XCTAssertEqual(try results("mit deutscher Tonspur"), ["Tonspur C"])
+        XCTAssertTrue(try results("mit deutscher Tonspur, höchstens 1h30min").isEmpty)
+        XCTAssertEqual(try results("auf Englisch, maximal 1 Stunde 30 Minuten"), ["Tonspur A"])
+        XCTAssertEqual(try results("kein Deutsch"), ["Tonspur A"])
+    }
+}

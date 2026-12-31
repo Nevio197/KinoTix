@@ -1,6 +1,6 @@
 # Together im Internet unter Windows und macOS
 
-Am 31. Dezember 2026 liefen zwei eigenständige Electron-Player aus den gepackten Anwendungen mit unterschiedlichen temporären Konten. Der Mac mit Apple Silicon war Gastgeber und der Windows-x64-Rechner bei GitHub Actions Gast. Beide nutzten ihre eigene lokale Kopie des KinoTix-Startvideos über den normalen Videoplayer. Die Tests starteten mit vorbereiteten Anmeldesitzungen und bedienten die Oberfläche per Skript. Authentifizierung, Raumzustand und Zeitstempel kamen über HTTPS vom bereitgestellten Dienst. Die Medien blieben auf den Geräten.
+Am 31. Dezember 2026 liefen zwei eigenständige Electron-Player aus den gepackten Anwendungen mit unterschiedlichen temporären Konten. Der Mac mit Apple Silicon war Gastgeber und der Windows-x64-Rechner bei GitHub Actions Gast. Beide nutzten in den ersten drei Läufen ihre eigene lokale Kopie des KinoTix-Startvideos, ab dem vierten Lauf ein nummeriertes Testvideo. Die Tests starteten mit vorbereiteten Anmeldesitzungen und bedienten die Oberfläche per Skript. Authentifizierung, Raumzustand und Zeitstempel kamen über HTTPS vom bereitgestellten Dienst. Die Medien blieben auf den Geräten.
 
 | Durchlauf | Stabile Paare | Median | 95. Perzentil | Maximum | Unkorrigiertes stabiles Maximum | Während absichtlicher Störung |
 |---|---:|---:|---:|---:|---:|---:|
@@ -68,4 +68,27 @@ Der beobachtete ungefilterte Abstand zwischen den Bildern erreichte während des
 ```sh
 node scripts/compare-rooms.cjs docs/qa/mac-5.json docs/qa/windows-5.json
 node scripts/compare-rooms.cjs docs/qa/mac-5.json docs/qa/windows-5.json --pictures
+```
+
+## Windows wartet auf ein HLS-Segment in 0.5.2
+
+Im [sechsten Lauf](https://github.com/Nevio197/KinoTix/actions/runs/53029133411) aktualisierten beide Installationen selbstständig von 0.5.1 auf 0.5.2. Der Mac öffnete die MP4-Datei. Windows öffnete dasselbe nummerierte Video als HLS mit echten MPEG-TS-Segmenten über den [lokalen Testserver im Player](https://github.com/Nevio197/KinoTix/blob/7f2877cfd454ef6143acf7d356b667a562af7ede/scripts/room-pair.electron.cjs). Die Testlogik hielt ab dem fünften Segment die Antwort zurück. Sie gab sie 4,7 Sekunden nach Überschreiten von 7,5 Sekunden Abspielposition wieder frei. Der Windows-Player meldete die Pufferpause bei 7,9 Sekunden einmal und nahm sie einmal zurück. Der Mac hielt an und beide setzten gemeinsam fort.
+
+Zur Auswahl, zurückgestellten Stimme, Wiederaufnahme und gegenseitigen Zustimmung kamen die Gastpause ab Sekunde 17, der Sprung auf Sekunde 25 im pausierten Zustand, die Sperre und ein abgewiesener Gastbefehl. Bei einer 3,35 Sekunden langen Unterbrechung der Raumverbindung des Gastes sprang der Gastgeber von über 35 Sekunden auf Sekunde 3. Die Messung nach Wiederverbindung lief weitere 610,4 Sekunden. Zum Schluss übernahm Windows die Gastgeberrolle.
+
+Auf dem Mac waren alle 2.770 Bildnummern lesbar, auf Windows alle 2.763. Von 1.856 Bildpaaren erfüllten 1.701 die Kriterien für die stabile Phase. Davon entfielen 1.666 auf laufende Wiedergabe und 35 auf Pausen.
+
+| Vergleich nach dem Einpendeln | Median | 95. Perzentil | Maximum |
+|---|---:|---:|---:|
+| Playerposition mit Zeitkorrektur | 2 ms | 31 ms | 814 ms |
+| Bildnummer mit Zeitkorrektur | 57 ms | 90 ms | 875 ms |
+| Bildnummer ohne Zeitkorrektur | 42 ms | 125 ms | 875 ms |
+| Laufende Wiedergabe, Bildnummer mit Zeitkorrektur | 57 ms | 89 ms | 768 ms |
+| Nach Wiederverbindung, 1.472 stabile Bildpaare mit Zeitkorrektur | 59 ms | 89 ms | 108 ms |
+
+Der größte Abstand im eingependelten Zustand trat bei der Pufferpause auf. Während des absichtlichen Ausfalls und Rücksprungs lag der ungefilterte Abstand bei bis zu 32,75 Sekunden. Bei noch als online gemeldeten Antworten einschließlich Sprüngen waren es bis zu 8,083 Sekunden.
+
+```sh
+node scripts/compare-rooms.cjs docs/qa/mac-6.json docs/qa/windows-6.json
+node scripts/compare-rooms.cjs docs/qa/mac-6.json docs/qa/windows-6.json --pictures
 ```

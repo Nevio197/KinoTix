@@ -2,11 +2,17 @@
 
 Desktop-Videoplayer für Windows x64 und macOS. Unter **Hinzufügen** kannst du eine Webadresse prüfen oder eine Datei auswählen. KinoTix erkennt unterstützte Videolinks, [Medienlisten](examples/medienliste.json) und [Kataloge](docs/KATALOGE.md). Die Mediathek ist auch im Gastmodus verfügbar.
 
-**KinoTix herunterladen** · [Windows x64 0.5.2 (EXE)](https://github.com/Nevio197/KinoTix/releases/download/v0.5.2/KinoTix-0.5.2-Windows-x64-Setup.exe) · [Mac mit Apple Silicon oder Intel 0.5.2 (DMG)](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.5.2/KinoTix-0.5.2-macOS-universal.dmg)
+**KinoTix herunterladen** · [Windows x64 0.5.3 (EXE)](https://github.com/Nevio197/KinoTix/releases/download/v0.5.3/KinoTix-0.5.3-Windows-x64-Setup.exe) · [Mac mit Apple Silicon oder Intel 0.5.3 (DMG)](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.5.3/KinoTix-0.5.3-macOS-universal.dmg)
 
 **Weitere Geräte** · [iPhone und Simulator](https://github.com/Nevio197/KinoTix/releases/tag/ios-v0.3.2) · [Fire TV](https://github.com/Nevio197/KinoTix/releases/tag/firetv-v0.2.3) · [Samsung TV](https://github.com/Nevio197/KinoTix/releases/tag/samsung-v0.4.3)
 
 Für iPhone und Samsung TV müssen die öffentlichen Gerätepakete vor der Installation passend signiert werden. Android-basierte Fire-TV-Geräte brauchen bei der Aktualisierung eine Bestätigung am Fernseher.
+
+## Änderungen in 0.5.3
+
+Film-Match prüft vor einem Ja und beim Start des Treffers erneut, ob die Datei noch verfügbar ist. Fehlt etwa eine externe Festplatte, bleibt die Runde offen. Wenn in Together eine andere Quelle übernimmt, wartet der Player mit der Anzeige, bis er die gemeinsame Position erreicht hat.
+
+[Pakete, Quellstände und Prüfsummen aller Plattformen](docs/qa/PAKETE.md)
 
 ## Änderungen in 0.5.2
 

@@ -18,6 +18,8 @@ Für einen einzelnen Link mit unbekanntem Filmtitel kannst du in den Details **T
 
 Ab 0.2.1 prüft KinoTix die eigene Quelle beim Wiedereinstieg vor dem gemeinsamen Start erneut. Das gilt auch nach einer längeren Verbindungsunterbrechung. Ist eine Datei inzwischen verschwunden, wähle nach der Korrektur **Erneut prüfen**. Ein Kontowechsel verwirft die ausstehende Einladung des vorherigen Kontos.
 
+Wenn dein Video in Together nachladen muss, pausiert der Raum. Ab 0.2.3 wartet die automatische Zeitsynchronisation, bis der Player wieder Daten hat. Du kannst währenddessen unter **Wiedergabe → Quelle und Qualität** eine andere Variante wählen. Sobald die neue Quelle geprüft und die Gruppe bereit ist, kann der Film weiterlaufen. Eine bewusst gewählte gemeinsame Pause bleibt bestehen.
+
 Bei widersprüchlichen Filmangaben bleibt die eigene Wiedergabe möglich. KinoTix blendet die unklare Zuordnung für Trailer und Filmreihen aus und verwendet sie weder für Film-Match und Together noch für die Reiseübergabe. Korrigiere Titel, Jahr und IMDb-Kennung in der Medienliste oder im Katalog und aktualisiere die Quelle.
 
 Ab 0.2.2 merkt sich KinoTix erkannte Widersprüche zwischen einer HTML-Katalogliste und der Detailseite auch nach einer Aktualisierung. Nach der Korrektur öffnest du den Titel erneut. Die Detailseite muss eine passende Kennung oder denselben Titel und dasselbe Jahr sowie eine Videoquelle liefern. Ein Suchtreffer aus der Sitemap kann die Sperre nicht aufheben. Die Sprache der Webseite allein zählt nicht als Tonspur.

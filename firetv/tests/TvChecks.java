@@ -39,6 +39,7 @@ import static de.kinotix.firetv.TvJson.*;
 public final class TvChecks extends Instrumentation {
     private MainActivity activity;
     private Bundle arguments;
+    private final Bundle measurements = new Bundle();
     private TvTogether party;
     private File directory;
     private long assertions;
@@ -92,6 +93,8 @@ public final class TvChecks extends Instrumentation {
                 return null;
             });
             if ("trailer".equals(role)) trailer();
+            else if ("room-buffer-hls".equals(role) || "room-buffer-switch".equals(role) || "room-buffer-return".equals(role)
+                    || "room-buffer-live".equals(role)) roomBuffer(!"room-buffer-switch".equals(role));
             else if ("catalog-identity".equals(role)) catalogIdentity();
             else if ("catalog-legacy".equals(role) || "catalog-upgrade".equals(role)) catalogUpgrade();
             else if ("identity-filters".equals(role)) identityFilters();
@@ -111,6 +114,7 @@ public final class TvChecks extends Instrumentation {
                 serve();
             }
             report.putString("result", "ok");
+            report.putAll(measurements);
             report.putLong("checks", assertions);
             finish(Activity.RESULT_OK, report);
         } catch (Throwable failure) {
@@ -118,6 +122,7 @@ public final class TvChecks extends Instrumentation {
             while (cause.getCause() != null && cause.getCause() != cause) cause = cause.getCause();
             String location = cause.getStackTrace().length > 0 ? cause.getStackTrace()[0].toString() : "test";
             // Never print response data, session contents, source URLs or user data.
+            report.putAll(measurements);
             report.putString("error", cause.getClass().getSimpleName() + " at " + location
                     + (cause instanceof AssertionError ? " " + cause.getMessage() : ""));
             report.putLong("checks", assertions);
@@ -791,6 +796,150 @@ public final class TvChecks extends Instrumentation {
             SystemClock.sleep(75);
         } while (SystemClock.elapsedRealtime() < deadline);
         check(playing,label);
+    }
+
+    private boolean awaitMain(long limit,Callable<Boolean> predicate) throws Exception {
+        long until = SystemClock.elapsedRealtime() + limit;
+        do {
+            if (main(predicate)) return true;
+            SystemClock.sleep(60);
+        } while (SystemClock.elapsedRealtime() < until);
+        return false;
+    }
+
+    // The host relay owns both disposable test credentials. Only the regular
+    // room actions and responses enter this emulator's app-private folder.
+    private int bufferSequence;
+    private JSONObject bufferRelay(JSONObject request) throws Exception {
+        int seq = ++bufferSequence;
+        File outgoing = new File(directory,"qa-buffer-out.json");
+        File incoming = new File(directory,"qa-buffer-in.json");
+        File temp = new File(directory,"qa-buffer.tmp");
+        try (FileOutputStream stream = new FileOutputStream(temp)) {
+            stream.write(object("seq",seq,"request",request).toString().getBytes(StandardCharsets.UTF_8));
+        }
+        if (!temp.renameTo(outgoing)) throw new IOException("Buffer relay unavailable");
+        long end = SystemClock.elapsedRealtime()+8000;
+        while (SystemClock.elapsedRealtime()<end) {
+            if (incoming.isFile()) {
+                JSONObject reply = readJson(incoming);
+                if (reply.optInt("seq") == seq) return reply.getJSONObject("response");
+            }
+            Thread.sleep(25);
+        }
+        throw new IOException("Buffer relay timeout");
+    }
+
+    private void roomBuffer(boolean nativeHls) throws Exception {
+        TvLibrary prior = activity.library;
+        check(!prior.isAccountLibrary(),"guest-only buffering test");
+        FixtureHls media = new FixtureHls(getContext().getAssets());
+        FixtureHls.Room service = new FixtureHls.Room("room-buffer-live".equals(role) ? this::bufferRelay : null);
+        java.net.URL.setURLStreamHandlerFactory(protocol -> "https".equals(protocol) ? media : null);
+        TvLibrary library = new TvLibrary(activity,java.util.UUID.randomUUID().toString());
+        JSONArray variants = new JSONArray()
+                .put(object("url",FixtureHls.BASE+"a/tvproof.m3u8","height",720))
+                .put(object("url",FixtureHls.BASE+"b/tvproof.m3u8","height",360));
+        TvLibrary.Title title = library.importJson(object("id","room-stall","title","Pufferprobe",
+                "year",2026,"sources",new JSONArray().put(object("name","Test","variants",variants))).toString()).get(0);
+        if (!nativeHls) for (TvLibrary.Variant variant : title.episodes.get(0).sources.get(0).variants)
+            field(variant,"url").set(variant,new File(directory,"clip.webm").toURI().toASCIIString());
+        TvRoom connection = new TvRoom(service,party);
+        try {
+            main(() -> {
+                activity.library = library;
+                field(party,"room").set(party,connection);
+                connection.create(TvTogether.media(title,title.episodes.get(0)));
+                return null;
+            });
+            boolean started = awaitMain(15000,() -> activity.player != null && activity.player.actuallyPlaying()
+                    && activity.player.getPositionMs() > 900);
+            check(started,"real native playback, segments received " + media.segments.get());
+            if (nativeHls) {
+                check(media.blocked.await(15,TimeUnit.SECONDS),"segment withheld");
+                check(service.waiting.await(20,TimeUnit.SECONDS),"native buffering event reported");
+                check(media.segments.get() >= 7,"segments delivered to native player");
+            } else {
+                // Control case. Pause just the real decoder and trigger its stall
+                // callback to reproduce the transition independently of an HLS stack.
+                // Acknowledge immediately here to isolate the source switch.
+                service.acknowledge.countDown();
+                main(() -> {
+                    TvPlayer player = activity.player;
+                    ((android.media.MediaPlayer)get(player,"player")).pause();
+                    field(player,"bufferingSince").setLong(player,SystemClock.elapsedRealtime());
+                    field(player,"buffering").setBoolean(player,true);
+                    ((TvPlayer.Listener)get(player,"listener")).onBuffering(true);
+                    invoke(player,"scheduleMediaTimeout");
+                    return null;
+                });
+                check(service.waiting.await(3,TimeUnit.SECONDS),"controlled buffering event reported");
+            }
+            check(awaitMain(700,() -> activity.player.waitingMs() > 0 && (boolean)get(party,"buffering")),"local stall");
+            long pausedAt = main(() -> activity.player.getPositionMs());
+            measurements.putLong("pausePositionMs",pausedAt);
+            // Android can report low water several seconds before the last
+            // decodable segment. The fixture has twelve seconds available.
+            if (nativeHls) verify(pausedAt >= 5000 && pausedAt <= 12500,"stalled inside the available prefix");
+            SystemClock.sleep(1620);
+            measurements.putLong("heldMs",main(() -> activity.player.waitingMs()));
+            verify(main(() -> (long)get(activity.player,"lastCorrection") < service.stalledAt),"automatic seek during stall");
+            verify(main(() -> !activity.player.busySeeking() && activity.player.waitingMs() >= 1400),
+                    "stall timer preserved");
+            verify(main(() -> Math.abs(activity.player.getPositionMs()-pausedAt) < 400),"stalled position retained");
+            service.acknowledge.countDown();
+            check(awaitMain(5000,() -> connection.state().self.optBoolean("buffering") && !connection.state().playing),
+                    "shared pause");
+            verify(main(() -> (long)get(activity.player,"lastCorrection") < service.stalledAt),"seek on shared pause");
+            if (android.os.Build.VERSION.SDK_INT >= 29) verify(main(() ->
+                    ((android.os.Handler)get(activity.player,"handler")).hasCallbacks(
+                            (Runnable)get(activity.player,"mediaTimeout"))),"missing stall timeout on shared pause");
+            measurements.putBoolean("seekDuringStall",main(() ->
+                    (long)get(activity.player,"lastCorrection") >= service.stalledAt));
+            if ("room-buffer-return".equals(role)) {
+                media.resume.countDown();
+                boolean returned = awaitMain(12000,() -> !connection.state().self.optBoolean("buffering")
+                        && connection.state().playing && activity.player.waitingMs() == 0
+                        && activity.player.actuallyPlaying() && activity.player.getPositionMs() > pausedAt+500);
+                verify(returned,"room resumed on original HLS source");
+                measurements.putLong("resumePositionMs",main(() -> activity.player.getPositionMs()));
+                verify(!service.buffering && service.stalls == 1 && service.loads == 1
+                        && media.replacement.get() == 0,"no replacement needed");
+                check(regressions.isEmpty(),"Failed " + regressions.size() + " " + regressions);
+                return;
+            }
+            main(() -> { invoke(activity,"showChoices"); return null; });
+            SystemClock.sleep(500);
+            sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_DOWN);
+            sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_DOWN);
+            sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_CENTER);
+            check(awaitMain(1500,() -> get(activity,"quality") != null && (Integer)get(activity,"choiceIndex")==1
+                    && !((TvQuality)get(activity,"quality")).automatic()), "replacement via D-pad");
+            verify(main(() -> !(boolean)get(party,"buffering")),"stale buffering after replacement");
+            // The unavailable first stream must not be required for recovery.
+            check(awaitMain(12000,() -> service.loads == 2 && connection.state().ready()
+                    && (boolean)get(party,"verified")),"replacement verified");
+            if (nativeHls) check(media.replacement.get() > 0,"replacement segments received");
+            boolean resumed = awaitMain(6500,() -> !connection.state().self.optBoolean("buffering")
+                    && connection.state().playing && activity.player.actuallyPlaying()
+                    && activity.player.getPositionMs() > pausedAt+500);
+            verify(resumed,"room and native playback resumed");
+            measurements.putLong("resumePositionMs",main(() -> activity.player.getPositionMs()));
+            verify(!service.buffering && service.stalls == 1,"no stale second buffer report");
+            check(regressions.isEmpty(),"Failed " + regressions.size() + " " + regressions);
+        } finally {
+            service.acknowledge.countDown();
+            media.resume.countDown();
+            measurements.putInt("bufferReports", service.stalls);
+            measurements.putInt("initialSegmentRequests", media.segments.get());
+            measurements.putInt("replacementRequests", media.replacement.get());
+            main(() -> {
+                party.reset();
+                activity.library = prior;
+                return null;
+            });
+            library.remove(title);
+        }
     }
 
     private void cancelLoad() throws Exception {

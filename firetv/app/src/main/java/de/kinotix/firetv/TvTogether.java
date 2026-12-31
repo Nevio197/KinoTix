@@ -375,6 +375,9 @@ final class TvTogether implements TvRoom.Listener, AutoCloseable {
     void reloading() {
         if (state() == null || state().matching) return;
         verified = false;
+        // The old decoder can no longer clear its own stall once it is
+        // detached. The new source's ready response clears it on the server.
+        buffering = false;
         loadedDuration = 0;
         handler.removeCallbacks(tick);
     }

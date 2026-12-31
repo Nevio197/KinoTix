@@ -73,7 +73,8 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable hideTask = this::hideControls;
     private final Runnable mediaTimeout = () -> fail("Das Video antwortet nicht.");
-    private final SurfaceView video;
+    private SurfaceView video;
+    private boolean surfaceBound;
     private final FrameLayout controls;
     private final TextView heading;
     private final TextView time;
@@ -150,10 +151,7 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
         setBackgroundColor(Color.BLACK);
         setFocusableInTouchMode(true);
 
-        video = new SurfaceView(activity);
-        video.setFocusable(false);
-        video.getHolder().addCallback(this);
-        addView(video, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER));
+        installSurface();
 
         captions = label(21);
         captions.setGravity(Gravity.CENTER);
@@ -468,6 +466,9 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
     void align(TvRoom.Goal goal) {
         if (!ready() || backgrounded || busySeeking()) return;
         if (!goal.play && isPlaying()) { pause(); showControls(); }
+        // The room can still be advancing while the stall report is in
+        // transit. Seeking the waiting decoder would restart its download.
+        if (bufferingSince > 0) return;
         if (goal.target >= durationMs - 150 && completed) return;
         long now = SystemClock.elapsedRealtime();
         // A brief timestamp reset does not warrant a seek. When it persists and the
@@ -567,7 +568,20 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
         fitVideo();
     }
 
+    private void installSurface() {
+        surfaceReady = surfaceBound = false;
+        if (video != null) {
+            video.getHolder().removeCallback(this);
+            removeView(video);
+        }
+        video = new SurfaceView(activity);
+        video.setFocusable(false);
+        video.getHolder().addCallback(this);
+        addView(video, 0, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER));
+    }
+
     @Override public void surfaceCreated(SurfaceHolder holder) {
+        if (holder != video.getHolder()) return;
         surfaceReady = true;
         openWhenReady();
     }
@@ -575,7 +589,8 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
-        surfaceReady = false;
+        if (holder != video.getHolder()) return;
+        surfaceReady = surfaceBound = false;
         checkpoint();
         closePlayer();
     }
@@ -645,11 +660,19 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
 
     private void openWhenReady() {
         if (source == null || !surfaceReady || player != null || completed || backgrounded) return;
+        // A blocked HLS decoder can still own the old output while its
+        // network request unwinds on the release worker. Rebinding it here
+        // would fail with "already connected" or block the TV's UI thread.
+        if (surfaceBound) {
+            installSurface();
+            return;
+        }
         MediaPlayer opened = new MediaPlayer();
         player = opened;
         try {
             opened.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build());
+            surfaceBound = true;
             opened.setDisplay(video.getHolder());
             opened.setOnPreparedListener(this::onPrepared);
             opened.setOnBufferingUpdateListener((origin, percent) -> {
@@ -677,12 +700,12 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
                 if (origin != player || !prepared) return false;
                 if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START && wantsPlayback && !busySeeking()) {
                     if (!buffering) {
+                        buffering = true;
                         bufferingSince = SystemClock.elapsedRealtime();
                         listener.onBuffering(true);
+                        message("Video wird gepuffert …");
+                        scheduleMediaTimeout();
                     }
-                    buffering = true;
-                    message("Video wird gepuffert …");
-                    scheduleMediaTimeout();
                 } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END || what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
                     if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START && !firstFrame) {
                         firstFrame = true;
@@ -795,12 +818,13 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
     private void pause() {
         if (wantsPlayback && prepared) listener.onPlaybackChanged(false);
         wantsPlayback = false;
-        buffering = false;
         if (prepared && !completed) {
             if (started) {
                 try { player.pause(); } catch (IllegalStateException ignored) {}
             }
-            if (seekInFlight < 0) {
+            // A room pause during a real stall must keep the original
+            // timeout, so a failed source can still fall back or be replaced.
+            if (seekInFlight < 0 && bufferingSince == 0) {
                 handler.removeCallbacks(mediaTimeout);
                 message(null);
             }

@@ -28,6 +28,11 @@ if [[ ! -s "$out/assets/clip.mp4" ]]; then
         -f lavfi -i "sine=frequency=380:duration=90" -c:v libx264 -preset ultrafast \
         -threads 2 -g 15 -b:v 190k -c:a aac -b:a 48k -y "$out/assets/clip.mp4"
 fi
+if [[ ! -s "$out/assets/tvproof.m3u8" || ! -s "$out/assets/tvseg020.ts" ]]; then
+    (cd "$out/assets" && ffmpeg -nostdin -v error -i clip.mp4 -t 42 -map 0 -codec copy \
+        -f hls -hls_time 2 -hls_list_size 0 -hls_flags independent_segments \
+        -hls_segment_filename 'tvseg%03d.ts' -y tvproof.m3u8)
+fi
 if [[ ! -s "$out/assets/optical.mp4" ]]; then
     # A white sentinel, a black sentinel and eleven binary digits encode each
     # displayed frame's index, independently of MediaPlayer.getCurrentPosition().

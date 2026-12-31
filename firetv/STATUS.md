@@ -1,4 +1,16 @@
-# KinoTix für Fire TV 0.2.2
+# KinoTix für Fire TV 0.2.3
+
+## Pufferpausen und Quellenwechsel vom 31. Dezember 2026
+
+Das neutrale Paket KinoTix-0.2.3-FireTV.apk hat die App-ID de.kinotix.firetv, Versionscode 2003 und 21.329.100 Byte. SHA-256 1a6bb42dcd79f9ba7753fdb4046ab26a6ac3d198a1ae58dc38d42ba534555d90. Die APK-Signaturen v2 und v3 verwenden dasselbe Zertifikat wie 0.1.7 und 0.2.0 bis 0.2.2. Programmcode, Startfilm und Ressourcen stimmen bytegenau mit der instrumentierten App überein. Das Prüfprogramm, die Testvideos und die Zugangsdaten sind vom Release getrennt.
+
+Der native Player meldet eine Pufferung sofort an Together. Solange er auf Daten wartet, setzt die automatische Zeitkorrektur aus. Eine gemeinsame Pause lässt die 25-Sekunden-Frist für eine nicht antwortende Quelle weiterlaufen. Beim Wechsel verwirft die App die alte Puffermeldung. Der neue Decoder bekommt eine eigene Bildausgabe, weil der vorige Decoder bei einem hängenden Netzabruf seine Ausgabe noch belegen kann. Erst nach der neuen Quellenprüfung meldet KinoTix erneut Bereitschaft.
+
+Auf der instrumentierten 0.2.2 blieb beim Wechsel per Steuerkreuz eine kontrolliert ausgelöste Pufferpause des WebM-Players bestehen. Zwei Meldungen erreichten den Testraum, die Wiedergabe setzte nicht fort. Ein zweiter Test hielt nach zwölf Sekunden Videomaterial die folgenden HLS-Segmente zurück. Android meldete selbst einen Pufferengpass. Vor der Antwort des Raums sprang der Player automatisch. Beim anschließenden Wechsel kam keine Segmentanfrage an der Ersatzquelle an. Android meldete eine bereits belegte Bildausgabe. Eine erste Korrektur der Puffermeldung und der Zeitkorrektur allein behob den Fehler der Bildausgabe nicht.
+
+Auf 0.2.3 bestanden 107 lokale Prüfungen auf einem isolierten Android-TV-12-Emulator. Davon entfielen 52 auf den WebM-Kontrollfall, den HLS-Wechsel per Steuerkreuz und die Rückkehr der ursprünglichen HLS-Quelle. In allen drei Fällen blieb es bei einer Puffermeldung, ohne automatischen Sprung während der Pause. Die ursprüngliche Quelle musste für den Wechsel nicht wieder verfügbar sein. Die weiteren 55 Prüfungen betrafen unter anderem die Raumsteuerung, den Profilwechsel, Tonspuren und Untertitel, die manuelle und automatische Qualitätswahl, eine abweichende Schnittfassung und den Abbruch eines hängenden Ladevorgangs.
+
+Zusätzlich bestanden 20 Prüfungen mit zwei kurzlebigen Testkonten am echten Raumdienst. Der native Player spielte einen synthetischen HLS-Film aus dem separaten Prüfprogramm. Der Testrechner vermittelte die Aktionen per HTTPS und verzögerte die Zustellung der Pufferbestätigung an die TV-App. Nach 1.981 ms Pufferung war kein automatischer Sprung aufgetreten. Beim Wechsel über das Steuerkreuz wurde die Ersatzquelle geladen. Die beobachtete Wiedergabe lief von 8.228 auf 8.767 ms weiter. Das zweite Konto bestätigte die gemeinsame Pause und die anschließende Fortsetzung über die Raumschnittstelle. Es hatte keinen eigenen Player. Der Test belegt weder die Bildsynchronität zweier Decoder noch das Verhalten auf einem physischen Fire TV.
 
 ## Öffentliches Update auf 0.2.2 vom 31. Dezember 2026
 

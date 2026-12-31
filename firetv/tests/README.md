@@ -16,7 +16,7 @@ Die Tests verwenden eine lokale Wegwerfsignatur. Verwende für ein echtes Upgrad
 
 ## Einzelprüfungen
 
-    for role in offline identity-filters catalog-identity conflict-ui discovery extras tracks automatic cancel trailer; do
+    for role in offline identity-filters catalog-identity conflict-ui discovery extras tracks automatic cancel room-buffer-switch room-buffer-hls room-buffer-return trailer; do
         adb -s emulator-5574 shell am instrument -w -e role "$role" \
             de.kinotix.firetv.qa/de.kinotix.firetv.TvChecks
     done
@@ -34,6 +34,9 @@ Jeder Durchlauf muss eine Zeile mit result=ok ausgeben. Die letzte Zahl von am i
 | tracks | 720p und 360p mit zwei Tonspuren und Untertiteln, manuelle Wahl bei Pause, Weiterschauen |
 | automatic | Zwei simulierte Pufferereignisse führen zum echten Auflösungswechsel. Eine zweite, zeitlich unpassende Variante muss zum Rückfall führen. |
 | cancel | Fernbedienung während eines fehlgeschlagenen HTTPS-Ladevorgangs, anschließende Wiedergabe |
+| room-buffer-switch | Kontrollfall mit einem pausierten WebM-Decoder, künstlich ausgelöster Puffermeldung und echtem Wechsel der Variante |
+| room-buffer-hls | Nativer HLS-Player mit vorenthaltenen Segmenten, verzögerter Raumantwort und Wechsel auf eine zweite verfügbare Quelle |
+| room-buffer-return | Derselbe HLS-Player erhält die fehlenden Segmente wieder und setzt ohne Quellenwechsel fort |
 | trailer | Videobuster-Vorschau zu Askaban über das Internet, Fokusverlust, Verlauf und Abschalten |
 | visual | Optionaler Beispielkatalog für den manuellen Rundgang mit dem Steuerkreuz |
 
@@ -50,6 +53,18 @@ Auf einem leeren Testgerät mit der instrumentierten 0.2.1 und dem Prüfprogramm
 ## Kontodienst über das Internet
 
 Verwende ausschließlich zwei kurzlebige Testkonten mit getrennten IDs. Pro Konto wird eine private JSON-Datei mit den Feldern id und access und den Dateirechten 0600 außerhalb des Projekts benötigt. access enthält den Zugriffstoken ohne Präfix. Das bestehende öffentliche Konto-Setup im Build muss auf das Projekt mit den Raum- und Profilschnittstellen zeigen.
+
+Für den HLS-Test mit echtem Raumdienst genügt ein einzelner isolierter KinoTix-Emulator. Die zweite Kennung beobachtet den Raum über den Dienst. Sie spielt kein eigenes Video ab. Nur die beiden Testkonten verwenden. Der Rechner überträgt die Raumaktionen per HTTPS und hält die Anmeldedaten außerhalb der TV-App. Nach dem Test werden die temporären Dateien im Emulator entfernt und die beiden Teilnehmer verlassen den Raum.
+
+    PYTHONDONTWRITEBYTECODE=1 python3 firetv/tests/buffer.py emulator-5574 "$QA_A" "$QA_B"
+
+Falls der verwendeten Python-Installation die Stammzertifikate fehlen, kann auf dem Mac mit vorhandenem Systemzertifikatsspeicher dem Befehl SSL_CERT_FILE=/etc/ssl/cert.pem vorangestellt werden. Die HTTPS-Zertifikatsprüfung bleibt aktiv.
+
+Die drei lokalen Fälle verwenden eine kontrollierte Antwort des Raumdienstes. Bei den HLS-Prüfungen spielt der Android-Player ein synthetisches Video ab. Der Adapter im Prüfprogramm hält nach zwölf Sekunden Videomaterial die nächsten Segmente der ersten Quelle zurück. Während der Meldung an den Raum bleibt die Bestätigung über 1,6 Sekunden aus. Der Test misst die Position vor und nach der Freigabe und prüft auf unerwünschte Positionssprünge und übernommene Puffermeldungen. Ab Android 10 lässt sich auch der weiter aktive 25-Sekunden-Timer direkt prüfen.
+
+Die Wechseltests öffnen den regulären Auswahldialog und bedienen ihn mit den Richtungstasten und OK. Die blockierte HLS-Quelle bleibt bis zum Abschluss der Prüfung gesperrt. Beim Vergleich mit der instrumentierten 0.2.2 dasselbe Prüfprogramm verwenden. Die Fälle room-buffer-switch und room-buffer-hls sollen auf der alten Version die Fehler nachweisen und nach dem Upgrade auf die instrumentierte 0.2.3 erfolgreich sein.
+
+Die übrigen Prüfungen des Kontodienstes benötigen zwei Emulatoren.
 
     export PYTHONDONTWRITEBYTECODE=1
     python3 firetv/tests/profile.py emulator-5574 emulator-5576 "$QA_A"

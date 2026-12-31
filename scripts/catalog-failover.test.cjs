@@ -141,3 +141,22 @@ test('a stronger original reference disambiguates previously cached titles and s
   online=false
   assert.equal((await router.detail(primary.url,wanted)).playbackCatalogId,'drei')
 })
+
+test('conflicting details keep local playback but cannot be used for automatic fallback or guessing a new title',async()=>{
+  const wanted={...primary,isSeries:false,title:'Shrek 2',year:2004}
+  const different={...wanted,title:'Harry Potter und der Gefangene von Askaban',imdb:'tt0304141'}
+  const {catalog,calls}=setup([{...different,url:secondary.url}])
+  const read=catalog.detail
+  const play=catalog.playback
+  catalog.detail=async url=>url===primary.url?different:read(url)
+  catalog.playback=async(url,...args)=>url===primary.url?{title:different,episode:{...primary.episodes[0],sources:[video]}}:play(url,...args)
+  const router=openCatalogFailover(catalog)
+  assert((await router.detail(wanted.url,wanted)).identityConflict)
+  const local=await router.playback(wanted.url,1,1,wanted)
+  assert(local.title.identityConflict)
+  assert.deepEqual(local.episode.sources,[video])
+  await assert.rejects(router.playback(wanted.url,1,1,{...wanted,identityConflict:true},{excludeCatalogIds:new Set(['eins'])}))
+  assert.equal(calls.filter(([op])=>op==='search').length,0)
+  const alias={...different,title:'Harry Potter and the Prisoner of Azkaban'}
+  assert(!(await router.detail(wanted.url,alias)).identityConflict)
+})

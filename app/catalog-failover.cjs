@@ -1,4 +1,5 @@
 const {decodeTitle, episodeID, https} = require('./catalog-format.cjs')
+const {disagree,uncertain}=require('./discovery.cjs')
 
 const yearSuffix = /\s*(?:\(((?:18|19|20)\d{2})\)|\[((?:18|19|20)\d{2})\]|\s[-–—]\s*((?:18|19|20)\d{2}))\s*$/u
 const normalize = text => text.normalize('NFKC').toLocaleLowerCase('de')
@@ -64,7 +65,7 @@ function openCatalogFailover(catalog, knownTitle=()=>null) {
   const active = source => catalog.list().some(item=>item.id===source.id && item.origin===source.origin)
 
   function remember(url,source,row) {
-    if (row?.url!==url || !identity(row)) return
+    if (row?.url!==url || !identity(row) || row.identityConflict) return
     remembered.delete(url)
     if (remembered.size>=200) remembered.delete(remembered.keys().next().value)
     remembered.set(url,{origin:source.origin,row:{url,title:row.title,year:row.year,imdb:row.imdb,isSeries:row.isSeries}})
@@ -89,7 +90,7 @@ function openCatalogFailover(catalog, knownTitle=()=>null) {
       if (!active(source)) return null
       try {
         const title=await catalog.detail(url)
-        if (title?.url===url && sameTitle(wanted,identity(title))) matches.push(title)
+        if (title?.url===url && !title.identityConflict && sameTitle(wanted,identity(title))) matches.push(title)
       } catch { unresolved=true }
     }
     if (matches.length!==1) return null
@@ -111,6 +112,7 @@ function openCatalogFailover(catalog, knownTitle=()=>null) {
     const hasEpisode=title=>Array.isArray(title?.episodes) && (coordinateHint ?
       title.episodes.filter(matchesEpisode).length===1 : title.episodes.some(coordinates))
     let metadata, failure=unavailable()
+    const matchesHint=title=>hint?.url!==url || !disagree(hint,title)
 
     if (!excluded.has(first.id)) {
       try {
@@ -120,6 +122,7 @@ function openCatalogFailover(catalog, knownTitle=()=>null) {
           const sources=usableSources(result?.episode?.sources)
           if (metadata!==result?.title || !sources.length || !matchesEpisode(result.episode)) throw unavailable()
           if (!active(first)) throw unavailable()
+          if(!matchesHint(result.title)) return {...result,title:uncertain(result.title)}
           remember(url,first,result.title)
           return {...result,episode:{...result.episode,sources}}
         }
@@ -127,13 +130,17 @@ function openCatalogFailover(catalog, knownTitle=()=>null) {
         if (title?.url===url && identity(title)) metadata=title
         if (metadata!==title || !hasEpisode(title)) throw unavailable()
         if (!active(first)) throw unavailable()
+        if(!matchesHint(title)) return uncertain(title)
         remember(url,first,title)
         return title
       } catch (error) { failure=error }
     }
 
     const previous=remembered.get(url)
-    metadata=originalMetadata(url,[metadata,previous?.origin===first.origin && previous.row,knownTitle(url),hint])
+    const originals=[metadata,previous?.origin===first.origin && previous.row,knownTitle(url),hint]
+      .filter(row=>row && row.url===url)
+    if(originals.some((row,i)=>row.identityConflict || originals.slice(i+1).some(other=>disagree(row,other)))) throw failure
+    metadata=originalMetadata(url,originals)
     const wanted=identity(metadata)
     if (!wanted || typeof wanted.isSeries!=='boolean' || !active(first)) throw failure
     const seen=new Set(providers.filter(row=>row.id===first.id || excluded.has(row.id)).map(row=>row.origin))
@@ -151,7 +158,7 @@ function openCatalogFailover(catalog, knownTitle=()=>null) {
         }
         const result=await catalog.playback(title.url,requested.season,requested.episode)
         const sources=usableSources(result?.episode?.sources)
-        if (result?.title?.url!==title.url || !sameTitle(wanted,identity(result.title)) ||
+        if (result?.title?.url!==title.url || result.title.identityConflict || !sameTitle(wanted,identity(result.title)) ||
             !matchesEpisode(result.episode) || !sources.length || !active(source) || !active(first)) continue
         remember(url,first,metadata)
         return {title:originalTitle(source,title,metadata),episode:{...result.episode,

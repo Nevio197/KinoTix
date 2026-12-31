@@ -15,7 +15,9 @@ assert(['seed','upgrade','pair'].includes(mode))
 const resources=windows?path.join(process.env.LOCALAPPDATA,'Programs','KinoTix','resources'):process.env.KT_RESOURCES
 const asar=path.join(resources,'app.asar')
 const version=JSON.parse(extractFile(asar,'package.json')).version
-assert.equal(version,mode==='seed'?'0.4.11':require('../app/package.json').version)
+const previous=process.env.QA_PREVIOUS || '0.4.11'
+assert(['0.4.11','0.5.0'].includes(previous))
+assert.equal(version,mode==='seed'?previous:require('../app/package.json').version)
 const live=mode==='pair'
 const env={...process.env,QA_VIDEO:path.join(resources,'assets','startup-intro.mp4'),KT_PACKAGE:asar,
   QA_RESULT:path.join(dir,live?'windows.json':mode+'.txt')}
@@ -43,7 +45,7 @@ async function run(){
   const profile=path.join(dir,live?'kt-pair-win':'legacy')
   console.log('Checking',process.platform,version,mode)
   execFileSync(exe,['--user-data-dir='+profile,'--mute-audio','--disable-gpu',
-    path.join(__dirname,script+'.electron.cjs')],{cwd:root,env,stdio:'inherit',timeout:160000})
+    path.join(__dirname,script+'.electron.cjs')],{cwd:root,env,stdio:'inherit',timeout:live?850000:160000})
   const output=fs.readFileSync(env.QA_RESULT,'utf8')
   if (live) assert(JSON.parse(output).samples.length>=100)
   else assert.equal(output,'OK '+process.platform+' '+electronVersion)

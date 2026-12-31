@@ -18,7 +18,13 @@
   }
   const pick = (root,selector) => selector ? root.querySelector(selector) : null
   const find = (root,selector) => selector ? [...root.querySelectorAll(selector)] : []
-  const year = name => Number(name.match(/\b(?:19|20)\d{2}\b(?=[)\s]*$)/)?.[0]) || null
+  const year = name => {
+    // Keep numbers in film names such as 1917 or Blade Runner 2049.
+    const marked=name.match(/[([]((?:18|19|20)\d{2})[)\]]\s*$/)
+    if(marked) return Number(marked[1])
+    const suffix=Number(name.match(/\S\s+((?:19|20)\d{2})\s*$/)?.[1])
+    return suffix && suffix<=new Date().getFullYear()+1 ? suffix : null
+  }
   const normalizeTitle = value => (value || '').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase()
   const listingPoster = (node,title,address) => {
     const card = node.closest('article,.short') || node

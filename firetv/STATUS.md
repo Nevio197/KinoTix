@@ -6,7 +6,17 @@ Die Android-App trägt weiterhin die ID de.kinotix.firetv. Die Versionsnummer st
 
 Das signierte Paket KinoTix-0.2.0-FireTV.apk umfasst 21.325.004 Byte. Seine SHA-256-Prüfsumme ist 4cda2cef37e41c09767f05cd008b4970e762a4238cc24d6552007eff1cf04bf8. Die APK-Signaturen v2 und v3 stimmen beim Zertifikat mit der von GitHub bezogenen 0.1.7 überein. Zertifikat SHA-256 a13dfdab9821d663becaf2de9b68dbfce39d735a3d801311ff2b93d1c6d7520a.
 
-Das direkte Update einer vorhandenen 0.1.7 auf das signierte Paket lief in Android TV 12 erfolgreich. Das zweite lokal angelegte Profil blieb aktiv. Nach dem Wechsel zum ersten Profil waren der Testfilm in der Merkliste und der Stand von zwei der fünf Sekunden erhalten. Die Startanimation ließ sich überspringen. Das Release enthält die drei abgestimmten Datendateien und keinen Testzugang. Die Veröffentlichung mit dem Vorab-Tag firetv-v0.2.0 und der Abruf durch den eingebauten GitHub-Updater sind vom direkten Upgrade getrennt zu bestätigen.
+Das direkte Update einer vorhandenen 0.1.7 auf das signierte Paket lief in Android TV 12 erfolgreich. Das zweite lokal angelegte Profil blieb aktiv. Nach dem Wechsel zum ersten Profil waren der Testfilm in der Merkliste und der Stand von zwei der fünf Sekunden erhalten. Die Startanimation ließ sich überspringen. Das Release enthält die drei abgestimmten Datendateien und keinen Testzugang.
+
+## Veröffentlichtes Update vom 31. Dezember 2026
+
+Die [GitHub-Vorabversion firetv-v0.2.0](https://github.com/Nevio197/KinoTix/releases/tag/firetv-v0.2.0) ist mit der [signierten APK](https://github.com/Nevio197/KinoTix/releases/download/firetv-v0.2.0/KinoTix-0.2.0-FireTV.apk) veröffentlicht. Das öffentliche GitHub-Verzeichnis enthielt die richtige Version, Dateigröße und SHA-256-Prüfsumme. Ein separater Download war bytegleich mit dem lokal gebauten Paket und bestätigte beide Signaturen.
+
+Der eingebaute Updater lief auf einer zweiten, getrennten Installation von 0.1.7 im Android-TV-12-Emulator. Die installierte Ausgangsdatei entsprach dem veröffentlichten Paket von 0.1.7 mit SHA-256 73356c1484aabd411ee0d53ad4fb5afba32e48ceccbb916ad7211fdf8b3d02b0. Beim ersten Start unmittelbar nach dem Hochfahren meldete die App einen fehlgeschlagenen GitHub-Abruf. Über **Einstellungen → Jetzt prüfen** fand sie anschließend 0.2.0, lud das Update und prüfte es selbst.
+
+Mit dem Steuerkreuz wurden **Update installieren**, die einmalig erforderliche Freigabe von KinoTix als Installationsquelle im Testemulator und die Bestätigung im Android-Installer ausgeführt. Nach **Öffnen** lagen der Testfilm in der Merkliste und der Fortschritt von zwei der fünf Sekunden weiterhin vor. Android bestätigte Version 0.2.0, Code 2000, den System-Paketinstaller und dieselbe Erstinstallationszeit. Die installierte APK hatte die oben dokumentierte SHA-256-Prüfsumme. Beim nächsten Start meldete die App **KinoTix ist aktuell**. Die Freigabe als Installationsquelle wurde im Emulator anschließend auf den Ausgangszustand zurückgesetzt.
+
+Eine weitere, frisch eingerichtete 0.1.7 startete erst nach der erfolgreichen Netzwerkprüfung von Android. Die App lud 0.2.0 beim Start automatisch herunter und zeigte ohne manuelle Updatesuche **Version 0.2.0 ist bereit zur Installation**. Auch hier führte die Bestätigung im Systeminstaller zu Version 0.2.0 mit identischer Prüfsumme. Der überspringbare Startfilm wurde angezeigt. Beide eingebauten Updateprüfungen liefen direkt über GitHub ohne den DNS-Hilfsdienst der Raumtests.
 
 ## Funktionen und Prüfungen
 

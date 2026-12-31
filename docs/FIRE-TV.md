@@ -65,6 +65,9 @@ Amazon beschreibt die ADB-Erstinstallation für Entwickler. Distribution über d
 - Auf einem Fire TV Stick Lite mit Fire OS 7.7.1.7 lud und prüfte 0.1.2 die signierte 0.1.3 bei einem echten App-Start. Die Geräteseite zeigte **Update installieren** an.
 - Im Emulator liefen die Fernbedienungsaktionen, Spulen und Fortsetzen nach Neustart. Mit einem HTTPS-WebM-Clip wurde das Videobild verifiziert. Im früheren Test startete eine einzelne H.264-Datei nicht. Mit 0.2.0 liefen die synthetischen H.264/AAC-Videos samt Tonspuren und Untertiteln.
 - Das direkte signierte Upgrade von 0.1.7 auf 0.2.0 erhielt im Android-TV-12-Emulator beide Gastprofile, die Profilwahl, die Merkliste und die gespeicherte Abspielposition.
+- Über den eingebauten GitHub-Updater von 0.1.7 lud der Emulator die [veröffentlichte 0.2.0](https://github.com/Nevio197/KinoTix/releases/tag/firetv-v0.2.0). Nach Installation über die TV-Fernbedienung blieben Merkliste und Fortschritt erhalten. Das installierte Paket hatte dieselbe SHA-256-Prüfsumme wie der GitHub-Download. Ein zweiter Test mit frischer 0.1.7 bestätigte den automatischen Download beim Start und das anschließende Update über den Systeminstaller.
+
+Wenn GitHub beim App-Start vorübergehend unerreichbar ist, wähle unter **Einstellungen → Software-Updates** die Schaltfläche **Jetzt prüfen**. Sobald die Prüfung des Downloads abgeschlossen ist, wähle **Update installieren**. Im Testemulator musste KinoTix zunächst als Installationsquelle zugelassen werden. Anschließend führte ein erneutes **Update installieren** zur Systembestätigung.
 
 ## Umfang dieser Ausgabe
 

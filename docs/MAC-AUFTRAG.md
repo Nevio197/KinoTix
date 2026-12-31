@@ -1,5 +1,14 @@
 # Aufgabe für das MacBook
 
+## 31. Dezember 2026 · Windows und macOS 0.4.11
+
+[Windows-Installer und Update-Dateien](https://github.com/Nevio197/KinoTix/releases/tag/v0.4.11) · [Windows-Build mit Testprotokoll](https://github.com/Nevio197/KinoTix/actions/runs/52994032859) · [Mac-Ausgabe vom 22. Dezember](https://github.com/Nevio197/KinoTix/releases/tag/mac-v0.4.11)
+
+- **Windows x64** – 45 Node-Tests und der Electron-Netzwerktest bestanden. Der Build prüfte das gepackte Programm aus `win-unpacked` mit Electron 45.3.2. Die EXE enthält den erwarteten x64-Player, das Intro und die Kontokonfiguration. Das Update-Manifest ist signiert. Für den Installer ist kein Authenticode-Zertifikat hinterlegt.
+- **macOS** – 64 Node-Tests und der Electron-Netzwerktest bestanden. Der gemeinsame Programmstand wurde auf Apple Silicon mit einer separaten Test-App und einem leeren Profil geprüft. Die veröffentlichte Mac-Ausgabe bleibt unverändert.
+- **Beide Systeme** – Ein lokaler Testkatalog lieferte ein Video in einer Film- und einer Serienansicht. Geprüft wurden das Startintro, die Qualitätsauswahl, sechs Fensterbreiten, Pause, Fortsetzen per HTTP-Teilabruf, Warteschlange und Vorschaubilder. Nach einem Neustart ohne Katalog und Testserver liefen die lokale Wiedergabe, das Fortsetzen an der gespeicherten Position, die nächste Folge und das Entfernen der Downloads.
+- **Update von Windows 0.4.10** – Der Updater und der öffentliche Schlüssel aus dem bisherigen Installer wurden in einem isolierten Test auf dem Mac verwendet. Der Updater hat die Signatur akzeptiert, den öffentlichen Installer vollständig geladen, Größe und SHA-256 geprüft und die Installation als bereit gemeldet. Die Installation auf einem Windows-PC sowie ein Live-Abgleich zwischen zwei Geräten stehen aus.
+
 ## 22. Dezember 2026 · Mac-Vollversion 0.4.11
 
 - **Gebaut und installiert** – Das Universal-Paket mit der Kennung `de.kinotix.desktop` läuft auf diesem Apple-Silicon-Mac unter `/Applications/KinoTix.app`. Die Versionsanzeige und der Reiter Downloads wurden dort geprüft. Die 41 Programmdateien entsprechen dem Quellstand. Update- und Kontokonfiguration stimmen mit der Vorgängerversion überein. Die vorherige Version wurde lokal gesichert.

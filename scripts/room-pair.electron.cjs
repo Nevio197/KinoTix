@@ -23,6 +23,7 @@ app.dock?.hide()
 const media=require(path.join(root,'media.cjs')).openMedia(folder)
 const short=process.env.QA_SHORT==='1'
 const series=auth.scenario==='series'
+const multi=auth.scenario==='multi'
 const replay=series && auth.replay===true
 let titleRecord, writes=0, offlineStats=false, withheld=0, sentStats=0
 // The same test account can subsequently read the handoff on a third,
@@ -32,7 +33,12 @@ const title='KinoTix Netzwerktest'
 let release,waiting=false,reported=0
 const gate=new Promise(resolve=>{release=resolve})
 const drive=path.join(folder,'removable.mp4')
-if(series) {
+if(multi) {
+  // Every client uses its own synthetic video. This known record exercises
+  // identity lookup across five different local catalogs, not actual media.
+  fs.copyFileSync(path.join(__dirname,'clock-24.mp4'),drive,fs.constants.COPYFILE_EXCL)
+  titleRecord=media.addFile(drive,{imdb:'tt0304141',year:2004,title:'Harry Potter und der Gefangene von Askaban'})
+} else if(series) {
   assert(/^[a-zA-Z0-9]{6}$/.test(auth.round))
   const list=path.join(folder,'input.json')
   fs.writeFileSync(list,'{}',{flag:'wx'})
@@ -180,6 +186,9 @@ async function test(){
   await ui("document.querySelector('#startup-intro button')?.click();status(m=>{if(m.type==='community')window.testDelta=m.delta});true")
   await until(()=>ui("request('experience').then(r=>r.linked)"),'account')
   await pause(350)
+  if(multi)return await require('./room-group.cjs')({
+    auth,short,host,ui,video,until,room,record,persist,samples,writes:()=>writes,finish:()=>{finished=true}
+  })
   if(series)return await require('./room-episodes.cjs')({
     folder,app,auth,win,short,host,replay,ui,view,video,until,room,record,persist,samples,seriesName,titleRecord,
     drop:x=>{drop=x}, statsDown:x=>{offlineStats=x}, counts:()=>({writes,withheld,sentStats}),

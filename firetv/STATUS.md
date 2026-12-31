@@ -1,5 +1,13 @@
 # KinoTix für Fire TV 0.2.2
 
+## Öffentliches Update auf 0.2.2 vom 31. Dezember 2026
+
+Die [GitHub-Vorabversion firetv-v0.2.2](https://github.com/Nevio197/KinoTix/releases/tag/firetv-v0.2.2) enthält die [signierte Android-APK für Fire TV](https://github.com/Nevio197/KinoTix/releases/download/firetv-v0.2.2/KinoTix-0.2.2-FireTV.apk). Der unabhängige Download stimmte bytegenau mit dem lokal gebauten Paket überein. Beide APK-Signaturen wurden bestätigt. Der öffentliche GitHub-Abruf mit den Kopfzeilen der TV-App lieferte 0.2.2 als höchste geeignete Version mit korrektem Dateinamen, Downloadziel, Dateigröße und SHA-256.
+
+Der isolierte Android-TV-12-Emulator startete mit der veröffentlichten Version 0.2.1 und deren bestätigter Prüfsumme. Ohne manuelle Updatesuche erschien unter **Einstellungen → Software-Updates** die Meldung „Version 0.2.2 ist bereit zur Installation.“ Auf diesem Klon war KinoTix bereits als Installationsquelle zugelassen. Die Freigabe blieb unverändert. Mit dem Steuerkreuz wurden **Update installieren**, die Systemabfrage **Update** und anschließend **Open** bestätigt.
+
+Android meldete anschließend Version 0.2.2, Code 2002 und den Systeminstaller. Die installierte APK hatte exakt die unten dokumentierte SHA-256-Prüfsumme. Die Erstinstallationszeit blieb gleich, die Bildschirmaufnahmen der Startseite und der Profilliste waren jeweils bytegleich. Das aktive Hauptprofil, das Reiseprofil, die Merkliste und der Testspielstand von zwei der fünf Sekunden waren erhalten. Die App meldete „Version 0.2.2 · KinoTix ist aktuell.“ Der Emulator wurde danach beendet.
+
 ## HTML-Kataloge und Suchindex vom 31. Dezember 2026
 
 Das neutrale Paket KinoTix-0.2.2-FireTV.apk hat die App-ID de.kinotix.firetv, Versionscode 2002 und 21.329.100 Byte. SHA-256 fc74f4eb4ae2ec2b501f986512d0a1af10f2ba6e31a18fceaede6a9ac5b133f0. Die Signaturen v2 und v3 verwenden dasselbe Zertifikat wie 0.1.7, 0.2.0 und 0.2.1. Der Programmcode und die Ressourcen stimmten bytegleich mit der instrumentierten App überein. Das Release enthält weder den separaten Testadapter noch das Prüfprogramm.

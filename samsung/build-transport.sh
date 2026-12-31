@@ -35,6 +35,7 @@ esac
 "$python" "$root/patch-worker.py" "$staging/tizen-fetch.js"
 test -s "$staging/tizen-fetch.wasm"
 test -s "$staging/tizen-fetch.data"
+"$python" "$root/transport_paths.py" "$staging"
 mkdir -p "$root/build/transport"
 for asset in tizen-fetch.js tizen-fetch.wasm tizen-fetch.data; do
   mv "$staging/$asset" "$root/build/transport/$asset"

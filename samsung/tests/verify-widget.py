@@ -12,6 +12,7 @@ from hashlib import sha256, sha512
 import json
 from pathlib import Path
 import re
+import sys
 from urllib.parse import unquote
 from zipfile import ZipFile
 
@@ -19,6 +20,9 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding
 from lxml import etree as xml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from transport_paths import WORKER, WASM, neutral_wasm, relative_worker, validate
 
 
 NS = '{http://www.w3.org/2000/09/xmldsig#}'
@@ -103,9 +107,13 @@ def verify(previous, signed, unsigned):
         check(update[2] == baseline[2], 'Signing identity changed')
         check(update[3] == candidate[3], 'Unsigned and signed builds have different file sets')
         check(all(new.read(p) == public.read(p) for p in update[3]), 'Package payloads differ')
-        for path in ['startup-intro.mp4', 'supabase.json', 'tizen-fetch.wasm', 'tizen-fetch.data']:
+        validate({path: public.read(path) for path in candidate[3]})
+        check(new.read(WORKER) == relative_worker(old.read(WORKER)), 'Trusted worker logic changed')
+        check(new.read(WASM) == neutral_wasm(old.read(WASM)), 'Trusted WASM changed beyond SDK paths')
+        for path in ['startup-intro.mp4', 'supabase.json', 'tizen-fetch.data']:
             check(new.read(path) == old.read(path), 'Previous trusted asset changed')
-        print('PASS Same IDs, public account project, intro, WASM and both certificate chains')
+        print('PASS Same IDs, public account project, intro, CA bundle and both certificate chains')
+        print('PASS No local paths, WebAssembly.validate and only SDK directories changed in the worker')
         print('PASS XML signatures, certificate dates, hashes, CRC and', len(update[3]), 'identical payload files')
         print('PASS', '.'.join(map(str, baseline[0])), '->', '.'.join(map(str, update[0])))
         for package in [unsigned, signed]:

@@ -14,6 +14,10 @@ GET folgt höchstens fünf Weiterleitungen innerhalb der übergebenen Hostliste.
 
 `build-transport.sh` verwendet das Samsung Emscripten SDK und eine CA-Datei außerhalb des Repositories. `EMCC`, `EM_CONFIG`, `EM_CACHE`, `EM_PORTS` und `PYTHON` wählen die vorhandene lokale Toolchain. Die generierten Dateien stehen unter `build/transport`. `package-widget.py` nimmt diese Dateien, die explizit gelisteten Widget-Dateien und die Lizenztexte in das WGT auf.
 
+Das ältere Fastcomp-SDK speichert lokale Pfade im Bezeichner des CA-Datenpakets sowie in Dateinamen für Diagnosemeldungen von OpenSSL und curl. `transport_paths.py` setzt den Paketbezeichner und die beiden zugehörigen Abhängigkeitsnamen auf `tizen-fetch.data`. Im Datenabschnitt des WebAssembly-Moduls ersetzt es ausschließlich die erkannten SDK-Verzeichnispräfixe. Alle Dateinamen, Zeichenkettenlängen, Speicheradressen, Abschnittsgrenzen und ausführbaren Bytes bleiben erhalten. Das Skript verarbeitet auch eine bereits kompilierte Version im Verzeichnis `samsung/build/transport`.
+
+Der Build lässt Node.js die Binärdatei mit `WebAssembly.validate` prüfen. Der Paketbau wiederholt die Prüfung und durchsucht sämtliche Nutzdateien nach lokalen Pfaden. Bei unbekannten Formaten oder erkannten Pfaden bricht er ab. Den bereits signierten Stand prüft `tests/verify-widget.py` gegen die vorherige vertrauenswürdige Version. Bei Änderungen des SDK oder des Netzwerkcodes muss dieser Vergleich nach einer eigenen Prüfung der neuen Referenz angepasst werden.
+
 Die öffentliche Supabase-Konfiguration wird aus `app/supabase.json` übernommen. `KINOTIX_SAMSUNG_ACCOUNT_CONFIG` kann eine andere Datei angeben. Im Paket stehen ausschließlich Projektadresse und Publishable Key. Ohne diese Datei wird `{}` für den Gastmodus erzeugt.
 
 KinoTix Together reserviert einen weiteren Worker für authentifizierte POST-Anfragen an `/rest/v1/rpc/kinotix_room` mit Weiterleitungsverbot. So wartet der Raumzustand unabhängig von Bildern, der Katalogsuche und dem Profilabgleich. Dieser Worker beendet sich wie die Player-Worker nach 30 Sekunden Leerlauf.

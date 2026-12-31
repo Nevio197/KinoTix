@@ -22,6 +22,14 @@ node --test --test-name-pattern=stalledManual samsung/tests/player-regression.te
 
 `account.test.cjs` lädt zusätzlich die unveränderten Konten- und Transportmodule des Widgets. Ein nachgebildeter Tizen-Schlüsselspeicher und Worker prüfen, ob der Raumdienst bei blockiertem Profilabgleich weiterläuft, die Sitzung einmal erneuert wird, eine Weiterleitung scheitert und verspätete Antworten nach der Abmeldung verworfen werden.
 
+`transport-worker.test.cjs` lädt die echte Worker-Datei, die CA-Daten und das WebAssembly-Modul. Chromium startet den Worker und übergibt eine unzulässige HTTP-Adresse und eine unvollständige HTTPS-Adresse. Die eingebundene curl-Bibliothek muss beide vor dem Netzwerkzugriff ablehnen und über die Binär- und Textschnittstellen antworten. Ohne `WIDGET_DIR` lädt der Test das kompilierte Verzeichnis `samsung/build/transport` oder wird bei fehlendem Build übersprungen. Für einen Release-Lauf ist `WIDGET_DIR` zu setzen. Die nativen Samsung-Sockets erfordern ein zugelassenes Gerät.
+
+Die folgenden Tests prüfen mit synthetischen Modulen die Pfadbereinigung, die Ablehnung unbekannter Pfade und beschädigter WebAssembly-Dateien.
+
+```sh
+python3 samsung/tests/test_transport_paths.py
+```
+
 Für eine Prüfung der gepackten Version die eigenen vertrauenswürdigen WGT-Dateien jeweils in einen leeren Ordner entpacken. `WIDGET_DIR` und `KT_PRIOR_WIDGET_DIR` benötigen absolute Pfade. Der zusätzliche Upgradetest lädt zunächst die bisherige App, richtet zwei Profile mit Merklisten und einem Wiedergabestand ein und ersetzt anschließend nur die Widget-Dateien im selben Browserspeicher.
 
 ```sh

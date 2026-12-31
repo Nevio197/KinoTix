@@ -59,7 +59,7 @@ Nach einer Weiterleitung lädt KinoTix relative Cover- und Playerlinks von der Z
 
 Für den Netzwerk-Worker wird das Samsung Emscripten SDK 1.39.4.7 mit aktivierter Fastcomp-Toolchain verwendet. Seine Intel-Werkzeuge benötigen auf Apple Silicon Rosetta. Python 3.9 bis 3.11, Tizen Studio mit TV-Erweiterung und Samsung Certificate Extension werden ebenfalls benötigt. Das SDK und eine aktuelle CA-Datei liegen außerhalb des Repositories. Die Lizenztexte der eingebundenen Laufzeitkomponenten stehen unter `licenses/`. [Samsung WebAssembly SDK](https://developer.samsung.com/smarttv/develop/extension-libraries/webassembly/download.html) · [CA-Datei von curl](https://curl.se/docs/caextract.html)
 
-Die SDK-Konfiguration sowie `EM_CACHE` und `EM_PORTS` müssen zur aktivierten Samsung-Toolchain gehören. `samsung-sdk-cxx17.patch` wird einmalig auf das unveränderte SDK angewendet. Die folgenden Befehle werden im Repository-Root ausgeführt.
+Die SDK-Konfiguration sowie `EM_CACHE` und `EM_PORTS` müssen zur aktivierten Samsung-Toolchain gehören. `samsung-sdk-cxx17.patch` wird einmalig auf das unveränderte SDK angewendet. Für die WebAssembly-Prüfung beim Kompilieren und Verpacken muss Node.js als `node` verfügbar sein. Die folgenden Befehle werden im Repository-Root ausgeführt.
 
 ```sh
 sdk='/Pfad/zum/Samsung-SDK/emsdk'

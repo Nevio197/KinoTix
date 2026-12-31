@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
+from transport_paths import validate
+
 
 ROOT = Path(__file__).resolve().parent
 WIDGET_FILES = ('config.xml', 'index.html', 'style.css', 'app.js', 'icon.png',
@@ -66,6 +68,7 @@ def package(output, profile, tizen):
     files['supabase.json'] = account_configuration()
     if not all(files.values()):
         raise ValueError('A widget or transport file is empty.')
+    validate(files)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent, prefix='.kinotix-tizen-') as temporary:

@@ -50,6 +50,18 @@ Die Tabelle enthält die Veröffentlichungen der fünf Kanäle. Für jeden Eintr
 |---|---:|---|
 | [KinoTix-0.4.3-Samsung-unsigned.wgt](https://github.com/Nevio197/KinoTix/releases/download/samsung-v0.4.3/KinoTix-0.4.3-Samsung-unsigned.wgt) | 22.738.661 | `b9e64ceb3245c1c044a7bcdbdfc483424603d90ba66a8ff38a30088db4c060d2` |
 
+## Gemeinsame Filmdaten und Suche
+
+Die Programme im Windows-Installer, im per Mac-Updater installierten ZIP, in beiden iPhone-Paketen, in der Fire-TV-APK und im Tizen-WGT enthalten identische Filmdaten, Modellvektoren und Lizenzhinweise. Verglichen wurden die Dateien aus den Paketen mit dem markierten Desktop-Quellstand. Für diesen Vergleich sind Windows-Zeilenumbrüche vereinheitlicht. Die Paketprüfsummen darüber stammen aus den unveränderten Downloads.
+
+| Datei | Umfang | SHA-256 nach Vereinheitlichung der Zeilenumbrüche |
+|---|---|---|
+| [film-data.json](../../app/film-data.json) | 171 verschiedene IMDb-Kennungen, 109 Teile von 28 Hauptreihen | `80d9e25e5f82445c02ef41da3d13f3cae4415a6abf6a994e96ff758a491c1b74` |
+| [film-model.json](../../app/film-model.json) | 947 Vektoren mit je 64 Dimensionen | `9ead4ce26b753e252a7967470ccb04e57a3404adcb3bb0b5cbc16339185902a7` |
+| [FILM-NOTICES.txt](../../app/FILM-NOTICES.txt) | Modell, Lizenz und Herkunft der Metadaten | `f3cf56ad367d2720495237c297f4144176654cf26bc9426e40f246221b341d56` |
+
+Die Titel müssen im jeweils eigenen Katalog vorhanden sein. Weder Trailerdateien noch Filme aus diesen Reihen sind Teil der Metadaten.
+
 ## Installation
 
 - **Windows x64** verwendet den regulären GitHub-Kanal. Die EXE hat keine Authenticode-Signatur.

@@ -1,5 +1,5 @@
 // Opt-in live interoperability test. Run in two separate networks, each with a
-// short-lived account and its own copy of a numbered H.264 file. No refresh tokens
+// short-lived account and its own copy of a numbered H.264 video (MP4 and HLS). No refresh tokens
 // or privileged keys. Only timing and playback measurements leave the runner.
 const {app,webContents}=require('electron')
 const {setTimeout:pause}=require('node:timers/promises')
@@ -19,8 +19,49 @@ app.setPath('userData',folder)
 app.setPath('sessionData',folder)
 app.dock?.hide()
 const media=require(path.join(root,'media.cjs')).openMedia(folder)
-const item=media.addFile(path.join(__dirname,'clock-24.mp4'),{title:'KinoTix Netzwerktest'})
 const short=process.env.QA_SHORT==='1'
+const title='KinoTix Netzwerktest'
+let release,waiting=false,reported=0,stopped=0
+const gate=new Promise(resolve=>{release=resolve})
+if (host) {
+  media.addFile(path.join(__dirname,'clock-24.mp4'),{title})
+} else {
+  const list=path.join(folder,'input.json')
+  fs.writeFileSync(list,'{}',{flag:'wx'})
+  media.addList(list,{id:'clock',title,sources:[{name:'Testrunde',variants:[{url:'https://demo.invalid/clock.m3u8',height:0}]}]})
+  // HLS.js fetches real MPEG-TS segments. The guest supplies its own
+  // local bytes via the player transport and withholds the fifth segment.
+  // Keep the entire fixture in one file and split it by playlist offsets.
+  const chunks=new Map()
+  const transport=fs.readFileSync(path.join(__dirname,'clock-hls.mpegts'))
+  const template=fs.readFileSync(path.join(__dirname,'clock-hls.m3u8'),'utf8').replaceAll('\r\n','\n')
+  const manifest=template.replace(/#EXT-X-BYTERANGE:(\d+)@(\d+)\nclock-hls[.]mpegts/g,(_,length,offset)=>{
+    const segment='clock'+chunks.size+'.ts'
+    const bytes=transport.subarray(+offset,(+offset)+(+length))
+    assert.equal(bytes.length,+length)
+    chunks.set(segment,bytes)
+    return segment
+  })
+  assert.equal(chunks.size,330)
+  chunks.set('clock.m3u8',Buffer.from(manifest))
+  app.whenReady().then(()=>{
+    const service=require('electron').session.fromPartition('kino-public-player')
+    service.protocol.handle('https',async req=>{
+      const u=new URL(req.url)
+      assert.equal(u.hostname,'demo.invalid')
+      const name=path.basename(u.pathname)
+      if(!/^clock(?:[0-9]+[.]ts|[.]m3u8)$/.test(name))return new Response(null,{status:404})
+      const data=chunks.get(name)
+      if(!data)return new Response(null,{status:404})
+      const type=name.endsWith('ts')?'video/mp2t':'application/vnd.apple.mpegurl'
+      if(/^clock[0-9]+[.]ts$/.test(name) && +name.slice(5,-3)>=4){
+        waiting=true
+        await gate
+      }
+      return new Response(data,{status:200,headers:{'Content-Type':type,'Access-Control-Allow-Origin':'*','Cache-Control':'no-store','Content-Length':String(data.length)}})
+    })
+  })
+}
 let extended=false
 const account=require(path.join(root,'account-sync.cjs')),real=account.createAccountSync
 const samples=[]
@@ -33,6 +74,11 @@ account.createAccountSync=options=>{
     safeStorage:{isAsyncEncryptionAvailable:async()=>true,encryptStringAsync:async()=>Buffer.alloc(0)},
     fetcher:async(url,params)=>{
       if(url.endsWith('/auth/v1/token?grant_type=pkce')) return Response.json({access_token:auth.access,refresh_token:'',expires_in:1600})
+      if(url.includes('kinotix_room')){
+        assert(!params.body.includes('demo.invalid') && !params.body.includes('clock-24') && !params.body.includes('Testrunde'))
+        const msg=JSON.parse(params.body).p
+        if(msg.op==='buffer'){reported++;console.log('PASS sent',msg.op,msg.buffering,Math.round(msg.position*10)/10)}
+      }
       if(url.includes('kinotix_room') && drop) throw Error('Simulated offline')
       return fetch(url,params)
     }})
@@ -137,17 +183,31 @@ async function test(){
   await room('party.s.started && party.s.playing','started')
   await until(()=>video("!!state.together?.count"),'countdown',3600)
   await until(()=>video("video.currentTime>4 && !video.paused"),'first samples')
+  if(!host) {
+    await until(()=>waiting,'held HLS segment')
+    await until(()=>video('video.currentTime>7.5 && !video.paused'),'played to segment boundary')
+    await pause(4700)
+    console.log("PASS state during HLS outage",await video('[video.currentTime,video.paused,video.seeking,video.readyState]'))
+    stopped=await ui("party.s.members.some(m=>m.buffering) && !party.s.playing")
+    release()
+  } else {
+    await room("party.s.members.some(m=>m.buffering) && !party.s.playing",'host sees real guest buffering',15000)
+    await until(()=>video('video.paused'),'host paused for guest')
+  }
+  await room('party.s.playing && !party.s.members.some(m=>m.buffering)','play after buffering')
+  await until(()=>video('video.currentTime>17 && !video.paused'),'position after buffer')
+  if(!host){assert(stopped);assert.equal(reported,2)}
   if(!host) await ui("runVideo('toggle')")
   await room('!party.s.playing','guest pause')
   await until(()=>video('video.paused'),'confirmed local pause')
-  await pause(2000)
-  if(host) await ui("runVideo('seek',16)")
-  await room('!party.s.playing && Math.abs(party.s.position-16)<.3','host seek')
-  await until(()=>video('video.paused && Math.abs(video.currentTime-16)<.3'),'sought while paused')
-  await pause(1700)
+  await pause(2700)
+  if(host) await ui("runVideo('seek',25)")
+  await room('!party.s.playing && Math.abs(party.s.position-25)<.3','host seek')
+  await until(()=>video('video.paused && Math.abs(video.currentTime-25)<.3'),'sought while paused')
+  await pause(2100)
   if(!host)await ui("runVideo('toggle')")
   await room('party.s.playing','guest resume')
-  await until(()=>video("video.currentTime>19.5 && !video.paused"),'steady playback')
+  await until(()=>video('video.currentTime>35 && !video.paused'),'steady playback')
   if(host) {
     await ui("document.querySelector('.room-lock input').click()")
     await room('party.s.locked','locked')
@@ -163,7 +223,7 @@ async function test(){
     drop=false
   }
   await room('!party.lost && party.s.position===3 && party.s.playing','rejoined after seek')
-  await until(()=>video('video.currentTime<15 && !video.paused'),'position recovered')
+  await until(()=>video('video.currentTime<16 && !video.paused'),'position recovered')
   // Keep a sufficiently long common window after the reconnect for the
   // independent clocks, even when the guest is in exponential backoff.
   if(short) await pause(host?12800:10000)
@@ -190,7 +250,7 @@ async function test(){
   console.log('PASS',process.platform,'paired samples',samples.length,'frames',samples.at(-1).frames)
 }
 test().then(()=>app.quit()).catch(e=>{
-  if(host) console.error('Local error',e.message.replace(/[0-9a-z._-]{12,}/gi,'…').slice(0,130))
+  if(host || process.env.QA_LOCAL_LOG) console.error('Local error',e.message.replace(/[0-9a-z._-]{12,}/gi,'…').slice(0,130))
   console.error('Live check failed at',stage)
   finished=true
   persist()

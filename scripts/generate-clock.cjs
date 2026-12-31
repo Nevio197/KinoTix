@@ -7,3 +7,7 @@ for (let i=0;i<14;i++) filter.push("drawbox=x="+(10+i*40)+":y=10:w=30:h=30:color
 execFileSync("ffmpeg",['-v','error','-threads','1','-filter_threads','1','-f','lavfi','-i','color=color=black:s=640x360:r=24:d=660',
   '-vf',filter.join(','),'-an','-c:v','libx264','-preset','veryfast','-threads','1','-g','48','-crf','16','-pix_fmt','yuv420p',
   '-movflags','+faststart','-n',path.join(__dirname,'clock-24.mp4')],{stdio:'inherit'})
+
+execFileSync('ffmpeg',['-v','error','-threads','1','-i','clock-24.mp4','-c','copy','-hls_time','2',
+  '-hls_playlist_type','vod','-hls_list_size','0','-hls_flags','single_file','-hls_segment_filename',
+  'clock-hls.mpegts','-n','clock-hls.m3u8'],{cwd:__dirname,stdio:'inherit'})

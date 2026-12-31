@@ -122,7 +122,11 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
       const cached=titles.get(item.url)
       const known=cached?.until>Date.now() ? cached.value : saved.get(item.url)
       if (!known) return item
-      return {...item,title:clean(known.title,180) || item.title,isSeries:known.isSeries===true || item.isSeries,
+      if (known.imdb && item.imdb && known.imdb!==item.imdb ||
+          known.year && item.year && Number(known.year)!==Number(item.year)) return item
+      const {poster,...details}=filmFields(known)
+      const key=reliableID(known.imdb)
+      return {...details,...item,...(key?{imdb:key}:{}),title:clean(known.title,180) || item.title,isSeries:known.isSeries===true || item.isSeries,
         year:Number(known.year) || item.year,poster:item.poster || safeURL(known.poster)?.href || ''}
     })
   }

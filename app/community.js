@@ -267,7 +267,7 @@ async function mountParty(ctx,item) {
     observePlayer.observe(stage)
     await request('play',{...titleRequest(title),season:episode.season,episode:episode.episode,
       bounds:bounds(stage),offline:context.offline,together:key})
-    if(valid()) {ctx.loaded=true;renderParty(ctx,ctx.s)}
+    if(valid()) {stage.replaceChildren();ctx.loaded=true;renderParty(ctx,ctx.s)}
   } catch(e) {
     if (!valid()) return
     if (active?.room) { active=null; observePlayer?.disconnect();void request('close') }

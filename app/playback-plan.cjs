@@ -91,6 +91,7 @@ function watchLink(info,v,now) {
   const options=source.variants.filter(row=>!info.attempted.has(row.url) && compatible(info.title,source,selected,source,row))
   const height=quality({levels:options.map(v=>v.height),current:selected.height,
     buffer:v.buffer,mbps:metrics.mbps,stalls:metrics.stallCount,stable:metrics.stable,since:(now-info.mounted)/1000})
+  if(height>selected.height && now<(info.request.retryHigherAt||0)) return
   if(height!==selected.height) return source.variants.findIndex(v=>v.height===height && options.includes(v))
 }
 module.exports={normalizedLanguage,compatible,sameLength,track,remainingOption,watchLink,isPlaylist,fixedHeight,fitsHeight}

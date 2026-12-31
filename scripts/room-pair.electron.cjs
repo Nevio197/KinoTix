@@ -121,7 +121,9 @@ async function test(){
   }
   await room('!party.lost && party.s.position===3 && party.s.playing','rejoined after seek')
   await until(()=>video('video.currentTime<15 && !video.paused'),'position recovered')
-  await pause(4300)
+  // Keep a sufficiently long common window after the reconnect for the
+  // independent clocks, even when the guest is in exponential backoff.
+  await pause(host?12800:10000)
   finished=true
   await ticker
   assert(samples.length>100 && samples.at(-1).frames>130)

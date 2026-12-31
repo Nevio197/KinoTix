@@ -64,7 +64,7 @@ function desktopRoom({cloud,discover,notify,remember,player,control,update,comma
     if (payload.mode==='watch') {
       const title=await discover.hints(payload.item)
       const episode=title.episodes?.find(ep=>ep.season===payload.season && ep.episode===payload.episode)
-      if (!episode || !norm(title.title)) throw Error('Wähle einen abspielbaren Film oder eine Folge.')
+      if (!episode || !ids(title,episode).id) throw Error('Wähle einen abspielbaren Film oder eine Folge mit eindeutiger Kennung.')
       preferred=title
       reply=await client.open({op:'create',mode:'watch',media:ids(title,episode)})
     } else if(payload.mode==='match') {

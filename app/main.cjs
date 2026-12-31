@@ -449,6 +449,16 @@ async function switchVariant(info,action,value) {
       adaptiveHeight:action==='quality'?-1:fixed ?? -1,
       attempted:action==='adapt'?info.attempted:new Set(),
       notice:action==='adapt'?'Automatisch · '+variant.height+'p':null}
+    if(action==='adapt' && variant.height<currentVariant.height) {
+      // If the previous recovery was short-lived, spend more time on the
+      // stable level. A required downshift must never be blocked by this.
+      const now=Date.now()
+      changes.lastDrop=now
+      changes.retryHigherAt=now+(now-(info.request.lastDrop || 0)<120000?180000:35000)
+    } else if (action!=='adapt') {
+      changes.lastDrop=undefined
+      changes.retryHigherAt=undefined
+    }
     if (action==='source' && community.rejected(info)) {
       changes.expectedDuration=undefined
       changes.position=0

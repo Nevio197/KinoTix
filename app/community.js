@@ -233,7 +233,7 @@ function renderParty(ctx,s) {
   }
   const online=s.members.filter(m=>m.online)
   const allReady=online.length>=2 && online.every(m=>m.ready && !m.buffering)
-  const controlKey=JSON.stringify([s.host,s.locked,s.started,allReady,me?.ready,me?.reason,ctx.loaded])
+  const controlKey=JSON.stringify([s.host,s.locked,s.started,allReady,me?.ready,me?.reason,ctx.loaded,ctx.sourceFailed])
   if(controlKey===ctx.controlKey) return
   ctx.controlKey=controlKey
   ctx.controls.replaceChildren()
@@ -242,7 +242,12 @@ function renderParty(ctx,s) {
     start.disabled=!allReady
     ctx.controls.append(start)
   }
-  if (!s.started && ctx.loaded) {
+  if (ctx.loaded && ctx.sourceFailed) {
+    ctx.controls.append(action('Quelle erneut prüfen',()=>{
+      ctx.report.textContent=''
+      return mountParty(ctx)
+    },'room-retry'))
+  } else if (!s.started && ctx.loaded) {
     ctx.controls.append(action(me?.ready?'Noch nicht bereit':'Ich bin bereit',
       ()=>partyCommand(ctx,'ready',{value:!me?.ready}),'room-ready'))
   }
@@ -269,6 +274,7 @@ async function mountParty(ctx,item) {
   const stage=ctx.stage
   observePlayer?.disconnect()
   ctx.loaded=false
+  ctx.sourceFailed=false
   if(active?.room) {active=null;await request('close')}
   if (!valid()) return
   stage.replaceChildren(make('p','Suche nach deiner Quelle …'))
@@ -372,7 +378,10 @@ function setupParty() {
     if (message.type==='clear-invitation') {clearInvitation();return}
     if (message.type==='invitation') {void receive();return}
     if (!party) return
-    if(message.type==='community') renderParty(party,message.room)
+    if(message.type==='community') {
+      party.sourceFailed=message.sourceFailed
+      renderParty(party,message.room)
+    }
     if(message.type==='community-error' && party.ready) {
       party.report.textContent=message.issue
       if(!message.online) {

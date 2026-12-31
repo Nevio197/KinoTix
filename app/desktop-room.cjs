@@ -29,7 +29,9 @@ function desktopRoom({cloud,discover,notify,remember,player,control,update,comma
       if (!live) return
       remember(s.room)
       clock=Date.now()
-      notify({type:'community',room:s,online:true,delta:client.offset})
+      const current=player?.()
+      notify({type:'community',room:s,online:true,delta:client.offset,
+        sourceFailed:Boolean(current?.failed && isCurrent(current))})
     },
     onError(e) {
       if (!live) return
@@ -54,6 +56,13 @@ function desktopRoom({cloud,discover,notify,remember,player,control,update,comma
     return true
   }
   const rejected=info=>isCurrent(info) && !me(state())?.ready && me(state())?.reason==='version'
+  function preparingSource(details) {
+    // Retire the last source's readiness before a replacement in the lobby.
+    // An in-flight positive reply is serialized before this update. A running
+    // room keeps its own buffering protocol and clock during failover.
+    if (!isCurrent({request:details}) || state().started || !(me(state())?.ready || preparing)) return
+    void client.send('ready',{ready:false,media:state().media}).catch(()=>{})
+  }
   function initialPosition(details) {
     if (!isCurrent({request:details}) || !state().started || !client.online || Date.now()-clock>=5000) return null
     // On a replacement source start directly at the room clock. This is a
@@ -172,7 +181,7 @@ function desktopRoom({cloud,discover,notify,remember,player,control,update,comma
       try { return await client.leave() }
       finally { if(generation===leaving) {remember(null);suspend()} }
     }
-    if (op==='ready' && isCurrent(player()) && player().resumed) {
+    if (op==='ready' && isCurrent(player()) && player().resumed && !player().failed) {
       const info=player()
       info.declined=payload.value===false
       return ready(info,!info.declined)
@@ -224,7 +233,11 @@ function desktopRoom({cloud,discover,notify,remember,player,control,update,comma
     const waiting=starved && (own.buffering || (info.waitingAt!=null && now-info.waitingAt>=450))
     if (own?.ready && info.roomChecked && !info.bufferPending && !stale && waiting!==own.buffering) {
       info.bufferPending=true
-      void client.send('buffer',{buffering:waiting,position:v.time})
+      // Only a valid frame in the currently observed revision can mark
+      // where the video ran out. A seek target is not such a frame.
+      const report={buffering:waiting,position:v.time}
+      if (waiting && !v.seeking && v.readyState>=2 && Number.isFinite(v.time)) report.rev=s.rev
+      void client.send('buffer',report)
         .catch(()=>{}).finally(()=>{info.bufferPending=false})
     }
     const status={count:allow?c.countdown:0,locked:s.locked && !s.host,
@@ -273,6 +286,6 @@ function desktopRoom({cloud,discover,notify,remember,player,control,update,comma
     preferred=preparing=undefined
     selection=new Map()
   }
-  return {state,session,open,act,drive,tick,check,next,ready,suspend,isCurrent,canRecord,rejected,initialPosition,stop(){live=false;suspend()}}
+  return {state,session,open,act,drive,tick,check,next,ready,suspend,isCurrent,canRecord,rejected,initialPosition,preparingSource,stop(){live=false;suspend()}}
 }
 module.exports={desktopRoom,invitation,inviteText,mediaKey}

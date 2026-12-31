@@ -52,6 +52,7 @@ async function check(qa) {
   }
   run('catalog-fetch','network','Katalogtest bestanden')
   run('experience','features','Erlebnis OK')
+  run('room-picture','room-picture-player','OK')
   if (env.KT_STREAMS) run('quality','qual-test-player','OK')
   run('downloads','profile','OK')
   env.QA_RESTART = '1'

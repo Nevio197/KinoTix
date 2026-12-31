@@ -8,12 +8,35 @@ const {desktopRoom,invitation,mediaKey}=require('../app/desktop-room.cjs')
 const {sha}=require('../app/discovery.cjs')
 const {titleID}=require('../app/catalog-format.cjs')
 const {playbackNetwork}=require('../app/playback-network.cjs')
-const {fixedHeight,fitsHeight,remainingOption,sameLength,watchLink}=require('../app/playback-plan.cjs')
+const {fixedHeight,fitsHeight,remainingOption,roomPicture,sameLength,watchLink}=require('../app/playback-plan.cjs')
 const {openMedia,openAccountMedia}=require('../app/media.cjs')
 const core=require('../app/kino-core.js')
 const films=require('../app/film-data.json')
 const model=require('../app/film-model.json')
 const catalog=core.create(films,model)
+test('A complete audio-only local MP4 cannot report a picture to Together',()=>{
+  const info={request:{together:'test'},mediaURL:'file:///test.mp4',stalledAt:0,picturePendingSince:300}
+  const audio={readyState:4,videoWidth:0,videoHeight:0,seeking:false}
+  assert.equal(roomPicture(info,audio,1299,12000),'waiting')
+  assert.equal(roomPicture(info,audio,1300,12000),'missing')
+  assert.equal(roomPicture(info,{...audio,videoWidth:1920},1300,12000),'missing')
+  assert.equal(roomPicture(info,{...audio,videoWidth:1280,videoHeight:720},1300,12000),'picture')
+  assert.equal(roomPicture(info,{...audio,seeking:true},1300,12000),'waiting')
+  assert.equal(roomPicture(info,{...audio,readyState:1},1300,12000),'waiting')
+  assert.equal(roomPicture({...info,picturePendingSince:undefined},audio,5000,12000),'waiting')
+})
+test('Audio arriving before an HLS or HTTP video track keeps the full startup deadline',()=>{
+  for (const mediaURL of ['https://video.invalid/list.m3u8','https://video.invalid/file.mp4']) {
+    const info={request:{together:'test'},mediaURL,stalledAt:200,picturePendingSince:300}
+    assert.equal(roomPicture(info,{readyState:4},12100,12000),'waiting')
+    assert.equal(roomPicture(info,{readyState:4},12201,12000),'missing')
+    assert.equal(roomPicture(info,{readyState:4,videoWidth:640,videoHeight:360},12201,12000),'picture')
+  }
+})
+test('The lobby picture check does not interrupt an active decoder or single-player playback',()=>{
+  assert.equal(roomPicture({request:{together:'test'},resumed:true},{},13000,12000),'unchecked')
+  assert.equal(roomPicture({request:{}},{},13000,12000),'unchecked')
+})
 function folder(t) {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'kt-experience-'))
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
@@ -210,6 +233,7 @@ test('real buffering takes priority over drift correction and keeps the group pa
   const reports=[],commands=[]
   const api=desktopRoom({player:()=>info,cloud:()=>({experience:async(_,p)=>{
     if(p.op==='buffer') {
+      if(p.buffering) assert.equal(p.rev,undefined,'never anchor on a pending seek')
       reports.push(p.buffering)
       guest.buffering=p.buffering
       state.playing=!guest.buffering
@@ -247,7 +271,10 @@ test('a pending play promise cannot prevent a buffer report or trigger another p
   const pending=new Promise(resolve=>{release=resolve})
   const reports=[],commands=[]
   const api=desktopRoom({player:()=>info,cloud:()=>({experience:async(_,p)=>{
-    if(p.op==='buffer'){reports.push(p.buffering);guest.buffering=p.buffering}
+    if(p.op==='buffer'){
+      if(p.buffering) assert.equal(p.rev,1,'bind the last playable frame to its revision')
+      reports.push(p.buffering);guest.buffering=p.buffering
+    }
     return {room:'abc',ok:true,rev:1,mode:'watch',members:[guest],started:true,media:film,
       playing:!guest.buffering,at:Date.now(),now:Date.now(),position:5}
   }}),control:(_,cmd)=>{commands.push(cmd);if(cmd==='play')return pending},notify(){},remember(){},update(){}})

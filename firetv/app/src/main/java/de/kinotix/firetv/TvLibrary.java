@@ -88,11 +88,21 @@ final class TvLibrary {
         final String id, title, poster, provider, description;
         final boolean isSeries;
         final List<Episode> episodes;
+        final TvMeta meta;
         private final String catalogId, address;
+
+        boolean fromCatalog() { return catalogId != null; }
 
         private Title(String id, String title, String poster, String provider, String description,
                       boolean isSeries, List<Episode> episodes, String catalogId, String address) {
+            this(id, title, poster, provider, description, isSeries, episodes, catalogId, address,
+                    TvMeta.parse(title, null, catalogId != null));
+        }
+
+        private Title(String id, String title, String poster, String provider, String description,
+                      boolean isSeries, List<Episode> episodes, String catalogId, String address, TvMeta facts) {
             this.id = id;
+            this.meta = isSeries ? facts : TvFilms.enrich(title, facts);
             this.title = title;
             this.poster = poster;
             this.provider = provider;
@@ -125,23 +135,39 @@ final class TvLibrary {
     }
 
     static final class Source {
-        final String name;
+        final String name, language, edition;
         final List<Variant> variants;
 
-        private Source(String name, List<Variant> variants) {
+        private Source(String name, List<Variant> variants) { this(name, variants, "", ""); }
+
+        private Source(String name, List<Variant> variants, String language, String edition) {
             this.name = name;
+            this.language = TvMeta.language(language);
+            this.edition = TvMeta.editionHash(edition) != null ? edition : "";
             this.variants = immutable(variants);
         }
     }
 
     static final class Variant {
         final String url;
-        final int height;
+        final int height, bitrate;
+        final long bytes;
+        final String language, edition;
         final Map<String, Segment> segments;
 
         private Variant(String url, int height, Map<String, Segment> segments) {
+            this(url, height, segments, null);
+        }
+
+        private Variant(String url, int height, Map<String, Segment> segments, JSONObject row) {
             this.url = url;
             this.height = height;
+            this.bitrate = TvJson.number(row, "bitrate", 1000, 500_000_000);
+            long size = row == null ? 0 : row.optLong("bytes", row.optLong("size", 0));
+            this.bytes = size > 0 && size <= 10_000_000_000_000L ? size : 0;
+            this.language = TvMeta.language(TvJson.string(row, "language"));
+            String cut = TvJson.string(row, "edition");
+            this.edition = TvMeta.editionHash(cut) != null ? cut : "";
             this.segments = segments;
         }
     }
@@ -204,7 +230,7 @@ final class TvLibrary {
             selector(listing, "items", true);
             selector(detail, "title", true);
             selector(detail, "groups", true);
-            for (String field : new String[]{"description", "poster", "controls", "iframe"}) {
+            for (String field : new String[]{"description", "poster", "controls", "iframe", "imdb"}) {
                 selector(detail, field, false);
             }
         }
@@ -230,6 +256,7 @@ final class TvLibrary {
             throw new IllegalArgumentException("Ungültige KinoTix-Kennung.");
         }
         this.context = context.getApplicationContext();
+        TvFilms.load(this.context);
         ownerKey = ownerUuid == null ? "" : "_" + digest(ownerUuid.toLowerCase(Locale.ROOT));
         library = this.context.getSharedPreferences("kinotix_library" + ownerKey, Context.MODE_PRIVATE);
         profileSettings = this.context.getSharedPreferences("kinotix_profiles" + ownerKey, Context.MODE_PRIVATE);
@@ -275,6 +302,14 @@ final class TvLibrary {
         String saved = profileSettings.getString("active", FIRST_PROFILE);
         activeProfile = profiles.contains(saved) ? saved : FIRST_PROFILE;
     }
+
+    boolean canShare() { return isAccountLibrary() && FIRST_PROFILE.equals(activeProfile()); }
+
+    synchronized SharedPreferences options() { return profile(); }
+    SharedPreferences mainOptions() { return profile(FIRST_PROFILE); }
+    synchronized String featureNamespace() { return digest(activeProfile) + ownerKey; }
+    String mainNamespace() { return digest(FIRST_PROFILE) + ownerKey; }
+    Context context() { return context; }
 
     synchronized List<Title> titles() {
         List<Title> result = new ArrayList<>(titles.values());
@@ -889,7 +924,8 @@ final class TvLibrary {
         String description = shorten(input.optString("description", ""), 600);
         List<Episode> episodes = mediaEpisodes(input, id, isSeries, false);
         String poster = address(input.optString("poster", ""), null);
-        return new Title(id, name, poster == null ? "" : poster, "", description, isSeries, episodes, null, null);
+        return new Title(id, name, poster == null ? "" : poster, "", description, isSeries, episodes, null, null,
+                TvMeta.parse(name, input, true));
     }
 
     private static List<Episode> mediaEpisodes(JSONObject input, String id, boolean isSeries, boolean stored)
@@ -939,11 +975,12 @@ final class TvLibrary {
                 if (height < 0 || !heights.add(height)) {
                     throw new IOException("Jede Auflösung darf je Quelle nur einmal angegeben werden.");
                 }
-                clean.add(new Variant(url, height, parseSegments(variant.optJSONObject("segments"))));
+                clean.add(new Variant(url, height, parseSegments(variant.optJSONObject("segments")), variant));
             }
             clean.sort(Comparator.comparingInt((Variant rowVariant) -> rowVariant.height).reversed());
             String name = shorten(row.optString("name", ""), 60);
-            result.add(new Source(name.isEmpty() ? "Quelle " + (index + 1) : name, clean));
+            result.add(new Source(name.isEmpty() ? "Quelle " + (index + 1) : name, clean,
+                    TvJson.string(row, "language"), TvJson.string(row, "edition")));
         }
         return result;
     }
@@ -997,7 +1034,21 @@ final class TvLibrary {
         LinkedHashMap<String, Catalog> nextCatalogs = new LinkedHashMap<>(catalogs);
         LinkedHashMap<String, Title> nextTitles = withoutCatalog(source.id);
         LinkedHashMap<String, Title> listing = new LinkedHashMap<>();
-        for (Title title : found) listing.put(title.id, title);
+        for (Title title : found) {
+            Title prior = titles.get(title.id);
+            if (prior != null && source.id.equals(prior.catalogId)
+                    && TvMeta.normalize(TvMeta.baseTitle(prior.title,prior.meta.year)).equals(
+                            TvMeta.normalize(TvMeta.baseTitle(title.title,title.meta.year)))) {
+                TvMeta facts = title.meta.merge(title.title,prior.meta);
+                if ((facts.year == 0 || prior.meta.year == 0 || facts.year == prior.meta.year)
+                        && (facts.imdb.isEmpty() || prior.meta.imdb.isEmpty() || facts.imdb.equals(prior.meta.imdb))) {
+                    title = new Title(title.id,title.title,title.poster == null || title.poster.isEmpty() ? prior.poster : title.poster,
+                            title.provider,prior.description,title.isSeries || prior.isSeries,Collections.emptyList(),
+                            title.catalogId,title.address,facts);
+                }
+            }
+            listing.put(title.id, title);
+        }
         for (Title title : titles.values()) {
             if (source.id.equals(title.catalogId) && !listing.containsKey(title.id) && retainTitle(title)) {
                 nextTitles.put(title.id, title);
@@ -1063,7 +1114,7 @@ final class TvLibrary {
             String id = catalogTitleId(source, path);
             boolean series = !prefix.isEmpty() && path.startsWith(prefix);
             found.putIfAbsent(id, new Title(id, name, poster, source.name, "", series,
-                    Collections.emptyList(), source.id, address));
+                    Collections.emptyList(), source.id, address, TvMeta.listing(name, item)));
             if (found.size() >= 200) break;
         }
         if (found.isEmpty()) throw new IOException("Der Katalog enthält keine passenden Titel.");
@@ -1143,7 +1194,8 @@ final class TvLibrary {
         found.sort(Comparator.comparingInt((Episode row) -> row.season).thenComparingInt(row -> row.episode));
         if (found.isEmpty()) throw new IOException("Der Katalog hat keine verfügbaren Folgen oder Videos geliefert.");
         return rememberCatalogTitle(source, new Title(title.id, name, poster, title.provider, description,
-                title.isSeries || found.size() > 1, found, source.id, title.address));
+                title.isSeries || found.size() > 1, found, source.id, title.address,
+                TvMeta.details(name, document, selector(rules, "imdb", false), title.meta)));
     }
 
     Episode resolve(Title title, Episode episode) throws IOException {
@@ -1511,13 +1563,49 @@ final class TvLibrary {
         kept.add(hit.title.id);
     }
 
+    boolean refreshEpisodes(Title title) {
+        return title.fromCatalog() && title.isSeries &&
+                System.currentTimeMillis() - library.getLong("episodesUpdated:" + title.id,0L) >= 60L*60*1000;
+    }
+
+    /** This is a local index of coordinates only. Expiring player links are resolved anew. */
+    int[] nextKnown(Title title, Progress progress) {
+        if (!title.isSeries || progress == null || !progress.finished) return null;
+        List<int[]> coordinates = new ArrayList<>();
+        if (!title.episodes.isEmpty()) {
+            for (Episode item : title.episodes) coordinates.add(new int[]{item.season,item.episode});
+        } else {
+            JSONArray known = TvJson.list(TvJson.read(library.getString("episodes:" + title.id,"")),"list");
+            for (int i = 0; i < known.length(); i++) {
+                JSONArray pair = known.optJSONArray(i);
+                if (pair != null) coordinates.add(new int[]{pair.optInt(0),pair.optInt(1)});
+            }
+        }
+        boolean laterSame = false, nextSeason = false;
+        for (int[] item : coordinates) {
+            if (item[0] == progress.season && item[1] == progress.episode + 1) return item;
+            if (item[0] == progress.season && item[1] > progress.episode) laterSame = true;
+            if (item[0] == progress.season + 1 && item[1] == 1) nextSeason = true;
+        }
+        return !laterSame && nextSeason ? new int[]{progress.season + 1,1} : null;
+    }
+
     private synchronized Title rememberCatalogTitle(Catalog source, Title resolved) throws IOException {
         if (catalogs.get(source.id) != source) throw new IOException("Dieser Katalog wurde geändert.");
-        if (!titles.containsKey(resolved.id)) {
+        Title prior = titles.get(resolved.id);
+        if (resolved.isSeries && !resolved.episodes.isEmpty()) {
+            JSONArray coordinates = new JSONArray();
+            for (Episode e : resolved.episodes) coordinates.put(new JSONArray().put(e.season).put(e.episode));
+            library.edit().putString("episodes:" + resolved.id,TvJson.object("list",coordinates).toString())
+                    .putLong("episodesUpdated:" + resolved.id,System.currentTimeMillis()).apply();
+        }
+        if (prior == null || !prior.meta.store().toString().equals(resolved.meta.store().toString())
+                || !prior.title.equals(resolved.title) || !prior.description.equals(resolved.description)
+                || !java.util.Objects.equals(prior.poster, resolved.poster) || prior.isSeries != resolved.isSeries) {
             LinkedHashMap<String, Title> next = new LinkedHashMap<>(titles);
             // Persist only metadata so future opens continue to resolve fresh media links.
             next.put(resolved.id, new Title(resolved.id, resolved.title, resolved.poster, resolved.provider,
-                    resolved.description, resolved.isSeries, Collections.emptyList(), resolved.catalogId, resolved.address));
+                    resolved.description, resolved.isSeries, Collections.emptyList(), resolved.catalogId, resolved.address, resolved.meta));
             try {
                 store(next, catalogs);
             } catch (JSONException error) {
@@ -1553,6 +1641,22 @@ final class TvLibrary {
         return imported;
     }
 
+    synchronized Title nameVideo(Title input, String label) throws IOException, JSONException {
+        Title original = titles.get(input.id);
+        String clean = label.trim();
+        TvMeta facts = TvMeta.parse(clean,null,true);
+        if (original == null || original.isSeries || original.fromCatalog() || original.meta.named
+                || !facts.named || clean.length() > 150 || clean.matches(".*[?#@].*")
+                || clean.matches("(?i).*\\.(?:mp4|mkv|m4v|mov|webm|m3u8|avi)$"))
+            throw new IOException("Bitte gib nur den Filmtitel und optional das Jahr in Klammern an.");
+        Title updated = new Title(input.id,clean,original.poster,original.provider,original.description,false,
+                original.episodes,null,null,facts);
+        LinkedHashMap<String,Title> next = new LinkedHashMap<>(titles);
+        next.put(input.id,updated);
+        store(next,catalogs);
+        return updated;
+    }
+
     synchronized void remove(Title title) throws IOException, JSONException {
         LinkedHashMap<String, Title> next = new LinkedHashMap<>(titles);
         Title removed = next.remove(title.id);
@@ -1585,7 +1689,8 @@ final class TvLibrary {
 
     private static JSONObject storeTitle(Title title) throws JSONException {
         JSONObject row = new JSONObject().put("id", title.id).put("title", title.title)
-                .put("series", title.isSeries).put("poster", title.poster).put("description", title.description);
+                .put("series", title.isSeries).put("poster", title.poster).put("description", title.description)
+                .put("facts", title.meta.store());
         if (title.catalogId != null) {
             return row.put("catalog", title.catalogId).put("address", title.address).put("provider", title.provider);
         }
@@ -1596,9 +1701,12 @@ final class TvLibrary {
                 JSONArray variants = new JSONArray();
                 for (Variant variant : source.variants) {
                     variants.put(new JSONObject().put("url", variant.url).put("height", variant.height)
+                            .put("bytes", variant.bytes).put("bitrate", variant.bitrate)
+                            .put("language", variant.language).put("edition", variant.edition)
                             .put("segments", storeSegments(variant.segments)));
                 }
-                sources.put(new JSONObject().put("name", source.name).put("variants", variants));
+                sources.put(new JSONObject().put("name", source.name).put("variants", variants)
+                        .put("language", source.language).put("edition", source.edition));
             }
             episodes.put(new JSONObject().put("season", episode.season).put("episode", episode.episode)
                     .put("sources", sources).put("segments", storeSegments(episode.segments)));
@@ -1621,11 +1729,14 @@ final class TvLibrary {
         String poster = row.optString("poster", "");
         String description = row.optString("description", "");
         boolean series = row.optBoolean("series", false);
+        JSONObject saved = row.optJSONObject("facts");
+        TvMeta facts = TvMeta.parse(title, saved,
+                saved == null ? row.has("catalog") || series : saved.optBoolean("named", false));
         if (row.has("catalog")) {
             return new Title(id, title, poster, row.optString("provider", ""), description, series,
-                    Collections.emptyList(), row.getString("catalog"), https(row.getString("address")).toString());
+                    Collections.emptyList(), row.getString("catalog"), https(row.getString("address")).toString(), facts);
         }
-        return new Title(id, title, poster, "", description, series, mediaEpisodes(row, id, series, true), null, null);
+        return new Title(id, title, poster, "", description, series, mediaEpisodes(row, id, series, true), null, null, facts);
     }
 
     private static final class Reply {
@@ -2016,7 +2127,7 @@ final class TvLibrary {
         return Collections.unmodifiableList(new ArrayList<>(list));
     }
 
-    private static String digest(String value) {
+    static String digest(String value) {
         try {
             byte[] bytes = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
             char[] result = new char[bytes.length * 2];

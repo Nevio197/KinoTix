@@ -480,7 +480,9 @@ final class TvAccount implements AutoCloseable {
 
     private static boolean isSyncRoute(String method, String route) {
         if (route == null || route.indexOf('#') != -1 || route.length() > 4096) return false;
-        if ("POST".equals(method)) return MERGE_RPC.equals(route);
+        if ("POST".equals(method)) return MERGE_RPC.equals(route)
+                || "/rest/v1/rpc/kinotix_room".equals(route)
+                || "/rest/v1/rpc/kinotix_profile".equals(route);
         if (!"GET".equals(method) || !route.startsWith(SYNC_TABLE)) return false;
         try {
             new URI(route);

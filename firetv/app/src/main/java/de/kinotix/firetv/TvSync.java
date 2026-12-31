@@ -93,11 +93,19 @@ final class TvSync implements AutoCloseable {
         boolean more = false;
         String issue = "";
         try {
+            try {
+                TvProfile profile = new TvProfile();
+                profile.exchange(data,account,user);
+                more = profile.more;
+                changed = profile.changed;
+            } catch (Exception unavailable) {
+                issue = "Startseite, Reise und Wrapped warten auf den nächsten Abgleich.";
+            }
             JSONArray pending = data.pendingSyncRows(100);
             if (pending.length() > 0) {
                 account.request(user, "POST", MERGE, new JSONObject().put("p_items", pending));
                 data.acknowledgeSyncRows(pending);
-                more = pending.length() == 100;
+                more |= pending.length() == 100;
             }
             JSONArray catalogs = read(user, "catalog", 100, 100);
             JSONArray media = read(user, "media", 250, 5000);
@@ -107,7 +115,7 @@ final class TvSync implements AutoCloseable {
                 if (!current(ticket)) return;
                 playing = activeEpisode;
             }
-            changed = data.applySyncRows(catalogs, media, progress, playing);
+            changed |= data.applySyncRows(catalogs, media, progress, playing);
             for (TvLibrary.Catalog catalog : data.catalogsNeedingRefresh()) {
                 synchronized (this) {
                     if (!current(ticket)) return;

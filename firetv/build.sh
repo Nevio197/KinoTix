@@ -32,7 +32,13 @@ mkdir -p "$out" "$cache"
 work=$(mktemp -d "$out/.build.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 
+manifest="$src/AndroidManifest.xml"
 if [[ "$#" -eq 1 && "$1" == --test ]]; then
+    # The optional emulator-only test runner uses run-as. Release builds always link the original manifest.
+    if [[ "${KINOTIX_FIRETV_INSTRUMENT:-}" == 1 ]]; then
+        sed 's/<application /<application android:debuggable="true" /' "$manifest" > "$work/AndroidManifest.xml"
+        manifest="$work/AndroidManifest.xml"
+    fi
     signing=${KINOTIX_FIRETV_TEST_SIGNING_DIR:-"$project/dist/firetv-test-signing"}
     (umask 077; mkdir -p "$signing")
     store="$signing/kinotix-test.p12"
@@ -82,6 +88,9 @@ download_jar "$re2j" 'https://repo.maven.apache.org/maven2/com/google/re2j/re2j/
 mkdir -p "$work/generated" "$work/classes" "$work/dex" "$work/assets/licenses" "$work/res/raw"
 cp -R "$src/res/." "$work/res/"
 cp "$project/assets/startup-intro.mp4" "$work/res/raw/startup_intro.mp4"
+for facts in film-data.json film-model.json FILM-NOTICES.txt; do
+    cp "$project/firetv/data/$facts" "$work/assets/$facts"
+done
 unzip -p "$jsoup" META-INF/jsoup/LICENSE > "$work/assets/licenses/jsoup.txt"
 cp "$project/firetv/licenses/zxing.txt" "$project/firetv/licenses/zxing-notice.txt" \
     "$project/firetv/licenses/re2j.txt" "$work/assets/licenses/"
@@ -102,7 +111,7 @@ with open(sys.argv[2], 'w') as target:
 PY
 fi
 "$tools/aapt2" compile --dir "$work/res" -o "$work/resources.zip"
-"$tools/aapt2" link -I "$platform" --manifest "$src/AndroidManifest.xml" \
+"$tools/aapt2" link -I "$platform" --manifest "$manifest" \
     --java "$work/generated" -A "$work/assets" -0 mp4 --min-sdk-version 25 --target-sdk-version 34 \
     --version-code "$version_code" --version-name "$version" -o "$work/unsigned.apk" "$work/resources.zip"
 sources=()

@@ -11,6 +11,7 @@ import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.MediaPlayer;
+import android.media.PlaybackParams;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.net.Uri;
@@ -35,6 +36,8 @@ import android.widget.Toast;
 
 import java.io.IOException;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** Full-screen video and playback controls for a television remote. */
 public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callback {
@@ -45,6 +48,13 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
         void onError(String message);
         default void onPositionChanged(long positionMs, long durationMs) {}
         default void onNext() {}
+        default boolean onUserCommand(String operation, long positionMs) { return false; }
+        default void onReady(long durationMs) {}
+        default void onBuffering(boolean waiting) {}
+        default void onPlaybackChanged(boolean playing) {}
+        default void onSeek() {}
+        default void onFirstFrame() {}
+        default void onBufferProgress(int percent) {}
         default void onOptions() {}
     }
 
@@ -54,6 +64,10 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
     private static final int SKIP_MS = 10_000;
     private static final int ACCENT = 0xffbfdbfe;
 
+    // MediaPlayer.release() may synchronously wait for a DNS/HTTP disconnect.
+    // Keep an active decoder independent of still-resolving network sources.
+    private static final ExecutorService releasingPlayback = Executors.newSingleThreadExecutor();
+    private static final ExecutorService releasingLoads = Executors.newFixedThreadPool(2);
     private final Activity activity;
     private final Listener listener;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -64,6 +78,16 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
     private final TextView heading;
     private final TextView time;
     private final TextView status;
+    private final TextView captions;
+    private final FrameLayout together;
+    private String playLabel;
+    private final TrackChoice audioChoice = new TrackChoice();
+    private final TrackChoice textChoice = new TrackChoice();
+    private float currentRate = 1f;
+    private boolean rateAvailable = true;
+    private long lastCorrection;
+    private boolean firstFrame;
+    private long bufferingSince;
     private final ProgressBar progress;
     private final Button playPause;
     private final Button skipAction;
@@ -92,6 +116,9 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
     private boolean resumePlayback;
     private boolean buffering;
     private long positionMs;
+    private long nativePositionMs;
+    private long lastPausedTarget = -1;
+    private final PositionClock positionClock = new PositionClock();
     private long durationMs;
     private long seekInFlight = -1;
     private long queuedSeek = -1;
@@ -127,6 +154,19 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
         video.setFocusable(false);
         video.getHolder().addCallback(this);
         addView(video, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER));
+
+        captions = label(21);
+        captions.setGravity(Gravity.CENTER);
+        captions.setPadding(dp(8), dp(4), dp(8), dp(4));
+        captions.setBackgroundColor(0xbd000000);
+        captions.setVisibility(View.GONE);
+        FrameLayout.LayoutParams subtitle = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        subtitle.setMargins(dp(26), 0, dp(26), dp(62));
+        addView(captions, subtitle);
+
+        together = new FrameLayout(activity);
+        together.setVisibility(View.GONE);
+        addView(together, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
 
         controls = new FrameLayout(activity);
         addView(controls, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
@@ -183,6 +223,13 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
 
     public void play(String title, String url, long startMs, boolean autoplay) {
         release();
+        currentRate = 1f;
+        rateAvailable = true;
+        lastCorrection = 0;
+        lastPausedTarget = -1;
+        positionClock.reset();
+        firstFrame = false;
+        bufferingSince = 0;
         source = url == null ? null : Uri.parse(url);
         heading.setText(title);
         positionMs = Math.max(0, startMs);
@@ -232,7 +279,10 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
         AlertDialog dialog = new AlertDialog.Builder(activity).setTitle("Tonspur")
             .setSingleChoiceItems(labels, selected, (choice, index) -> {
                 if (owner == player && prepared) {
-                    try { owner.selectTrack(tracks.keyAt(index)); }
+                    try {
+                        owner.selectTrack(tracks.keyAt(index));
+                        audioChoice.remember(owner, tracks.keyAt(index));
+                    }
                     catch (IllegalArgumentException | IllegalStateException error) {
                         Toast.makeText(activity, "Die Tonspur konnte nicht gewechselt werden.", Toast.LENGTH_SHORT).show();
                     }
@@ -241,6 +291,105 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
             }).create();
         dialog.setOnDismissListener(closed -> { if (owner == player) showControls(); });
         dialog.show();
+    }
+
+    private static final class TrackChoice {
+        int type = -1, ordinal;
+        String language = "";
+        boolean disabled;
+
+        void remember(MediaPlayer owner, int index) {
+            MediaPlayer.TrackInfo[] all = owner.getTrackInfo();
+            if (index < 0 || index >= all.length || all[index] == null) return;
+            disabled = false;
+            type = all[index].getTrackType();
+            language = normalizedTrackLanguage(all[index].getLanguage());
+            ordinal = 0;
+            for (int i = 0; i < index; i++) if (matches(all[i])) ordinal++;
+        }
+
+        boolean matches(MediaPlayer.TrackInfo track) {
+            return track != null && type == track.getTrackType()
+                    && language.equals(normalizedTrackLanguage(track.getLanguage()));
+        }
+
+        private static String normalizedTrackLanguage(String language) {
+            String normalized = TvMeta.language(language);
+            return normalized.isEmpty() ? String.valueOf(language) : normalized;
+        }
+
+        void apply(MediaPlayer owner) {
+            try {
+                if (disabled) { turnOffText(owner); return; }
+                if (type < 0) return;
+                int first = -1, n = 0;
+                MediaPlayer.TrackInfo[] all = owner.getTrackInfo();
+                for (int i = 0; i < all.length; i++) {
+                    if (!matches(all[i])) continue;
+                    if (first < 0) first = i;
+                    if (n++ == ordinal) { owner.selectTrack(i); return; }
+                }
+                if (first >= 0) owner.selectTrack(first);
+            } catch (RuntimeException unavailable) { /* A variant may lack the selected track. */ }
+        }
+    }
+
+    private static void turnOffText(MediaPlayer player) {
+        for (int kind : new int[]{MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_TIMEDTEXT, MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_SUBTITLE}) {
+            int index = player.getSelectedTrack(kind);
+            if (index >= 0) player.deselectTrack(index);
+        }
+    }
+
+    boolean hasSubtitles() { return subtitleTracks().size() > 0; }
+
+    private SparseArray<String> subtitleTracks() {
+        SparseArray<String> result = new SparseArray<>();
+        if (!prepared || player == null) return result;
+        try {
+            MediaPlayer.TrackInfo[] all = player.getTrackInfo();
+            for (int i = 0; i < all.length; i++) {
+                MediaPlayer.TrackInfo track = all[i];
+                if (track == null || (track.getTrackType() != MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_TIMEDTEXT
+                        && track.getTrackType() != MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_SUBTITLE)) continue;
+                String language = TvMeta.language(track.getLanguage());
+                result.put(i, "Untertitel " + (result.size() + 1) + (language.isEmpty() ? "" :
+                        " · " + Locale.forLanguageTag(language).getDisplayLanguage(Locale.GERMAN)));
+            }
+        } catch (RuntimeException unavailable) { return new SparseArray<>(); }
+        return result;
+    }
+
+    void showSubtitles() {
+        SparseArray<String> tracks = subtitleTracks();
+        if (tracks.size() == 0) return;
+        MediaPlayer owner = player;
+        String[] labels = new String[tracks.size() + 1];
+        labels[0] = "Aus";
+        int selected = 0;
+        for (int i = 0; i < tracks.size(); i++) {
+            labels[i + 1] = tracks.valueAt(i);
+            try {
+                int kind = owner.getTrackInfo()[tracks.keyAt(i)].getTrackType();
+                if (owner.getSelectedTrack(kind) == tracks.keyAt(i)) selected = i + 1;
+            } catch (RuntimeException ignored) {}
+        }
+        new AlertDialog.Builder(activity).setTitle("Untertitel")
+                .setSingleChoiceItems(labels, selected, (dialog, which) -> {
+                    dialog.dismiss();
+                    if (player != owner || !prepared) return;
+                    try {
+                        turnOffText(owner);
+                        captions.setVisibility(View.GONE);
+                        textChoice.disabled = which == 0;
+                        if (which > 0) {
+                            owner.selectTrack(tracks.keyAt(which - 1));
+                            textChoice.remember(owner, tracks.keyAt(which - 1));
+                        }
+                    } catch (RuntimeException error) {
+                        Toast.makeText(activity, "Untertitel hier nicht verfügbar.", Toast.LENGTH_SHORT).show();
+                    }
+                }).show();
     }
 
     private SparseArray<String> audioTracks() {
@@ -295,6 +444,76 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
         return wantsPlayback && source != null && !completed;
     }
 
+    boolean ready() { return prepared && player != null && durationMs > 0; }
+    boolean busySeeking() { return seekInFlight >= 0 || queuedSeek >= 0; }
+    boolean actuallyPlaying() {
+        if (!prepared || !started || !wantsPlayback || completed || buffering || backgrounded || busySeeking()) return false;
+        try { return player.isPlaying(); } catch (RuntimeException ignored) { return false; }
+    }
+    long duration() { return durationMs; }
+    long waitingMs() { return bufferingSince == 0 ? 0 : Math.max(0, SystemClock.elapsedRealtime() - bufferingSince); }
+
+    void banner(View view, String label) {
+        if (view == null || together.getChildCount() == 0 || together.getChildAt(0) != view) {
+            together.removeAllViews();
+            if (view != null) together.addView(view);
+        }
+        together.setVisibility(view == null ? View.GONE : View.VISIBLE);
+        if (!TextUtils.equals(playLabel, label)) {
+            playLabel = label;
+            showControls();
+        }
+    }
+
+    void align(TvRoom.Goal goal) {
+        if (!ready() || backgrounded || busySeeking()) return;
+        if (!goal.play && isPlaying()) { pause(); showControls(); }
+        if (goal.target >= durationMs - 150 && completed) return;
+        long now = SystemClock.elapsedRealtime();
+        // A brief timestamp reset does not warrant a seek. When it persists and the
+        // room has moved on, recover before the last decoded frame is a second late.
+        boolean stalledClock = goal.play && positionClock.needsRecovery(now, goal.target, nativePositionMs);
+        if (goal.play && positionClock.holding() && !stalledClock
+                && Math.abs(goal.target - positionMs) < 2000) return;
+        boolean lateStart = goal.play && !isPlaying() && Math.abs(goal.target - getPositionMs()) > 280;
+        if (goal.play) lastPausedTarget = -1;
+        // A paused decoder may stop at the nearest keyframe. Repeating the same seek
+        // cannot improve that position and would keep interrupting the preview frame.
+        if ((goal.seek || lateStart || stalledClock) && now - lastCorrection > 950 && goal.target < durationMs - 100
+                && (goal.play || lastPausedTarget != goal.target)) {
+            lastCorrection = now;
+            if (!goal.play) lastPausedTarget = goal.target;
+            seek(goal.target);
+        }
+        if (goal.play && !isPlaying() && !completed) { start(); showControls(); }
+        if (goal.play && actuallyPlaying() && !busySeeking() && currentRate != goal.speed && rateAvailable) {
+            try {
+                player.setPlaybackParams(new PlaybackParams().setPitch(1f).setSpeed(goal.speed));
+                currentRate = goal.speed;
+            } catch (IllegalStateException | IllegalArgumentException unsupported) {
+                rateAvailable = false; // Hardware may only support positional correction.
+            }
+        }
+    }
+
+    void hold() {
+        if (isPlaying()) { pause(); showControls(); }
+    }
+
+    private void userPlay(boolean play) {
+        if (!listener.onUserCommand(play ? "play" : "pause", getPositionMs())) {
+            if (play) start();
+            else pause();
+        }
+        showControls();
+    }
+
+    private void userSeek(long requested) {
+        long target = Math.max(0, Math.min(requested, durationMs - 1));
+        if (!listener.onUserCommand("seek", target)) seek(target);
+        showControls();
+    }
+
     public void pauseForBackground() {
         if (backgrounded) return;
         resumePlayback = isPlaying();
@@ -317,6 +536,11 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
         if (prepared && wantsPlayback) start();
         else openWhenReady();
         showControls();
+    }
+
+    void discardSource() {
+        source = null;
+        closePlayer();
     }
 
     public void release() {
@@ -396,10 +620,10 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
                 if (first) toggle();
                 return true;
             case KeyEvent.KEYCODE_MEDIA_PLAY:
-                if (first) { start(); showControls(); }
+                if (first) userPlay(true);
                 return true;
             case KeyEvent.KEYCODE_MEDIA_PAUSE:
-                if (first) { pause(); showControls(); }
+                if (first) userPlay(false);
                 return true;
             case KeyEvent.KEYCODE_MEDIA_REWIND:
             case KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD:
@@ -428,6 +652,15 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
                 .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build());
             opened.setDisplay(video.getHolder());
             opened.setOnPreparedListener(this::onPrepared);
+            opened.setOnBufferingUpdateListener((origin, percent) -> {
+                if (origin == player && percent >= 0 && percent <= 100) listener.onBufferProgress(percent);
+            });
+            opened.setOnTimedTextListener((origin, text) -> {
+                if (origin != player) return;
+                String content = text == null ? null : text.getText();
+                captions.setText(content);
+                captions.setVisibility(TextUtils.isEmpty(content) ? View.GONE : View.VISIBLE);
+            });
             opened.setOnSeekCompleteListener(this::onSeekComplete);
             opened.setOnCompletionListener(this::onComplete);
             opened.setOnVideoSizeChangedListener((origin, width, height) -> {
@@ -442,11 +675,21 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
             });
             opened.setOnInfoListener((origin, what, extra) -> {
                 if (origin != player || !prepared) return false;
-                if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START && wantsPlayback) {
+                if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START && wantsPlayback && !busySeeking()) {
+                    if (!buffering) {
+                        bufferingSince = SystemClock.elapsedRealtime();
+                        listener.onBuffering(true);
+                    }
                     buffering = true;
                     message("Video wird gepuffert …");
                     scheduleMediaTimeout();
                 } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END || what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                    if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START && !firstFrame) {
+                        firstFrame = true;
+                        listener.onFirstFrame();
+                    }
+                    if (bufferingSince > 0) listener.onBuffering(false);
+                    bufferingSince = 0;
                     buffering = false;
                     if (seekInFlight < 0) {
                         handler.removeCallbacks(mediaTimeout);
@@ -469,6 +712,10 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
         handler.removeCallbacks(mediaTimeout);
         prepared = true;
         durationMs = Math.max(0, origin.getDuration());
+        audioChoice.apply(origin);
+        textChoice.apply(origin);
+        listener.onReady(durationMs);
+        if (origin != player) return;
         if (positionMs > 0 && durationMs > 0) seek(positionMs);
         else {
             message(null);
@@ -535,6 +782,7 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
                 activateSession();
                 player.start();
                 started = true;
+                listener.onPlaybackChanged(true);
                 syncSession();
                 setKeepScreenOn(true);
                 scheduleHide();
@@ -545,6 +793,7 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
     }
 
     private void pause() {
+        if (wantsPlayback && prepared) listener.onPlaybackChanged(false);
         wantsPlayback = false;
         buffering = false;
         if (prepared && !completed) {
@@ -563,23 +812,19 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
     }
 
     private void toggle() {
-        if (isPlaying()) pause();
-        else start();
-        showControls();
+        userPlay(!isPlaying());
     }
 
     private void skip(int deltaMs) {
         long current = queuedSeek >= 0 ? queuedSeek : seekInFlight >= 0 ? seekInFlight : getPositionMs();
-        seek(current + deltaMs);
-        showControls();
+        userSeek(current + deltaMs);
     }
 
     private void skipMarker() {
         if (skipToMs < 0) return;
         long target = skipToMs;
         setSkipAction(null, -1);
-        seek(target);
-        showControls();
+        userSeek(target);
     }
 
     private void seek(long requested) {
@@ -588,6 +833,8 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
         if (seekInFlight >= 0) {
             queuedSeek = target;
         } else {
+            listener.onSeek();
+            positionClock.reset();
             seekInFlight = target;
             scheduleMediaTimeout();
             try {
@@ -607,9 +854,33 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
         handler.postDelayed(mediaTimeout, MEDIA_TIMEOUT_MS);
     }
 
+    /**
+     * MediaPlayer can report a transient backward jump when its audio timestamp changes.
+     * Hold the last observed position for at most 650 ms. Never extrapolate, ignore a
+     * deliberate seek or conceal a sustained discontinuity from room synchronization.
+     */
+    static final class PositionClock {
+        private long accepted = -1, backwards = -1;
+        void reset() { accepted = backwards = -1; }
+        boolean holding() { return backwards >= 0; }
+        boolean needsRecovery(long now, long target, long nativeMs) {
+            return holding() && now - backwards >= 280 && target - accepted > 350 && accepted - nativeMs > 500;
+        }
+        long observe(long raw, long now, boolean running) {
+            if (running && accepted >= 0 && raw + 100 < accepted) {
+                if (backwards < 0) backwards = now;
+                if (now - backwards < 650) return accepted;
+            }
+            backwards = -1;
+            return accepted = raw;
+        }
+    }
+
     private void readPosition() {
         try {
-            positionMs = Math.max(0, player.getCurrentPosition());
+            nativePositionMs = Math.max(0, player.getCurrentPosition());
+            positionMs = positionClock.observe(nativePositionMs, SystemClock.elapsedRealtime(),
+                    started && wantsPlayback && !completed && !busySeeking() && !buffering && !backgrounded);
             durationMs = Math.max(0, player.getDuration());
         } catch (IllegalStateException ignored) {}
     }
@@ -634,13 +905,31 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
     private void closePlayer() {
         handler.removeCallbacks(tick);
         handler.removeCallbacks(mediaTimeout);
+        captions.setVisibility(View.GONE);
+        if (bufferingSince > 0) listener.onBuffering(false);
+        bufferingSince = 0;
+        positionClock.reset();
         MediaPlayer closing = player;
+        boolean decoded = prepared && started;
         player = null;
         prepared = false;
         started = false;
         buffering = false;
         queuedSeek = seekInFlight = -1;
-        if (closing != null) closing.release();
+        if (closing != null) {
+            // Callbacks already in the main queue also guard against a stale player instance.
+            closing.setOnPreparedListener(null);
+            closing.setOnVideoSizeChangedListener(null);
+            closing.setOnCompletionListener(null);
+            closing.setOnSeekCompleteListener(null);
+            closing.setOnErrorListener(null);
+            closing.setOnInfoListener(null);
+            closing.setOnBufferingUpdateListener(null);
+            closing.setOnTimedTextListener(null);
+            (decoded ? releasingPlayback : releasingLoads).execute(() -> {
+                try { closing.release(); } catch (RuntimeException ignored) { /* Decoder was already torn down. */ }
+            });
+        }
         releaseSession();
         abandonAudio();
         setKeepScreenOn(false);
@@ -667,9 +956,9 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
                 session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
             }
             session.setCallback(new MediaSession.Callback() {
-                @Override public void onPlay() { start(); showControls(); }
-                @Override public void onPause() { pause(); showControls(); }
-                @Override public void onSeekTo(long position) { seek(position); showControls(); }
+                @Override public void onPlay() { userPlay(true); }
+                @Override public void onPause() { userPlay(false); }
+                @Override public void onSeekTo(long position) { userSeek(position); }
                 @Override public void onFastForward() { skip(SKIP_MS); }
                 @Override public void onRewind() { skip(-SKIP_MS); }
                 @Override public void onSkipToNext() {
@@ -722,7 +1011,7 @@ public final class TvPlayer extends FrameLayout implements SurfaceHolder.Callbac
     private void showControls() {
         controls.setVisibility(View.VISIBLE);
         if (!(findFocus() instanceof Button)) playPause.requestFocus();
-        playPause.setText(isPlaying() ? "Pause" : "Abspielen");
+        playPause.setText(isPlaying() ? "Pause" : playLabel == null ? "Abspielen" : playLabel);
         scheduleHide();
     }
 

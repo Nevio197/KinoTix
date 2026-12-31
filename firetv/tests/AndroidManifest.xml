@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="de.kinotix.firetv.qa">
+    <application android:label="KinoTix TV QA" android:allowBackup="false" />
+    <instrumentation android:name="de.kinotix.firetv.TvChecks" android:targetPackage="de.kinotix.firetv" />
+</manifest>

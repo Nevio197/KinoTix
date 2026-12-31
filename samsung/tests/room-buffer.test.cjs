@@ -15,15 +15,16 @@ async function click(env,key){
   await env.tap(key)
 }
 
-// Start from the regular Together UI, then make this participant a locked
-// guest. The synthetic server pauses at its own position like the real RPC.
+// Start from the regular Together UI, then make this participant a guest.
+// Only an unlocked room with a current revision can use the sampled position.
 async function room(t,options={}){
   const actor=randomUUID(),id=randomUUID(),ops=[]
   let media,started=false,ready=false,playing=false,at=0,position=0,rev=1,buffering=false
   const env=await setup(browser,{actor,settings:{autoTrailer:false},transport:async(type,p)=>{
     if(type==='profile')return {ok:true,events:[],more:false,cursor:0}
     const now=Date.now()
-    const call={op:p.op,stamp:now,buffer:p.buffering,supplied:Object.hasOwn(p,'position'),ready:p.ready}
+    const call={op:p.op,stamp:now,buffer:p.buffering,supplied:Object.hasOwn(p,'position'),ready:p.ready,
+      revision:p.rev,sample:p.position,serverRevision:rev}
     ops.push(call)
     if(p.op==='create')media=p.media
     if(p.op==='ready'){
@@ -32,6 +33,11 @@ async function room(t,options={}){
       rev++
     }
     if(p.op==='start'){started=playing=true;at=now+150;rev++}
+    if(p.op==='state'&&options.holdPoll&&started&&now-at>1250){
+      options.holdPoll=false
+      await new Promise(done=>setTimeout(done,2400))
+      rev++
+    }
     if(p.op==='state' && buffering && Number.isFinite(options.hostSeek)) {
       position=options.hostSeek
       at=now
@@ -39,7 +45,10 @@ async function room(t,options={}){
       delete options.hostSeek
     }
     if(p.op==='buffer'){
-      if(p.buffering && playing)position+=Math.max(0,now-at)/1000
+      if(p.buffering && playing){
+        position+=Math.max(0,now-at)/1000
+        if(options.unlocked&&p.rev===rev&&p.position>=position-3&&p.position<=position)position=p.position
+      }
       buffering=p.buffering
       playing=!buffering
       at=now+(playing?700:0)
@@ -47,7 +56,7 @@ async function room(t,options={}){
       call.anchor=position
       if(options.dropFirst && p.buffering && ops.filter(event=>event.buffer).length===1)throw Error('offline')
     }
-    return {ok:true,rev,room:id,mode:'watch',now:Date.now(),expires:Date.now()+3600000,host:!started,locked:started,
+    return {ok:true,rev,room:id,mode:'watch',now:Date.now(),expires:Date.now()+3600000,host:!started,locked:started&&!options.unlocked,
       started,playing,position,at,media,code:'AAAAAAAAAAAA',members:[
         {me:true,host:!started,online:true,ready,buffering},{host:started,online:true,ready:true}]}
   }})
@@ -63,7 +72,8 @@ async function start(env){
 function reports(env){
   assert.ok(!env.ops.some(row=>row.op==='seek'))
   const sent=env.ops.filter(row=>row.op==='buffer')
-  assert.ok(sent.every(row=>!row.supplied))
+  assert.ok(sent.every(row=>row.buffer ? Number.isSafeInteger(row.revision) && Number.isFinite(row.sample) :
+    !row.supplied && row.revision===undefined))
   return sent
 }
 
@@ -86,6 +96,9 @@ test('A real MSE starvation freezes drift correction and the guest resumes at th
   await buffered(env)
   const [pause]=reports(env)
   assert.ok(pause.buffer)
+  assert.equal(pause.revision,3)
+  assert.ok(Math.abs(pause.sample-first.position)<.08)
+  assert.ok(pause.anchor-pause.sample>.35)
   assert.ok(pause.stamp-first.stamp>=500 && pause.stamp-first.stamp<1150)
   await env.page.waitForTimeout(1000)
   await assertStationary(env)
@@ -102,6 +115,39 @@ test('A real MSE starvation freezes drift correction and the guest resumes at th
   assert.deepEqual(messages.map(row=>row.buffer),[true,false])
   assert.ok(messages[1].stamp>=end.stamp)
   assert.ok(messages[1].anchor-first.position<1.2)
+})
+
+test('A permitted stall report preserves the last frame and needs no recovery seek',async t=>{
+  const env=await room(t,{unlocked:true})
+  await interruptMovie(env)
+  await start(env)
+  const first=await starved(env)
+  await buffered(env)
+  const [pause]=reports(env)
+  assert.equal(pause.revision,pause.serverRevision)
+  assert.ok(Math.abs(pause.sample-first.position)<.08)
+  assert.equal(pause.anchor,pause.sample)
+  await resumeMovie(env)
+  await resumed(env)
+  assert.deepEqual(reports(env).map(row=>row.buffer),[true,false])
+  assert.ok(!await env.page.evaluate(()=>stallProbe.events.slice(stallProbe.events.indexOf(stallProbe.first))
+    .some(event=>event.name==='seeking')))
+})
+
+test('A delayed poll cannot relabel a queued stall sample with a newer revision',async t=>{
+  const env=await room(t,{unlocked:true,holdPoll:true})
+  await interruptMovie(env)
+  await start(env)
+  const first=await starved(env)
+  await buffered(env)
+  const [pause]=reports(env)
+  assert.equal(pause.revision,3)
+  assert.equal(pause.serverRevision,4)
+  assert.ok(Math.abs(pause.sample-first.position)<.08)
+  assert.ok(pause.anchor>pause.sample+.5)
+  await resumeMovie(env)
+  await resumed(env)
+  assert.deepEqual(reports(env).map(row=>row.buffer),[true,false])
 })
 
 test('A short gap below the threshold needs neither a seek nor a room pause',async t=>{
@@ -191,7 +237,7 @@ test('The AVPlay adapter holds through repeated buffer starts and waits for comp
       getState:()=>state,open:()=>{state='IDLE'},setStreamingProperty(){},
       setDisplayRect(){},setDisplayMethod(){},setSilentSubtitle(){},
       setListener:v=>{listener=v},prepareAsync:success=>{state='READY';success()},
-      getDuration:()=>45000,getCurrentTime:()=>probe.time,getTotalTrackInfo:()=>[],
+      getDuration:()=>45000,getCurrentTime:()=>probe.time,getTotalTrackInfo:()=>[{type:'VIDEO',index:0}],
       seekTo:(ms,success)=>{
         probe.seeks.push(ms)
         listener.onbufferingstart()

@@ -1084,7 +1084,7 @@
     }
     updateStats()
     playbackOptions.append(analytics)
-    root.append(playbackOptions, el('p', 'caption', 'KinoTix 0.4.3 · Samsung TV'))
+    root.append(playbackOptions, el('p', 'caption', 'KinoTix 0.4.4 · Samsung TV'))
     root.append(el('p', 'caption', 'Zeitmarken von IntroDB · ODbL. Serieninformationen von TVmaze · CC BY-SA.'))
     focusKey(route.focus, row.querySelector('button'))
   }
@@ -1337,7 +1337,7 @@
     const video = native ? KinoTracks.create() : el('video')
     if (native) document.documentElement.classList.add('using-samsung')
     else {
-      video.preload = 'metadata'
+      video.preload = route.together ? 'auto' : 'metadata'
       video.playsInline = true
       video.setAttribute('aria-label', 'Videowiedergabe')
     }
@@ -1475,8 +1475,29 @@
         showControls()
       }
     }
-    video.addEventListener('loadedmetadata', () => {
+    video.addEventListener('loadedmetadata', async () => {
       if (playing !== session || !session.selected) return
+      if (session.room) {
+        // A valid audio track also produces loadedmetadata and canplay. Delay
+        // confirmation until this exact source has a picture. Allow AVPlay
+        // and adaptive streams to deliver their track descriptions later.
+        const variant = session.selected
+        let missingSince = null
+        while (!KinoTracks.hasVideo(video)) {
+          if (native ? video.buffering : video.readyState < 3) missingSince = null
+          else missingSince ??= performance.now()
+          if (missingSince !== null && performance.now() - missingSince >= 1250) {
+            if (native) switchRenderer(false, true)
+            else {
+              session.videoMissing = true
+              useFallback()
+            }
+            return
+          }
+          await new Promise(done => setTimeout(done,125))
+          if (playing !== session || session.selected !== variant || session.waitingForSource || session.recovering) return
+        }
+      }
       if (!adaptive.validate()) return
       if (session.expectedLength && (!Number.isFinite(video.duration) ||
           Math.abs(session.expectedLength - video.duration) > Math.min(2, Math.max(.5, session.expectedLength*.001)))) {
@@ -1682,6 +1703,7 @@
       if (session.ready && Number.isFinite(video.currentTime) && video.currentTime > 0) session.position = video.currentTime
       session.ready = false
       session.selected = variant
+      session.videoMissing = false
       adaptive.use(variant)
       session.room?.loadingMedia()
       trackMenu.hidden = true

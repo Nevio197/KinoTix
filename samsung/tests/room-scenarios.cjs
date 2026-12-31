@@ -2,6 +2,7 @@
 
 const {launch,setup,movie,fixture} = require('./harness.cjs')
 const {interruptMovie,starved,assertStationary,resumeMovie}=require('./buffer-harness.cjs')
+const {generate,serve}=require('./room-mp4.cjs')
 const assert = require('node:assert/strict')
 const sleep = ms => new Promise(done=>setTimeout(done,ms))
 const enabled = (env, key) => env.page.waitForFunction(id => {
@@ -55,10 +56,13 @@ async function run(transport, actors, selection = 'all') {
           settings:{autoTrailer:false},...(options[actor]||{}),
           transport:async (type,p)=>{
             if(interrupted.has(actor)) throw Error('offline')
+            const sentAt = Date.now()
             const reply = await transport(actor,type,p)
             if(type==='room' && reply.room) {
               latest.set(actor,reply)
-              calls.push({op:p.op,rejoin:p.rejoin,ready:p.ready})
+              calls.push({op:p.op,rejoin:p.rejoin,ready:p.ready,...(p.op==='buffer'?{
+                sentAt,receivedAt:Date.now(),buffering:p.buffering,sample:p.position,revision:p.rev,anchor:reply.position
+              }:{})})
             }
             return reply
           }
@@ -272,17 +276,25 @@ async function run(transport, actors, selection = 'all') {
       await action(b,'room-ready')
       await action(a,'room-start')
       await Promise.all([watch(a),watch(b)])
-      await starved(b)
+      const first=await starved(b)
       await paused(a)
       // The safety pause can precede the authoritative server notification
       // on a slow network. Wait for the room's explicit buffering state.
       await visible(a,'Eine Quelle lädt. Der Raum wartet')
       assert.ok(latest.get(0).members.some(member=>member.buffering))
       await assertStationary(b)
+      const pause=b.calls.find(row=>row.op==='buffer'&&row.buffering)
+      assert.ok(Number.isInteger(pause?.revision)&&Math.abs(pause.sample-first.position)<.08)
+      const elapsed=pause.sentAt-first.stamp
+      const offset=Math.abs(pause.anchor-pause.sample)
+      record('Stall after',elapsed,'ms, RPC',pause.receivedAt-pause.sentAt,'ms, anchor difference',offset.toFixed(3),'s')
+      assert.ok(elapsed>=500)
+      if(process.env.KT_TEST_STALL_ANCHOR==='1')assert.ok(offset<.08)
       await resumeMovie(b)
       await Promise.all([watch(a),watch(b)])
       await sleep(1400)
       const difference=Math.abs((await time(a))-(await time(b)))
+      assert.ok(b.calls.some(row=>row.op==='buffer'&&!row.buffering&&row.sample===undefined))
       record('After buffering',difference.toFixed(3),'s')
       assert.ok(difference<1)
       await action(b,'room-menu')
@@ -320,6 +332,23 @@ async function run(transport, actors, selection = 'all') {
       await visible(a,'Quelle fehlt')
       assert.equal(await a.key('room-start').isDisabled(),true)
     })
+    await scenario('audio',[{}, {catalogPage:(_url,html)=>html().replaceAll('/main-0.webm','/audio.mp4')}],
+      async(a,b,offline,latest)=>{
+        const requests=[]
+        // Same media ID and exact same duration as the host's 45-second movie.
+        await serve(b.page,new Map([['audio.mp4',generate('audio',45)]]),requests)
+        await start(a)
+        await action(a,'room-ready')
+        await join(a,b)
+        await visible(b,'Keine Videospur erkannt')
+        await visible(a,'Quelle fehlt')
+        assert.ok(requests.includes('audio.mp4'))
+        assert.ok(b.calls.some(call=>call.op==='ready'&&call.ready===false))
+        assert.ok(!b.calls.some(call=>call.op==='ready'&&call.ready))
+        assert.equal(latest.get(1).members.find(person=>person.me).ready,false)
+        assert.equal(await b.key('room-ready').isDisabled(),true)
+        assert.equal(await a.key('room-start').isDisabled(),true)
+      })
     await scenario('match',[],async(a,b,offline,latest)=>{
       await a.tap('nav-together')
       await action(a,'room-match')

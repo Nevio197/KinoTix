@@ -8,6 +8,23 @@
     catch { return false }
   }
 
+  function hasVideo(video) {
+    if (!video.native) return video.videoWidth > 0 && video.videoHeight > 0
+    // Some Tizen streams report the active video before the complete list.
+    // Cache positive evidence for this load only. Empty lists may be temporary.
+    if (video.confirmedVideo) return true
+    for (const method of ['getTotalTrackInfo','getCurrentStreamInfo']) {
+      try {
+        const streams = video.api[method]()
+        if (streams.some(stream => stream?.type === 'VIDEO')) {
+          video.confirmedVideo = true
+          return true
+        }
+      } catch {}
+    }
+    return false
+  }
+
   const languages = {
     ger:'de', deu:'de', eng:'en', fra:'fr', fre:'fr', spa:'es', ita:'it', pol:'pl',
     tur:'tr', nld:'nl', dut:'nl', rus:'ru', jpn:'ja', kor:'ko', por:'pt', ara:'ar',
@@ -98,6 +115,7 @@
     state() { try { return this.api.getState() } catch { return 'NONE' } }
     close() {
       this.serial++
+      this.confirmedVideo = false
       this.paused = true
       this.buffering = false
       clearTimeout(this.seeking?.timer)
@@ -263,5 +281,5 @@
     }
   }
 
-  window.KinoTracks = {available, tracks, select, restore, create:() => new SamsungPlayer()}
+  window.KinoTracks = {available, hasVideo, tracks, select, restore, create:() => new SamsungPlayer()}
 })()

@@ -1,7 +1,7 @@
 {
   "name": "kinotix-tizen-tests",
   "private": true,
-  "version": "0.4.3",
+  "version": "0.4.4",
   "scripts": {
     "test": "node --test --test-concurrency=1 *.test.cjs"
   },

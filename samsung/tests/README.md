@@ -2,7 +2,13 @@
 
 ## Widget und Fernbedienung
 
-`room-buffer.test.cjs` prüft das Verhalten des gemeinsamen Players bei unterbrochener Datenzufuhr. `buffer-harness.cjs` liefert Chromium eine lokal erzeugte WebM-Datei über Media Source Extensions in zwei Teilen. Zwischen den Teilen muss die Videouhr stehen bleiben. Der Test beobachtet die echten Medienereignisse und die Meldungen an einen lokal nachgebildeten Raum. Er prüft kurze Aussetzer, eine ausdrückliche Positionsänderung der gastgebenden Person, Quellenwechsel, eine verlorene Antwort und den AVPlay-Adapter mit simulierten TV-Ereignissen. Beim Test mit zwei autorisierten Konten wird die Zufuhr des zweiten Browsers auf dieselbe Weise unterbrochen, bis der erste den Pufferzustand im Raum bestätigt.
+`room-video.test.cjs` vergleicht eine MP4 mit reinem AAC-Ton und eine stumme MP4 mit H.264-Bild. FFprobe prüft die tatsächlichen Spuren der beiden kurzen lokalen Testdateien. Chromium dekodiert sie im regulären Together-Player. Weitere Fälle prüfen eine Ersatzquelle mit anderer Laufzeit und den AVPlay-Adapter mit fehlenden, verzögerten oder ausschließlich in der aktiven Streamliste sichtbaren Videospuren.
+
+```sh
+node --test samsung/tests/room-video.test.cjs
+```
+
+`room-buffer.test.cjs` prüft das Verhalten des gemeinsamen Players bei unterbrochener Datenzufuhr. `buffer-harness.cjs` liefert Chromium eine lokal erzeugte WebM-Datei über Media Source Extensions in zwei Teilen. Zwischen den Teilen muss die Videouhr stehen bleiben. Der Test beobachtet die echten Medienereignisse und die Meldungen an einen lokal nachgebildeten Raum. Er prüft kurze Aussetzer, eine ausdrückliche Positionsänderung der gastgebenden Person, Quellenwechsel, eine verlorene Antwort und den AVPlay-Adapter mit simulierten TV-Ereignissen. Beim Test mit zwei autorisierten Konten wird die Zufuhr des zweiten Browsers auf dieselbe Weise unterbrochen, bis der erste den Pufferzustand im Raum bestätigt. Zwei zusätzliche Fälle prüfen eine zulässige Position und eine während einer ausstehenden Abfrage veraltete Raumrevision. Ein gesperrter Gast darf die Gruppe anhalten. Sein Abspielstand verschiebt dabei den Haltepunkt nicht.
 
 ```sh
 node --test samsung/tests/room-buffer.test.cjs
@@ -40,7 +46,7 @@ Die folgenden Tests prüfen die Pfadbereinigung und die Ablehnung unbekannter Pf
 python3 samsung/tests/test_transport_paths.py
 ```
 
-Für eine Prüfung der gepackten Version die eigenen vertrauenswürdigen WGT-Dateien jeweils in einen leeren Ordner entpacken. `WIDGET_DIR` und `KT_PRIOR_WIDGET_DIR` benötigen absolute Pfade. Der zusätzliche Upgradetest lädt zunächst die bisherige App, richtet zwei Profile mit Merklisten und einem Wiedergabestand ein und ersetzt anschließend nur die Widget-Dateien im selben Browserspeicher. Die Prüfung lässt sich mit den Ausgangsversionen 0.3.0, 0.4.0, 0.4.1 und 0.4.2 wiederholen.
+Für eine Prüfung der gepackten Version die eigenen vertrauenswürdigen WGT-Dateien jeweils in einen leeren Ordner entpacken. `WIDGET_DIR` und `KT_PRIOR_WIDGET_DIR` benötigen absolute Pfade. Der zusätzliche Upgradetest lädt zunächst die bisherige App, richtet zwei Profile mit Merklisten und einem Wiedergabestand ein und ersetzt anschließend nur die Widget-Dateien im selben Browserspeicher. Die Prüfung lässt sich mit den Ausgangsversionen 0.3.0, 0.4.0, 0.4.1, 0.4.2 und 0.4.3 wiederholen.
 
 ```sh
 export WIDGET_DIR="$PWD/dist/samsung/qa/widget"
@@ -59,7 +65,9 @@ KT_TEST_LIVE=1 KT_TEST_A='/geschützter/Pfad/a.json' KT_TEST_B='/geschützter/Pf
   node samsung/tests/live.cjs
 ```
 
-Als letztes Argument ist ein einzelner Test möglich. Verfügbar sind `profile`, `watch`, `rejoin`, `episode`, `buffer`, `version`, `missing`, `match`, `no-overlap` und `later`. Der Test erfasst zwölf Positionspaare nach dem Countdown sowie Unterschiede nach Verbindungsverlust, simuliertem Nachladen und spätem Einstieg. Die Differenz muss jeweils unter einer Sekunde bleiben. Das verifiziert Raumdienst und Verhalten der TV-Oberfläche auf einem Rechner. Für Aussagen zu WAN-Verbindungen, AVPlay und dem Tizen-Schlüsselspeicher ist ein weiterer Durchlauf auf autorisierten Geräten in getrennten Netzwerken erforderlich.
+Als letztes Argument ist ein einzelner Test möglich. Verfügbar sind `profile`, `watch`, `rejoin`, `episode`, `buffer`, `version`, `missing`, `audio`, `match`, `no-overlap` und `later`. Der Test erfasst zwölf Positionspaare nach dem Countdown sowie Unterschiede nach Verbindungsverlust, unterbrochener Datenzufuhr und spätem Einstieg. Die Differenz muss jeweils unter einer Sekunde bleiben. Das verifiziert Raumdienst und Verhalten der TV-Oberfläche auf einem Rechner. Für Aussagen zu WAN-Verbindungen, AVPlay und dem Tizen-Schlüsselspeicher ist ein weiterer Durchlauf auf autorisierten Geräten in getrennten Netzwerken erforderlich.
+
+Der Fall `audio` liefert dem Gast eine echte AAC-Datei mit derselben Laufzeit von 45 Sekunden wie das Video des Gastgebers. Die fehlende Videospur muss den Countdown verhindern. Die lokalen MP4-Dateien werden von `room-mp4.cjs` erzeugt und mit FFprobe untersucht. Bei `KT_TEST_STALL_ANCHOR=1` prüft der Fall `buffer` zusätzlich, dass der aktuelle Dienst die gemeldete Position des steuerberechtigten Gastes mit weniger als 80 Millisekunden Unterschied übernimmt. Der Test protokolliert die Wartezeit bis zur Meldung, die Antwortzeit und die Abweichung.
 
 Der Fall `rejoin` prüft den Wiedereinstieg aus der Raumliste, den erneuten Beitritt mit demselben Code, 16,5 Sekunden ohne Kontakt und eine inzwischen fehlende Quelle. Nur die Rückkehr aus der Raumliste setzt `rejoin` ein einziges Mal. Der Test wartet auf die erneute Medienprüfung und prüft, dass der Raum bis zur ausdrücklichen Bestätigung gesperrt bleibt.
 
@@ -71,7 +79,7 @@ Der Vergleich benötigt Python mit `lxml` und `cryptography` ab 42. Nur eigene v
 python3 samsung/tests/verify-widget.py \
   '/privat/Bisheriges-Paket.wgt' \
   '/privat/Neues-signiertes-Paket.wgt' \
-  dist/samsung/KinoTix-0.4.3-Samsung-unsigned.wgt
+  dist/samsung/KinoTix-0.4.4-Samsung-unsigned.wgt
 ```
 
 Mit `node samsung/tests/build-preview.cjs` lässt sich die gebündelte MP4Box.js-Datei samt Lizenz aus den festgelegten npm-Versionen neu erzeugen. Das ändert die Widget-Quelldateien. Danach das Paket neu bauen und alle Prüfungen wiederholen.

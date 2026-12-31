@@ -485,6 +485,7 @@
       const {video, panel, title, episode} = session
       let prepared = false, approved = false, started = false, disconnected = false
       let stalledAt = null, pendingBuffer = false, retryBufferAt = 0, observed = state
+      let stallPoint = null, lastFrame = null
       let checkedDuration = 0, working = false, blocked = false
       const current = () => active === controller && !!client && session.panel.isConnected
       const lobby = el('section','party party-two room-overlay')
@@ -533,12 +534,13 @@
       }
 
       async function begin(position) {
-        if (command || !state.host || !member(state)?.ready || !approved || !prepared || state.started) return
+        if (command || !state.host || !member(state)?.ready || !approved || !prepared || state.started || !hasData()) return
         await send('start', {position})
       }
 
       async function confirm() {
-        if (!current() || !prepared || working) return
+        if (!current() || !prepared || working || !hasData()) return
+        const variant = session.selected
         const duration = video.duration
         if (!Number.isFinite(duration) || duration <= 0) return
         working = true
@@ -546,6 +548,11 @@
         if (title.edition) update.edition = await KinoFormats.sha256(title.edition.toLowerCase().normalize('NFD')
           .replace(/ß/g,'ss').replace(/[^a-z0-9]/g,''))
         if (!current()) return
+        if (session.selected !== variant || !prepared || !hasData()) {
+          working = false
+          refresh()
+          return
+        }
         const success = await send('ready', update)
         if (!current()) return
         approved = Boolean(success && member(state)?.ready)
@@ -573,7 +580,8 @@
         const allReady = available.length >= 2 && available.every(person => person.ready)
         const hostReady = Boolean(state.members.find(person => person.host)?.ready)
         const preparedLabel = prepared ? 'Geprüft · ' + timeLabel(video.duration) + ' Laufzeit' :
-          blocked ? 'Quelle nicht verfügbar' : 'Quelle wird geprüft …'
+          blocked && session.videoMissing ? 'Keine Videospur erkannt. Ein Film mit Bild ist erforderlich.' :
+            blocked ? 'Quelle nicht verfügbar' : 'Quelle wird geprüft …'
         waiting.textContent = [preparedLabel, !me?.ready && me?.reason === 'recheck' && 'Bitte bestätige deine Bereitschaft erneut.',
           !state.host && !hostReady && 'Die gastgebende Person prüft zuerst.',
           approved && !state.started && (allReady ? 'Alle sind bereit.' : 'Es fehlen noch Zusagen.')].filter(Boolean).join(' · ')
@@ -609,7 +617,7 @@
       }
 
       function hasData(recovering = true) {
-        if (!session.ready || video.seeking || video.error) return false
+        if (!session.ready || video.seeking || video.error || !KinoTracks.hasVideo(video)) return false
         if (video.native) return !video.buffering
         if (video.readyState < 3) return false
         if (!recovering) return true
@@ -625,12 +633,31 @@
         return false
       }
 
+      function frame() {
+        const position = video.currentTime
+        if (!prepared || !started || !session.ready || !session.playing || !state.playing ||
+            video.paused || video.seeking || video.error || session.seeking() || !Number.isFinite(position) ||
+            position < 0 || !Number.isFinite(video.duration) || position >= video.duration) return null
+        return {position,rev:state.rev,stamp:performance.now()}
+      }
+
+      function stall() {
+        if (stalledAt !== null) return
+        stalledAt = performance.now()
+        // Freeze both fields before entering the RPC queue. A replacement
+        // source may still point at zero, so keep only a recent verified frame.
+        const here = frame() || lastFrame
+        stallPoint = here && here.rev === state.rev && stalledAt - here.stamp < 3000 ?
+          {position:here.position, rev:here.rev} : {rev:state.rev}
+      }
+
       function reportBuffer(value) {
         if (!current() || !client.online || pendingBuffer || working || command || performance.now() < retryBufferAt) return
-        // Buffering is not a seek. The server alone freezes and advances its
-        // clock, also for a guest who cannot control a locked room.
+        // This is a sample, never a seek. The server selects the pause point
+        // after checking the role, revision and age of the sampled position.
         pendingBuffer = true
-        void send('buffer', {buffering:value}).then(ok => {
+        const report = value ? {buffering:true,...stallPoint} : {buffering:false}
+        void send('buffer', report).then(ok => {
           if (!ok) retryBufferAt = performance.now() + 850
         }).finally(() => { pendingBuffer = false })
       }
@@ -642,10 +669,12 @@
         const me = member(state)
         const loaded = hasData(!prepared || stalledAt !== null || pendingBuffer || me?.buffering)
         if (!prepared && !blocked && loaded) playable()
-        // Only a new, explicit room position may interrupt a pending load.
-        // A buffering pause merely freezes the projected position at its time.
+        if (loaded && !lost && !document.hidden) lastFrame = frame()
+        // The server can pause at a recently stalled frame. Only a separate
+        // host gesture may override a pending load with a seek.
+        const bufferPause = observed.playing && !state.playing && state.members.some(person=>person.buffering)
         const jump = observed.rev !== state.rev && observed.started && state.started &&
-          Math.abs(state.position - KinoCore.target(observed,state.at)) > 2
+          !bufferPause && Math.abs(state.position - KinoCore.target(observed,state.at)) > 2
         if (!command && !session.seeking() && (!video.seeking || jump) && !lost && !document.hidden &&
             prepared && started && session.ready) {
           observed = state
@@ -659,7 +688,7 @@
         if (activeRoom && !blocked && !loaded && !ended && (approved || me.buffering)) {
           // Keep the original deadline through repeated waiting, seeking and
           // source changes. Drift correction must never create a new seek here.
-          if (state.playing || me.buffering) stalledAt ??= performance.now()
+          if (state.playing || me.buffering) stall()
           if (stalledAt !== null && performance.now() - stalledAt >= 600 && !me.buffering && state.playing) {
             reportBuffer(true)
           }
@@ -668,7 +697,7 @@
           return
         }
         if (loaded && stalledAt !== null) session.clearLoading()
-        if (loaded || ended || blocked) stalledAt = null
+        if (loaded || ended || blocked) stalledAt = stallPoint = null
         if (activeRoom && me.buffering && (blocked || ended || loaded && started)) {
           setPaused()
           if (!command && !working && !pendingBuffer) {
@@ -711,7 +740,7 @@
         if (!current() || !hasData() || !Number.isFinite(video.duration) || video.duration <= 0) return
         if (pendingBuffer || member(state)?.buffering) setPaused()
         if (stalledAt !== null) session.clearLoading()
-        stalledAt = null
+        stalledAt = stallPoint = null
         if (prepared) return
         prepared = true
         blocked = false
@@ -734,12 +763,12 @@
       }
 
       function wait() {
-        if (current() && approved && state.started && state.playing) stalledAt ??= performance.now()
+        if (current() && approved && state.started && state.playing) stall()
       }
 
       function failed() {
         if (!current()) return
-        stalledAt = null
+        stalledAt = stallPoint = lastFrame = null
         prepared = approved = false
         blocked = true
         void send('ready', {media:state.media, ready:false})

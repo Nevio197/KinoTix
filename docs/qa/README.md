@@ -1,5 +1,7 @@
 # Together im Internet unter Windows und macOS
 
+Der ergänzende [Gruppentest mit allen fünf Plattformen](gruppe/README.md) vergleicht jeweils vier gleichzeitig laufende Player im selben Raum.
+
 Am 31. Dezember 2026 liefen zwei eigenständige Electron-Player aus den gepackten Anwendungen mit unterschiedlichen temporären Konten. Der Mac mit Apple Silicon war Gastgeber und der Windows-x64-Rechner bei GitHub Actions Gast. Beide nutzten in den ersten drei Läufen ihre eigene lokale Kopie des KinoTix-Startvideos, ab dem vierten Lauf ein nummeriertes Testvideo. Die Tests starteten mit vorbereiteten Anmeldesitzungen und bedienten die Oberfläche per Skript. Authentifizierung, Raumzustand und Zeitstempel kamen über HTTPS vom bereitgestellten Dienst. Die Medien blieben auf den Geräten.
 
 | Durchlauf | Stabile Paare | Median | 95. Perzentil | Maximum | Unkorrigiertes stabiles Maximum | Während absichtlicher Störung |

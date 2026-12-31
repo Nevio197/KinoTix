@@ -10,7 +10,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 35
     env:
-      QA_PREVIOUS: '0.4.11'
+      QA_PREVIOUS: '0.5.4'
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
@@ -19,16 +19,16 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Install original 0.4.11 on clean runner
+      - name: Install original 0.5.4 on clean runner
         shell: pwsh
         run: |
           $file = "$env:RUNNER_TEMP\old.exe"
-          Invoke-WebRequest "https://github.com/Nevio197/KinoTix/releases/download/v0.4.11/KinoTix-0.4.11-Windows-x64-Setup.exe" -OutFile $file
-          if ((Get-FileHash $file -Algorithm SHA256).Hash -ne 'dad349c42153ae823abb86ffcf07fadf9b136b2e23b8241f829847eaed0b4596') { throw 'Unexpected previous installer hash' }
+          Invoke-WebRequest "https://github.com/Nevio197/KinoTix/releases/download/v0.5.4/KinoTix-0.5.4-Windows-x64-Setup.exe" -OutFile $file
+          if ((Get-FileHash $file -Algorithm SHA256).Hash -ne '47638f817ce8627fda25b0d0ab8b9eb3c407ca9e4b4520046c3e003c53719a7d') { throw 'Unexpected previous installer hash' }
           $process = Start-Process -FilePath $file -ArgumentList '/S', '/currentuser' -PassThru -Wait
-          if ($process.ExitCode -ne 0) { throw 'Cannot install 0.4.11' }
+          if ($process.ExitCode -ne 0) { throw 'Cannot install 0.5.4' }
           $app = "$env:LOCALAPPDATA\Programs\KinoTix\KinoTix.exe"
-          if (!(Test-Path -LiteralPath $app)) { throw 'Missing 0.4.11 app' }
+          if (!(Test-Path -LiteralPath $app)) { throw 'Missing 0.5.4 app' }
           Write-Host "Installed $((Get-Item $app).VersionInfo.ProductVersion)"
       - run: npm ci --ignore-scripts --prefix app
       - run: npm ci --ignore-scripts --prefix windows
@@ -38,14 +38,14 @@ jobs:
           $env:QA_UPGRADE_DIR="$env:RUNNER_TEMP\kt-upgrade-win"
           "QA_UPGRADE_DIR=$env:QA_UPGRADE_DIR" | Out-File $env:GITHUB_ENV -Append
           node scripts/upgrade-desktop.cjs seed
-      - name: Download the signed public update, quit 0.4.11 and relaunch the upgraded app
+      - name: Download the signed public update, quit 0.5.4 and relaunch the upgraded app
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $app = "$env:LOCALAPPDATA\Programs\KinoTix\KinoTix.exe"
           $version = node -p "require('./app/package.json').version"
           $versionBefore=(Get-Item -LiteralPath $app).VersionInfo.ProductVersion
-          if (!$versionBefore.StartsWith('0.4.11')) { throw 'Incorrect base installation' }
+          if (!$versionBefore.StartsWith('0.5.4')) { throw 'Incorrect base installation' }
           $runner = "$env:QA_UPGRADE_DIR\legacy"
           if (!(Test-Path "$runner\.upgrade-expected")) { throw 'Missing synthetic legacy profile' }
           $process = Start-Process -FilePath $app -ArgumentList "--user-data-dir=$runner", '--mute-audio', '--disable-gpu' -PassThru

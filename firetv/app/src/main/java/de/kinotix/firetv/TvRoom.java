@@ -230,7 +230,9 @@ final class TvRoom implements AutoCloseable {
 
     void restore(String room) {
         if (!ROOM.matcher(room).matches()) { listener.onProblem(explain("invalid"), true); return; }
-        begin(object("op","state","room",room));
+        // Only the explicit return from the saved room list invalidates the
+        // old lobby readiness. Polling below must never set this flag.
+        begin(object("op","state","room",room,"rejoin",true));
     }
 
     private void begin(JSONObject first) {

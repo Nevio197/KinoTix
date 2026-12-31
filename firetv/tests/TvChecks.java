@@ -25,7 +25,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 
 import static de.kinotix.firetv.TvJson.*;
 
@@ -42,6 +45,7 @@ public final class TvChecks extends Instrumentation {
     private int ack;
     private String role;
     private boolean denied;
+    private CountDownLatch resolverGate;
 
     @Override public void onCreate(Bundle extras) {
         super.onCreate(extras);
@@ -88,6 +92,8 @@ public final class TvChecks extends Instrumentation {
                 return null;
             });
             if ("trailer".equals(role)) trailer();
+            else if ("identity-filters".equals(role)) identityFilters();
+            else if ("conflict-ui".equals(role)) conflictUi();
             else if ("discovery".equals(role)) discovery();
             else if ("offline".equals(role)) offline();
             else if ("extras".equals(role)) extras();
@@ -270,6 +276,183 @@ public final class TvChecks extends Instrumentation {
                 "language",language, "runtime",minutes, "sources",sources(1).optJSONArray("sources")).toString()).get(0);
     }
 
+    private final List<String> regressions = new java.util.ArrayList<>();
+
+    private void verify(boolean passed, String label) {
+        if (passed) assertions++;
+        else regressions.add(label);
+    }
+
+    private void expectHits(TvDiscovery model, String query, List<TvLibrary.Title> pool, TvLibrary.Title... expected) {
+        List<TvLibrary.Title> results = new java.util.ArrayList<>();
+        for (TvDiscovery.Hit hit : model.search(query,pool)) results.add(hit.title);
+        verify(results.size() == expected.length && results.containsAll(Arrays.asList(expected)), query);
+    }
+
+    private void identityFilters() throws Exception {
+        TvDiscovery model = (TvDiscovery)get(activity,"discovery");
+        model.load(activity);
+        check(model.available(), "model available");
+        JSONObject input = object("id","identity-1","title","Shrek 2","year",2004,"imdb","tt0304141",
+                "sources",sources(1).getJSONArray("sources"));
+        TvLibrary.Title conflict = activity.library.importJson(input.toString()).get(0);
+        verify(conflict.meta.id().isEmpty() && conflict.meta.alias.isEmpty(), "conflicting identity");
+        verify(TvFilms.facts(conflict.meta) == null && TvFilms.trailer(conflict) == null, "wrong trailer");
+        verify(conflict.meta.collection.isEmpty() && conflict.meta.part == 0 && conflict.meta.minutes == 0,
+                "wrong collection or runtime");
+        verify(TvTogether.candidates(Arrays.asList(conflict)).isEmpty(),"wrong match candidate");
+        verify(!conflict.meta.matches(object("id","tt0304141"),false), "wrong room");
+        boolean rejected = false;
+        try { TvTogether.media(conflict,conflict.episodes.get(0)); }
+        catch (IllegalArgumentException expected) { rejected = true; }
+        verify(rejected,"wrong room creation");
+        TvTrip.Plan plan = TvTrip.build(activity.library,Arrays.asList(conflict),new java.util.HashSet<>(),
+                new java.util.HashSet<>(),360,15_000_000_000L,720);
+        rejected = false;
+        try { plan.transfer(System.currentTimeMillis()); }
+        catch (IOException expected) { rejected = true; }
+        verify(!plan.portable && rejected,"no false travel hand-off");
+        TvLibrary.Title restored = null;
+        for (TvLibrary.Title item : new TvLibrary(activity).titles())
+            if (item.id.equals(conflict.id)) restored = item;
+        verify(restored != null && !restored.meta.named && restored.meta.id().isEmpty()
+                && !restored.episodes.isEmpty(),"persisted identity, local playback remains");
+        TvMeta incoming = TvMeta.parse("Shrek 2",input,true);
+        TvMeta saved = TvMeta.parse("Shrek 2",object("imdb","tt0304141","year",2004,"part",3,
+                "minutes",141,"collectionId","harrypotter","genres",new JSONArray().put("Fantasy")),true);
+        TvMeta upgraded = TvFilms.enrich("Shrek 2",saved);
+        verify(!upgraded.named && upgraded.minutes == 0 && upgraded.collection.isEmpty() && upgraded.genres.isEmpty(),
+                "discard incorrectly enriched 0.2.0 facts on upgrade");
+        verify(!TvFilms.enrich("Shrek 2",TvMeta.parse("Shrek 2",object("imdb","tt0304141"),true)).named,
+                "collision before saving inferred year");
+        verify(!TvFilms.enrich("Shrek 2 2004",TvMeta.parse("Shrek 2 2004",
+                object("imdb","tt0304141"),true)).named, "bare year collision");
+        verify(!TvFilms.enrich("Shrek 2",TvMeta.parse("Shrek 2",object("imdb","tt0304141","year",2003),true)).named,
+                "IMDb year collision");
+        verify(!TvMeta.parse("Film",object("imdb","tt0304141","imdbId","tt0298148"),true).named,"two IMDb fields");
+        verify(!TvMeta.parse("Film",object("imdb","tt0304141","sameAs",
+                new JSONArray().put("https://www.imdb.com/title/tt0298148/")),true).named,"IMDb array conflict");
+        verify(!TvMeta.details("Film",org.jsoup.Jsoup.parse("<a href='https://www.imdb.com/title/tt0304141/' "
+                + "data-imdb='tt0298148'>IMDb</a>"),"a",TvMeta.parse("Film",null,true)).named,
+                "conflicting IMDb selector attributes");
+        verify(!TvMeta.details("Film",org.jsoup.Jsoup.parse("<a data-imdb='tt0298148'>IMDb</a>"
+                + "<script type='application/ld+json'>{\"name\":\"Film\",\"@type\":\"Movie\","
+                + "\"sameAs\":\"https://www.imdb.com/title/tt0304141/\"}</script>"),
+                "a",TvMeta.parse("Film",null,true)).named,"conflicting IMDb and JSON-LD");
+        TvLibrary.Title correct = activity.library.importJson(input.put("imdb","tt0298148").toString()).get(0);
+        verify(correct.meta.id().equals("tt0298148") && correct.meta.minutes == 92,"repaired identity");
+        verify(!incoming.merge("Shrek 2",correct.meta).named,"conflicting metadata merge");
+        verify(!TvDiscovery.same(conflict, add("hp3","Harry Potter and the Prisoner of Azkaban",2004,"en",0)),
+                "false duplicate");
+        verify(TvFilms.enrich("Lokal übersetzter Titel",incoming).id().equals("tt0304141"), "translated title");
+        verify(TvMeta.parse("Blade Runner 2049",null,true).year == 0,"title number is not a date");
+        verify(TvMeta.parse("Test",object("duration","PT1H30M00S"),true).minutes == 90,"zero seconds");
+        TvLibrary.Title de = add("de","Abendsonne",2024,"de",90);
+        TvLibrary.Title en = add("en","Morgenlicht",2024,"English (Deutsch Untertitel)",89);
+        TvLibrary.Title both = add("both","Mittag",2024,"de,en",91);
+        TvLibrary.Title unknown = add("unknown","Stille",2024,"",0);
+        TvLibrary.Title captions = add("cc","Nacht",2024,"Deutsch Untertitel",90);
+        TvLibrary.Title noAudio = add("negated","Dämmerung",2024,"kein Deutsch",90);
+        List<TvLibrary.Title> audio = Arrays.asList(de,en,both,unknown,captions,noAudio);
+        verify(en.meta.languages.equals(Arrays.asList("en")),"audio and subtitles separated");
+        verify(captions.meta.languages.isEmpty() && noAudio.meta.languages.isEmpty(),"no spurious positive audio");
+        expectHits(model,"mit deutscher Tonspur",audio,de,both);
+        expectHits(model,"auf Englisch",audio,en,both);
+        expectHits(model,"English (Deutsch Untertitel)",audio,en,both);
+        expectHits(model,"kein Deutsch",audio,en);
+        expectHits(model,"ohne deutsche Tonspur",audio,en);
+        expectHits(model,"Englisch, aber kein Deutsch",audio,en);
+        expectHits(model,"kein Deutsch und höchstens 90 Minuten",audio,en);
+        JSONObject playable = sources(1);
+        playable.getJSONArray("sources").getJSONObject(0).put("language","English (Deutsch Untertitel)");
+        TvLibrary.Title source = activity.library.importJson(playable.put("id","identity-2")
+                .put("title","Fernweh").put("language","Deutsch").put("runtime",90).toString()).get(0);
+        expectHits(model,"mit deutscher Tonspur",Arrays.asList(source));
+        expectHits(model,"auf Englisch",Arrays.asList(source),source);
+        expectHits(model,"kein Deutsch",Arrays.asList(source),source);
+        JSONObject mixed = sources(1);
+        mixed.getJSONArray("sources").getJSONObject(0).getJSONArray("variants").getJSONObject(0).put("language","en");
+        TvLibrary.Title unknownTrack = activity.library.importJson(mixed.put("id","identity-3")
+                .put("title","Mosaik").put("runtime",90).toString()).get(0);
+        expectHits(model,"auf Englisch",Arrays.asList(unknownTrack),unknownTrack);
+        expectHits(model,"kein Deutsch",Arrays.asList(unknownTrack));
+        TvLibrary.Title subtitles = add("captions","Winter",2023,"English (Deutsch, Italienisch Untertitel)",90);
+        expectHits(model,"auf Englisch",Arrays.asList(subtitles),subtitles);
+        expectHits(model,"mit deutscher Tonspur",Arrays.asList(subtitles));
+        JSONArray episodes = new JSONArray();
+        for (int ep = 1; ep <= 2; ep++) {
+            JSONObject row = sources(ep);
+            row.getJSONArray("sources").getJSONObject(0).put("language",ep == 1 ? "Deutsch" : "Englisch");
+            episodes.put(row);
+        }
+        TvLibrary.Title show = activity.library.importJson(object("id","identity-4","title","Sommer",
+                "language","de","runtime",45,"episodes",episodes).toString()).get(0);
+        expectHits(model,"Serie mit deutscher Tonspur",Arrays.asList(show));
+        expectHits(model,"Serie ohne Deutsch",Arrays.asList(show));
+        TvLibrary.Title before = add("before","Rundfahrt",2024,"de",119);
+        TvLibrary.Title edge = add("edge","Wind",2024,"de",120);
+        TvLibrary.Title after = add("after","Meer",2024,"de",121);
+        List<TvLibrary.Title> times = Arrays.asList(de,en,both,unknown,before,edge,after);
+        for (String query : new String[]{"höchstens 1h30min","maximal 1 Stunde 30 Minuten",
+                "höchstens 1,5 Stunden", "höchstens eine Stunde und 30 Minuten", "nicht länger als 90 Minuten",
+                "nicht mehr als 90 Minuten"}) expectHits(model,query,times,de,en);
+        expectHits(model,"unter 1h30min",times,en);
+        expectHits(model,"unter 1 Minute",times);
+        expectHits(model,"mit deutscher Tonspur und höchstens 1h30min",times,de);
+        expectHits(model,"über 120 Minuten",times,after);
+        expectHits(model,"mehr als 120 Minuten",times,after);
+        expectHits(model,"ab 2h",times,edge,after);
+        expectHits(model,"nicht unter 120 Minuten",times,edge,after);
+        expectHits(model,"nicht über 90 Minuten",times,en,de);
+        expectHits(model,"höchstens eine Stunde und dreißig Minuten",times,en,de);
+        expectHits(model,"mindestens 120 Minuten",times,edge,after);
+        expectHits(model,"über 90 Minuten und unter 2 Stunden",times,both,before);
+        check(regressions.isEmpty(), "Failed " + regressions.size() + " " + regressions);
+    }
+
+    private void conflictUi() throws Exception {
+        TvLibrary library = activity.library;
+        check(!library.isAccountLibrary(),"guest-only playback fixture");
+        JSONObject input = object("id","identity-playback-"+SystemClock.elapsedRealtime(),
+                "title","Shrek 2","year",2004,"imdb","tt0304141",
+                "sources",new JSONArray().put(object("url","https://example.invalid/fixture.webm","height",360)));
+        TvLibrary.Title item = library.importJson(input.toString()).get(0);
+        TvLibrary.Variant variant = item.episodes.get(0).sources.get(0).variants.get(0);
+        String original = variant.url;
+        try {
+            field(variant,"url").set(variant,new File(directory,testClip()).toURI().toASCIIString());
+            main(() -> { activity.openTitle(item,false,MainActivity.Page.HOME); return null; });
+            long deadline = SystemClock.elapsedRealtime()+8000;
+            while (SystemClock.elapsedRealtime()<deadline
+                    && !main(() -> findText(activity.body,TvMeta.CONFLICT_MESSAGE)!=null)) SystemClock.sleep(75);
+            check(main(() -> findText(activity.body,TvMeta.CONFLICT_MESSAGE)!=null
+                    && findText(activity.body,"Weitere Teile")==null),"warning instead of incorrect film series");
+            check(main(() -> findText(activity.body,"Merken").performClick() && library.isSaved(item)),
+                    "save conflicting title locally");
+            waitForIdleSync();
+            check(main(() -> findText(activity.body,"Abspielen").requestFocus()),"focus local playback");
+            sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_CENTER);
+            awaitPlayback(1000,"local playback despite conflicting IMDb");
+            sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_MEDIA_PAUSE);
+            main(() -> { activity.releasePlayer(); return null; });
+            field(variant,"url").set(variant,original);
+            TvLibrary.Progress before = library.latest(item);
+            check(before != null && before.positionMs > 0,"local progress saved");
+            TvLibrary.Title fixed = library.nameVideo(item,"Shrek 2 (2004)");
+            TvLibrary restored = new TvLibrary(activity);
+            TvLibrary.Title persisted = null;
+            for (TvLibrary.Title entry : restored.titles()) if (entry.id.equals(item.id)) persisted = entry;
+            check(persisted != null && fixed.meta.id().equals("tt0298148") && persisted.meta.id().equals("tt0298148")
+                    && TvTogether.candidates(Arrays.asList(persisted)).containsKey("tt0298148"),"confirmed repair");
+            check(restored.isSaved(persisted) && restored.latest(persisted).positionMs == before.positionMs,
+                    "profile data survive title repair");
+        } finally {
+            main(() -> { activity.releasePlayer(); return null; });
+            field(variant,"url").set(variant,original);
+            library.remove(item);
+        }
+    }
+
     private void discovery() throws Exception {
         TvDiscovery model = (TvDiscovery)get(activity,"discovery");
         model.load(activity);
@@ -434,6 +617,18 @@ public final class TvChecks extends Instrumentation {
         return media.getSelectedTrack(type);
     }
 
+    private void awaitPlayback(long minimumMs, String label) throws Exception {
+        long deadline = SystemClock.elapsedRealtime()+7500;
+        boolean playing;
+        do {
+            playing = main(() -> activity.player != null && activity.player.ready() && !activity.player.busySeeking()
+                    && activity.player.actuallyPlaying() && activity.player.getPositionMs() >= minimumMs);
+            if (playing) break;
+            SystemClock.sleep(75);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        check(playing,label);
+    }
+
     private void cancelLoad() throws Exception {
         TvLibrary.Title loading = add("unavailable","Nicht erreichbarer Testfilm",2024,"de",80);
         main(() -> { activity.openResolved(loading,loading.episodes.get(0),false); return null; });
@@ -450,8 +645,7 @@ public final class TvChecks extends Instrumentation {
         sampleLibrary();
         TvLibrary.Title local = find("Nord");
         main(() -> { activity.openResolved(local,local.episodes.get(0),false); return null; });
-        SystemClock.sleep(2200);
-        check(main(() -> activity.player != null && activity.player.actuallyPlaying()),"independent local playback");
+        awaitPlayback(1,"independent local playback");
         main(() -> { activity.releasePlayer(); return null; });
     }
 
@@ -512,8 +706,7 @@ public final class TvChecks extends Instrumentation {
         new TvQuality(activity.library,film,episode).choose(-1);
         activity.library.saveProgress(episode,4500,30000,false);
         main(() -> { activity.openResolved(film,episode,false); return null; });
-        SystemClock.sleep(2200);
-        check(main(() -> activity.player.ready() && activity.player.getPositionMs()>=4500),"real H264 and AAC");
+        awaitPlayback(4500,"real H264 and AAC");
         sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_MEDIA_PAUSE);
         SystemClock.sleep(300);
         check(main(() -> !activity.player.isPlaying()),"paused before quality selection");
@@ -746,6 +939,19 @@ public final class TvChecks extends Instrumentation {
         check(TvRoom.code("kinotix://join/ab23-4567 89c0").equals("AB23456789C0"), "QR normalization");
         check(TvRoom.code("https://example.invalid/AB23456789C0").isEmpty(), "reject foreign link");
         check(TvRoom.code("kinotix://join/000000000000?token=x").isEmpty(), "reject arbitrary parameters");
+        main(() -> {
+            party.invite("AB23456789C0");
+            party.accountChanged();
+            check(!((String)get(party,"pendingInvite")).isEmpty(),"guest invitation survives sign-in");
+            String original = activity.accountId;
+            try {
+                activity.accountId = "00000000-0000-0000-0000-000000000001";
+                party.accountChanged();
+                check(((String)get(party,"pendingInvite")).isEmpty(),"old invitation discarded on account change");
+            } finally { activity.accountId = original; }
+            activity.showHome();
+            return null;
+        });
         TvMeta unknown = TvMeta.parse("Die Stärke (2024)", null, true);
         TvMeta explicit = TvMeta.parse("DIE STARKE", object("year",2024,"imdb","tt1234567"), true);
         check(unknown.alias.equals(explicit.alias), "identity normalization");
@@ -772,6 +978,20 @@ public final class TvChecks extends Instrumentation {
                 .put(object("ready",true,"online",true)), "rev",1,"now",100000,"at",103000,"position",10,"playing",true);
         TvRoom.State state = new TvRoom.State(room);
         check(state.allReady(), "all ready");
+        java.util.concurrent.LinkedBlockingQueue<JSONObject> sent = new java.util.concurrent.LinkedBlockingQueue<>();
+        TvRoom connection = new TvRoom(request -> { sent.offer(request); return room.put("ok",true); },
+                new TvRoom.Listener() {
+                    public void onState(TvRoom.State reply, String operation) {}
+                    public void onProblem(String reason, boolean terminal) {}
+                    public void onLeave() {}
+                });
+        try {
+            main(() -> { connection.restore(state.room); return null; });
+            JSONObject initial = sent.poll(5,TimeUnit.SECONDS), poll = sent.poll(5,TimeUnit.SECONDS);
+            check(initial != null && "state".equals(string(initial,"op")) && Boolean.TRUE.equals(initial.opt("rejoin")),
+                    "saved room explicitly rejoined");
+            check(poll != null && "state".equals(string(poll,"op")) && !poll.has("rejoin"),"plain heartbeat");
+        } finally { main(() -> { connection.close(); return null; }); }
         TvRoom.Goal goal = new TvRoom.Goal(state, 102000, 10000);
         check(!goal.play && goal.delay == 1000 && !goal.seek,"countdown");
         goal = new TvRoom.Goal(state, 104000, 10500);
@@ -791,9 +1011,7 @@ public final class TvChecks extends Instrumentation {
         check(activity.library.toggleSaved(movie) == false && activity.library.latest(movie).positionMs == 12000,
                 "restored guest list and progress");
         main(() -> { activity.openResolved(movie, movie.episodes.get(0), false); return null; });
-        SystemClock.sleep(2200);
-        check(main(() -> activity.player != null && activity.player.ready() && activity.player.getPositionMs() > 12500),
-                "actual WebM playback");
+        awaitPlayback(12501,"actual WebM playback");
         sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_MEDIA_PAUSE);
         long paused = main(() -> activity.player.getPositionMs());
         SystemClock.sleep(750);
@@ -900,6 +1118,13 @@ public final class TvChecks extends Instrumentation {
             case "unavailable": substitute("absent.webm"); break;
             case "short": substitute("other.webm"); break;
             case "normal": substitute(testClip()); break;
+            case "pause-lobby": party.pause(); break;
+            case "resume-lobby": party.resume(); break;
+            case "hold-lookup":
+                CountDownLatch gate = resolverGate = new CountDownLatch(1);
+                ((ExecutorService)get(party,"resolver")).submit(() -> gate.await(30,TimeUnit.SECONDS));
+                break;
+            case "release-lookup": resolverGate.countDown(); break;
             case "retry":
                 Method open = TvTogether.class.getDeclaredMethod("open", TvRoom.State.class);
                 open.setAccessible(true);

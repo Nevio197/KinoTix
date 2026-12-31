@@ -16,11 +16,16 @@ Die Suche zeigt sofort Treffer aus deiner Mediathek. Kataloge mit hinterlegtem S
 
 Für einen einzelnen Link mit unbekanntem Filmtitel kannst du in den Details **Titel festlegen** wählen. Trage auf beiden Geräten denselben Titel und das Jahr in Klammern ein. Bei bekannten Katalogfilmen wird die bestätigte IMDb-Kennung bevorzugt. Ein Dateiname allein wird nie zur Raumkennung.
 
+Ab 0.2.1 prüft KinoTix die eigene Quelle beim Wiedereinstieg vor dem gemeinsamen Start erneut. Das gilt auch nach einer längeren Verbindungsunterbrechung. Ist eine Datei inzwischen verschwunden, wähle nach der Korrektur **Erneut prüfen**. Ein Kontowechsel verwirft die ausstehende Einladung des vorherigen Kontos.
+
+Bei widersprüchlichen Filmangaben bleibt die eigene Wiedergabe möglich. KinoTix blendet die unklare Zuordnung für Trailer und Filmreihen aus und verwendet sie weder für Film-Match und Together noch für die Reiseübergabe. Korrigiere Titel, Jahr und IMDb-Kennung in der Medienliste oder im Katalog und aktualisiere die Quelle.
+
 ## Persönliche Mediathek
 
 - Wähle **Anpassen**, um jede Reihe zu verschieben oder auszublenden. **Standard wiederherstellen** setzt die Auswahl zurück.
 - Halte den Fokus auf einem Titel, damit eine verfügbare, eindeutig zugeordnete Vorschau nach etwa zwei Sekunden stumm starten kann. Bei langsamer Verbindung bleibt das Cover bis zum ersten Videobild stehen. Unter **Einstellungen** lassen sich automatische Trailer ausschalten.
 - Bestätigte Filmreihen erscheinen horizontal über weiteren Empfehlungen. Die KI-Suche vergleicht die lokalen Titel mit einem eingebetteten mehrsprachigen Modell. Sie berücksichtigt nur bestätigte Angaben für Laufzeit und Tonspur. Ein deutschsprachiger Trailer belegt keine deutsche Filmfassung. Die klassische Suche bleibt separat erreichbar.
+- Die KI-Suche versteht ab 0.2.1 auch „mit deutscher Tonspur und höchstens 1h30min“ und „mehr als 120 Minuten“. Die erste Angabe schließt 90 Minuten ein, die zweite beginnt bei 121 Minuten. „Kein Deutsch“ verlangt bestätigten anderen Ton. Ein deutscher Untertitel zählt dabei nicht als Tonspur.
 - Unter **Wiedergabe → Quelle und Qualität** wählst du Automatik oder eine feste Quelle und Auflösung. Der native Player verarbeitet adaptive Streams. Bei separaten Varianten begrenzt KinoTix automatische Wechsel auf dieselbe Quelle, Folge, Sprache und Fassung. Lokale Messungen beeinflussen die Reihenfolge der Quellen.
 - **Wrapped** zeigt die gemessene Sehzeit und die verfügbaren Jahreskarten. Vorhandene Abspielpositionen ersetzen keine historischen Messungen. Die Abschlusskarte lässt sich freiwillig per QR-Code als Text übernehmen. Die Erfassung lässt sich in Wrapped oder unter **Einstellungen → Statistik für dieses Profil** abschalten.
 

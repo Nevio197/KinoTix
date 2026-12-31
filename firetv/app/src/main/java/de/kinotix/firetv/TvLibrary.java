@@ -1036,12 +1036,11 @@ final class TvLibrary {
         LinkedHashMap<String, Title> listing = new LinkedHashMap<>();
         for (Title title : found) {
             Title prior = titles.get(title.id);
-            if (prior != null && source.id.equals(prior.catalogId)
+            if (prior != null && !prior.meta.conflicted && !title.meta.conflicted && source.id.equals(prior.catalogId)
                     && TvMeta.normalize(TvMeta.baseTitle(prior.title,prior.meta.year)).equals(
                             TvMeta.normalize(TvMeta.baseTitle(title.title,title.meta.year)))) {
                 TvMeta facts = title.meta.merge(title.title,prior.meta);
-                if ((facts.year == 0 || prior.meta.year == 0 || facts.year == prior.meta.year)
-                        && (facts.imdb.isEmpty() || prior.meta.imdb.isEmpty() || facts.imdb.equals(prior.meta.imdb))) {
+                if (!facts.conflicted) {
                     title = new Title(title.id,title.title,title.poster == null || title.poster.isEmpty() ? prior.poster : title.poster,
                             title.provider,prior.description,title.isSeries || prior.isSeries,Collections.emptyList(),
                             title.catalogId,title.address,facts);

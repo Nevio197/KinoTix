@@ -13,7 +13,7 @@ import time
 PACKAGE = 'de.kinotix.firetv'
 COMPONENT = f'{PACKAGE}.qa/{PACKAGE}.TvChecks'
 ROOT = Path(__file__).resolve().parents[2]
-REPORT = ROOT / 'dist/firetv-qa'
+REPORT = ROOT / os.environ.get('KINOTIX_FIRETV_QA_DIR','dist/firetv-qa')
 pool = concurrent.futures.ThreadPoolExecutor(max_workers=4)
 
 
@@ -180,6 +180,34 @@ def exercise(a, b):
     b.send('normal')
     b.send('retry')
     both(lambda s: s['all'] and not s['started'] and s['episode'] == 1, 'two preloaded paused players')
+    for mode in ('saved', 'code', 'inactive'):
+        # Hold the real source resolver, leaving both RPC clients running.
+        # During this window no earlier ready status may authorize a start.
+        b.send('hold-lookup')
+        try:
+            if mode == 'inactive':
+                b.send('pause-lobby')
+                b.send('unavailable')
+                time.sleep(16.5)
+                b.send('resume-lobby')
+            else:
+                b.send('disconnect')
+                if mode == 'saved':
+                    b.send('dashboard')
+                    b.send('click', text='Letzten Raum wieder öffnen')
+                else:
+                    b.send('join',code=host['code'])
+            b.wait(lambda s: s['reason']=='recheck' and not s['ready'] and not s['started'], mode+' recheck')
+            a.wait(lambda s: not s['all'] and s['members']==2 and not s['started'], mode+' blocked start')
+            ok(mode+' lobby re-entry requires fresh local check')
+        finally:
+            b.send('release-lookup')
+        if mode == 'inactive':
+            b.wait(lambda s: s['reason']=='missing' and not s['ready'], 'expired source not reused')
+            ok('no stale ready after long absence and missing source')
+            b.send('normal')
+            b.send('retry')
+        both(lambda s: s['all'] and not s['started'] and s['duration']>0, mode+' lobby ready after preflight')
     a.press('DPAD_CENTER')
     a.wait(lambda s: s['started'] and not s['playing'], 'countdown')
     both(lambda s: s['playing'], 'countdown and start')

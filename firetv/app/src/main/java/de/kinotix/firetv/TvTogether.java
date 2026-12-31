@@ -76,14 +76,17 @@ final class TvTogether implements TvRoom.Listener, AutoCloseable {
         }
         ui.margin(ui.body, ui.text("Öffne einen Film oder eine Folge und wähle „Together“. "
                 + "Geteilt werden nur Kennungen, Bereitschaft und Steuerbefehle.", 18, MUTED, false), 6);
+        TvLibrary owner = ui.library;
         Button join = ui.button("Code eingeben", () -> ui.prompt("Raum beitreten", "12 Stellen oder Einladungslink",
-                pendingInvite, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS, this::join));
+                pendingInvite, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS,
+                value -> { if (owner == ui.library) join(value); }));
         Button browse = ui.button("Film auswählen", ui::showHome);
         Button matching = ui.button("Film-Match starten", this::startMatch);
         ui.buttonRow(ui.body, join, browse, matching);
         String saved = ui.library.options().getString(TvRoom.SAVED, "");
         if (saved != null && !saved.isEmpty()) {
             Button resume = ui.button("Letzten Raum wieder öffnen", () -> {
+                if (active() || owner != ui.library || !owner.canShare()) return;
                 begin();
                 room.restore(saved);
             });
@@ -95,10 +98,10 @@ final class TvTogether implements TvRoom.Listener, AutoCloseable {
         if (!pendingInvite.isEmpty()) {
             String code = pendingInvite;
             pendingInvite = "";
-            new AlertDialog.Builder(ui).setTitle("Privatem Raum beitreten?")
+            roomDialog = new AlertDialog.Builder(ui).setTitle("Privatem Raum beitreten?")
                     .setMessage(formatCode(code) + "\nBeim Film-Match gleicht KinoTix eure Filmkennungen ab.")
                     .setNegativeButton("Abbrechen", null)
-                    .setPositiveButton("Beitreten", (d, i) -> join(code)).show();
+                    .setPositiveButton("Beitreten", (d, i) -> { if (owner == ui.library) join(code); }).show();
         }
     }
 
@@ -115,7 +118,15 @@ final class TvTogether implements TvRoom.Listener, AutoCloseable {
 
     boolean pendingLogin() { return !pendingInvite.isEmpty() && ui.library.canShare(); }
 
+    void accountChanged() {
+        // A guest may sign in to accept a link. An existing account cannot
+        // leave its pending invitation behind for a later account on this TV.
+        if (ui.accountId != null) pendingInvite = "";
+        reset();
+    }
+
     void startTitle(TvLibrary.Title title, int season) {
+        if (title.meta.conflicted) { ui.showError(TvMeta.CONFLICT_MESSAGE); return; }
         if (!ui.library.canShare()) { dashboard(); return; }
         if (!title.meta.named) {
             ui.showError("Diese Einzeldatei hat keine bestätigte Titelkennung. Wähle einen Katalogtitel "
@@ -130,9 +141,10 @@ final class TvTogether implements TvRoom.Listener, AutoCloseable {
             labels.add(title.isSeries ? "Staffel " + episode.season + " · Folge " + episode.episode : title.title);
         }
         if (available.isEmpty()) { ui.showError("Hier fehlt eine abspielbare Folge."); return; }
-        new AlertDialog.Builder(ui).setTitle("Privaten Raum erstellen")
+        TvLibrary owner = ui.library;
+        roomDialog = new AlertDialog.Builder(ui).setTitle("Privaten Raum erstellen")
                 .setItems(labels.toArray(new String[0]), (dialog, index) -> {
-                    if (active() || !ui.library.canShare()) return;
+                    if (active() || owner != ui.library || !owner.canShare()) return;
                     begin();
                     preferred = title;
                     room.create(media(title, available.get(index)));
@@ -179,12 +191,13 @@ final class TvTogether implements TvRoom.Listener, AutoCloseable {
             return;
         }
         int count = Math.min(200, films.size());
-        new AlertDialog.Builder(ui).setTitle("Private Auswahlrunde")
+        TvLibrary owner = ui.library;
+        roomDialog = new AlertDialog.Builder(ui).setTitle("Private Auswahlrunde")
                 .setMessage(count + " Filmkennungen zum Abgleich verwenden? Deine Einzelstimmen bleiben geheim. "
                         + "KinoTix überträgt weder Videolinks noch Dateien.")
                 .setNegativeButton("Abbrechen", null)
                 .setPositiveButton("Runde starten", (d, i) -> {
-                    if (active() || !ui.library.canShare()) return;
+                    if (active() || owner != ui.library || !owner.canShare()) return;
                     begin();
                     prepareCandidates();
                     room.match(films.keySet());
@@ -213,7 +226,8 @@ final class TvTogether implements TvRoom.Listener, AutoCloseable {
             renderMatch(s);
             return;
         }
-        if (!s.mediaKey.equals(loadedKey)) {
+        if (!s.mediaKey.equals(loadedKey) || verified && !s.started && !s.ready()
+                && "recheck".equals(string(s.self,"reason"))) {
             open(s);
             return;
         }
@@ -366,7 +380,8 @@ final class TvTogether implements TvRoom.Listener, AutoCloseable {
     }
 
     private void reportReadiness() {
-        if (!active() || suspended || loadedDuration <= 0) return;
+        if (!active() || suspended || missing || loadedDuration <= 0 || state() == null
+                || !state().mediaKey.equals(loadedKey) || ui.player == null || !ui.player.ready()) return;
         submitted = SystemClock.elapsedRealtime();
         room.ready(loadedDuration, submittedEdition);
     }

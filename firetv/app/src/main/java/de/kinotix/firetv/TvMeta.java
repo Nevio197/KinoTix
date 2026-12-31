@@ -26,13 +26,15 @@ final class TvMeta {
     private static final Pattern PRIVATE = Pattern.compile("(?i)(://|[/\\\\]|[?&]([a-z_]+)=|\\b(?:www|token|authorization)[.:=])");
     private static final Pattern NORMAL = Pattern.compile("[^a-z0-9]");
     private static final Pattern EDITION = Pattern.compile("[\\p{L}0-9 '’.-]{1,60}");
+    private static final Pattern CAPTION_NOTE = Pattern.compile("(?iu)\\s*\\([^()]*\\b(?:untertitel|subtitles?|subs?|ut)\\b[^()]*\\)");
+    static final String CONFLICT_MESSAGE = "Die Filmangaben widersprechen sich. Prüfe Titel, Erscheinungsjahr und IMDb-Kennung.";
     final String imdb, alias, edition, collection;
     final int year, minutes, part;
     final List<String> genres, languages;
-    final boolean named;
+    final boolean named, conflicted;
 
     private TvMeta(String title, boolean named, String imdb, int year, int minutes, List<String> genres,
-                   List<String> languages, String edition, String collection, int part) {
+                   List<String> languages, String edition, String collection, int part, boolean conflicted) {
         this.imdb = imdb;
         this.year = year;
         this.minutes = minutes;
@@ -42,8 +44,25 @@ final class TvMeta {
         this.collection = collection;
         this.part = part;
         String normalized = normalize(baseTitle(title, year));
-        this.named = named && !normalized.isEmpty() && !PRIVATE.matcher(title).find();
+        this.conflicted = conflicted;
+        this.named = !conflicted && named && !normalized.isEmpty() && !PRIVATE.matcher(title).find();
         alias = this.named ? "n" + TvLibrary.digest(normalized + "|" + year) : "";
+    }
+
+    // Keep playback and the local library key intact. Do not retain potentially
+    // misattributed facts from an earlier release or emit an unverified alias.
+    static TvMeta conflict(String title, int year) {
+        return new TvMeta(title,false,"",year,0,Collections.emptyList(),Collections.emptyList(),"","",0,true);
+    }
+
+    static int suffixYear(String title, boolean allowBare) {
+        Matcher suffix = YEAR.matcher(title.trim());
+        if (!suffix.find() || !allowBare && suffix.group(3) != null) return 0;
+        for (int i = 1; i <= 3; i++) if (suffix.group(i) != null) {
+            int year = Integer.parseInt(suffix.group(i));
+            return year >= 1888 && year <= 2100 ? year : 0;
+        }
+        return 0;
     }
 
     static String normalize(String name) {
@@ -93,7 +112,9 @@ final class TvMeta {
     private static List<String> tags(Object input, boolean audio) {
         JSONArray rows = input instanceof JSONArray ? (JSONArray)input : new JSONArray();
         if (input instanceof String) {
-            for (String value : ((String)input).split("[,;/|]", 16)) rows.put(value);
+            String text = (String)input;
+            if (audio) text = CAPTION_NOTE.matcher(text).replaceAll("");
+            for (String value : text.split("[,;/|]", 16)) rows.put(value);
         }
         Set<String> result = new LinkedHashSet<>();
         for (int i = 0; i < Math.min(20, rows.length()) && result.size() < 12; i++) {
@@ -109,11 +130,12 @@ final class TvMeta {
 
     static String language(String raw) {
         if (raw == null) return "";
-        String value = raw.trim().toLowerCase(Locale.ROOT).replace('_', '-');
+        String value = CAPTION_NOTE.matcher(raw).replaceAll("").trim().toLowerCase(Locale.ROOT).replace('_', '-');
         if (value.equals("deutsch") || value.equals("german") || value.equals("deu") || value.equals("ger")) return "de";
         if (value.equals("englisch") || value.equals("english") || value.equals("eng")) return "en";
         if (value.equals("französisch") || value.equals("french") || value.equals("fra")) return "fr";
         if (value.equals("spanisch") || value.equals("spanish") || value.equals("spa")) return "es";
+        if (value.equals("italienisch") || value.equals("italian") || value.equals("ita")) return "it";
         return value.matches("[a-z]{2}(?:-[a-z]{2})?") ? value.substring(0, 2) : "";
     }
 
@@ -125,7 +147,7 @@ final class TvMeta {
         if (minutes == 0 && duration.matches()) {
             if (duration.group(1) != null) minutes += Integer.parseInt(duration.group(1)) * 60;
             if (duration.group(2) != null) minutes += Integer.parseInt(duration.group(2));
-            if (duration.group(3) != null && !duration.group(3).equals("0")) minutes++;
+            if (duration.group(3) != null && Integer.parseInt(duration.group(3)) > 0) minutes++;
         }
         return minutes >= 1 && minutes <= 1440 ? minutes : 0;
     }
@@ -136,18 +158,24 @@ final class TvMeta {
         if (year == 0) {
             String date = string(row, "datePublished");
             if (date.matches("\\d{4}(?:-\\d{2}-\\d{2})?")) year = Integer.parseInt(date.substring(0, 4));
-            else {
-                Matcher suffix = YEAR.matcher(title.trim());
-                // A naked trailing number can be part of a title, e.g. Blade Runner 2049.
-                if (suffix.find() && suffix.group(3) == null) {
-                    year = Integer.parseInt(suffix.group(1) != null ? suffix.group(1) : suffix.group(2));
-                }
-            }
+            // A naked trailing number can be part of a title, e.g. Blade Runner 2049.
+            else year = suffixYear(title,false);
             if (year < 1888 || year > 2100) year = 0;
         }
-        String id = imdb(string(row, "imdb"));
-        if (id.isEmpty()) id = imdb(string(row, "imdbId"));
-        if (id.isEmpty()) id = imdb(string(row, "sameAs"));
+        if (row.optBoolean("identityConflict",false)) return conflict(title,year);
+        String id = "";
+        for (String field : new String[]{"imdb","imdbId","sameAs"}) {
+            JSONArray entries = row.optJSONArray(field);
+            int count = entries == null ? 1 : entries.length();
+            for (int i = 0; i < count; i++) {
+                Object value = entries == null ? row.opt(field) : entries.opt(i);
+                if (!(value instanceof String)) continue;
+                String found = imdb((String)value);
+                if (found.isEmpty()) continue;
+                if (!id.isEmpty() && !id.equals(found)) return conflict(title,year);
+                id = found;
+            }
+        }
         String cut = string(row, "edition");
         if (!EDITION.matcher(cut).matches()) cut = "";
         String collection = string(row, "collectionId");
@@ -159,7 +187,7 @@ final class TvMeta {
         List<String> genres = tags(row.has("genres") ? row.opt("genres") : row.opt("genre"), false);
         List<String> languages = tags(row.has("audioLanguages") ? row.opt("audioLanguages") : row.has("languages") ? row.opt("languages") : row.opt("language"), true);
         return new TvMeta(title, named, id, year, runtime(row), genres, languages, cut,
-                collection, number(row, "part", 1, 999));
+                collection, number(row, "part", 1, 999), false);
     }
 
     static TvMeta listing(String title, Element card) {
@@ -174,8 +202,10 @@ final class TvMeta {
             Element label = doc.selectFirst(selector);
             if (label != null) for (String value : new String[]{label.attr("href"), label.attr("content"),
                     label.attr("data-imdb"), label.text()}) {
-                imdb = imdb(value);
-                if (!imdb.isEmpty()) break;
+                String found = imdb(value);
+                if (found.isEmpty()) continue;
+                if (!imdb.isEmpty() && !imdb.equals(found)) return conflict(title,previous.year);
+                imdb = found;
             }
         }
         String normalized = normalize(baseTitle(title, previous.year));
@@ -186,7 +216,7 @@ final class TvMeta {
             if (!(type.equals("Movie") || type.equals("TVSeries"))) continue;
             TvMeta facts = parse(title, data, true);
             if (!normalize(baseTitle(string(data, "name"), facts.year)).equals(normalized)) continue;
-            if (!facts.imdb.isEmpty() && !imdb.isEmpty() && !imdb.equals(facts.imdb)) continue;
+            if (!facts.imdb.isEmpty() && !imdb.isEmpty() && !imdb.equals(facts.imdb)) return conflict(title,facts.year);
             previous = facts.merge(title, previous);
             break;
         }
@@ -194,16 +224,17 @@ final class TvMeta {
     }
 
     TvMeta merge(String title, TvMeta old) {
-        if (old == null || !imdb.isEmpty() && !old.imdb.isEmpty() && !imdb.equals(old.imdb)
-                || year > 0 && old.year > 0 && old.year != year) return this;
+        if (old == null || conflicted) return this;
+        if (old.conflicted || !imdb.isEmpty() && !old.imdb.isEmpty() && !imdb.equals(old.imdb)
+                || year > 0 && old.year > 0 && old.year != year) return conflict(title,year > 0 ? year : old.year);
         return new TvMeta(title, named, imdb.isEmpty() ? old.imdb : imdb, year > 0 ? year : old.year,
                 minutes > 0 ? minutes : old.minutes, genres.isEmpty() ? old.genres : genres,
                 languages.isEmpty() ? old.languages : languages, edition.isEmpty() ? old.edition : edition,
-                collection.isEmpty() ? old.collection : collection, part == 0 ? old.part : part);
+                collection.isEmpty() ? old.collection : collection, part == 0 ? old.part : part, false);
     }
 
     JSONObject store() {
-        return object("named", named, "imdb", imdb, "year", year, "minutes", minutes,
+        return object("named", named, "identityConflict", conflicted, "imdb", imdb, "year", year, "minutes", minutes,
                 "genres", new JSONArray(genres), "audioLanguages", new JSONArray(languages),
                 "edition", edition, "collectionId", collection, "part", part);
     }

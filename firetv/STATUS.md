@@ -1,6 +1,61 @@
-# KinoTix für Fire TV 0.2.0
+# KinoTix für Fire TV 0.2.1
 
-## Paketstand
+## Korrekturen und Upgrade vom 31. Dezember 2026
+
+Das neutrale Paket KinoTix-0.2.1-FireTV.apk hat die App-ID de.kinotix.firetv, Versionscode 2001 und 21.329.100 Byte. SHA-256 aae181e5262f5aee848b256458d144154f0ccd297a0abecd427000e1c51271a8. Die Zertifikatsprüfung der APK-Signaturen v2 und v3 ergab dieselbe Signaturidentität wie bei 0.1.7 und 0.2.0. Der Paketinhalt enthält den Startfilm und die drei abgestimmten Datendateien. Testprogramm, Testvideos, private Schlüssel und Testzugänge sind vom Release getrennt.
+
+Die direkte Aktualisierung einer separaten Kopie der signierten 0.2.0 auf 0.2.1 unter Android TV 12 behielt die Erstinstallationszeit bei. Vor und nach der Installation waren das aktive Hauptprofil, das zweite Profil, die Merkliste und der Testspielstand von zwei der fünf Sekunden identisch. Android meldete Code 2001 und die oben angegebene Prüfsumme der installierten Datei.
+
+### Filmangaben und KI-Suche
+
+Der Vergleichslauf mit der instrumentierten 0.2.0 scheiterte bei 34 von 42 gezielt ausgewählten Bedingungen. Bei „Shrek 2“ von 2004 mit der Kennung tt0304141 zeigte er fälschlich Daten zu „Harry Potter und der Gefangene von Askaban“. Die neue Version erkennt den Widerspruch zur korrekten Kennung tt0298148 und sperrt die Zuordnung für Trailer, Filmreihe, Matching, Raumstart und Reiseübergabe. Dieselbe Regel gilt bei mehreren verschiedenen IMDb-Kennungen. Die lokale Wiedergabe bleibt zugänglich. Bereits falsch angereicherte Einträge werden beim Einlesen geprüft. Nach einer Korrektur der Medienliste ist die bestätigte Zuordnung wieder nutzbar.
+
+Konkrete Angaben an der Variante oder Quelle haben Vorrang vor der allgemeinen Katalogsprache. „English (Deutsch Untertitel)“ belegt englischen Ton. Die Suche nach „kein Deutsch“ verlangt einen bestätigten anderen Ton. „Höchstens 1h30min“ und „maximal 1 Stunde 30 Minuten“ schließen 90 Minuten ein. „Über 120 Minuten“ und „mehr als 120 Minuten“ schließen 120 Minuten aus. Der erweiterte Prüflauf zu Kennungen und Filtern umfasst 59 bestandene Prüfungen einschließlich Grenzwerten, unbekannten Laufzeiten, Serien und korrigierten Katalogangaben.
+
+### Wiedereinstieg vor dem Start
+
+Die explizite Rückkehr über „Letzten Raum wieder öffnen“ sendet einmalig das boolesche Feld rejoin. Regelmäßige Raumabfragen lassen es weg. Das angemeldete Konto verwirft beim Wechsel eine ausstehende eigene Einladung. Eine aus dem Gastmodus begonnene Anmeldung kann den Link nach Bestätigung weiterverwenden.
+
+Zwei voneinander isolierte Android-TV-Clients mit getrennten Testkonten und eigenen Videokopien prüften die Rückkehr aus der Raumliste, per Einladung und nach 16,5 Sekunden ohne Raumabfrage am laufenden Raumdienst. Während einer absichtlich angehaltenen Quellenprüfung meldete der Server in allen drei Fällen recheck und ready=false. Der Gastgeber konnte noch nicht starten. Im dritten Fall war die Datei inzwischen entfernt. Die Prüfung meldete missing, bis die eigene Quelle wiederhergestellt und erneut geladen wurde.
+
+### Tests des signierten Paketstands
+
+Der Vergleich zwischen der Test-APK und dem Release ergab eine bytegleiche ausführbare Datei classes.dex sowie identische Daten und Ressourcen. Unterschiede bestanden beim Manifest und der Signatur. Auf der Test-APK bestanden 212 Einzelprüfungen einschließlich der laufenden Trailerwiedergabe. Acht davon prüften zusätzlich die Korrektur des falsch zugeordneten Films in einem Gastprofil. Die Detailansicht zeigte die Warnung, das lokale Testvideo ließ sich per Steuerkreuz starten und nach der Korrektur stimmte die IMDb-Kennung für Film-Match. Beim erneuten Laden waren der Favorit und der zuvor gemessene Wiedergabestand erhalten. Am produktiven Profildienst bestanden 25 Prüfungen mit einem Testkonto an zwei isolierten TV-Instanzen. Die maßgeblichen [Prüfszenarien](tests/README.md) verwenden eine getrennte Testanwendung und eigene Testdaten.
+
+Mit drei parallelen Emulatoren trat ein Absturz des QEMU-Prozesses während des Abbruchtests auf. Der erneute Lauf mit höchstens zwei gleichzeitig gestarteten TV-Emulatoren bestand den Abbruchtest. In einem ersten WebM-Lauf hatte die Testanwendung nach einer festen Wartezeit von 2,2 Sekunden zu früh geprüft. Sie wartet nun höchstens 7,5 Sekunden auf laufende Wiedergabe mit abgeschlossener Positionierung. Dieselbe Positionsgrenze bleibt bestehen. Ein echter Fire TV und dessen konkret installierte Fire-OS-Version waren nicht Teil dieser Tests.
+
+### Zeitmessung mit zwei TV-Instanzen
+
+Im abschließenden Lauf mit der endgültigen App bestanden alle 36 Funktionsprüfungen für Together und Film-Match. Beide Android-TV-Instanzen liefen bei 1280 × 720 auf demselben Mac am selben Internetanschluss. Andere Simulatortests waren beendet. Die Geräte verwendeten zwei getrennte Konten und eigene Kopien desselben Testvideos. Der Raumdienst war direkt über das Internet erreichbar. Die Mess- und Bestehensregeln blieben unverändert.
+
+Nach den jeweils ersten drei Sekunden ergab der optische Vergleich von 80 Bildpaaren mit Android PixelCopy einen Median von 79,5 ms und ein Maximum von 218 ms. Alle Bildpaare waren auswertbar. Kein Messpunkt fiel in einen unterbrochenen Abspielzustand. Die korrigierten Playerwerte lagen bei 87 ms im Median und 250 ms maximal. Die unveränderten Android-Positionsmeldungen lagen maximal 247 ms auseinander.
+
+| Phase | Maximaler Bildversatz nach drei Sekunden |
+|---|---:|
+| Gemeinsamer Start | 217 ms |
+| Sprünge und Fortsetzen | 96 ms |
+| Nach dem simulierten Pufferstopp | 204 ms |
+| Nach der WLAN-Unterbrechung | 49 ms |
+| Wiederöffnen des gemerkten Raums | 195 ms |
+| Beitritt während der Wiedergabe | 178 ms |
+| Zweite Folge | 137 ms |
+| Film nach dem Match | 218 ms |
+
+Vor dem Einpendeln waren 124 von 126 Bildpaaren auswertbar. Der Median lag bei 108 ms. Bei der ersten Probe 27 ms nach der WLAN-Rückkehr war das frühere Standbild noch 7.806 ms älter. Die nächste Probe bei 227 ms zeigte 123 ms Versatz. Beim ersten Start und beim Folgenwechsel fehlte je ein Bildpaar vor dem ersten gültigen Videobild. Die Daten belegen keine Verbindung über zwei unabhängige Internetanbieter.
+
+### Weitere Messungen und Lastgrenzen
+
+Ein erster Durchlauf während der Patchentwicklung bestand 36 Funktionsprüfungen für Together und Film-Match. Nach den jeweils ersten drei Sekunden ergab der optische Vergleich von 80 Bildpaaren einen Median von 104 ms und ein Maximum von 494 ms. Die korrigierten Playerpositionen lagen maximal 496 ms auseinander. Vor dem Einpendeln betrug das Maximum bei 105 auswertbaren Bildpaaren 931 ms. Bei den 110 Playerabfragen gab es vor dem Einpendeln einen Wert über einer Sekunde mit 1.022 ms.
+
+Ein weiterer Lauf mit der endgültigen App und hoher Last auf dem gemeinsamen Testrechner scheiterte. In fünf abgeschlossenen Phasen waren nach dem Einpendeln 45 von 50 Bildpaaren auswertbar. Beim Wiederbeitritt lag ein Bildpaar mit 1.059 ms über dem Ziel. Nach einem Sprung erreichten zwei korrigierte Playerwerte 1.189 und 1.334 ms. Acht Abfragen fielen in unterbrochene Abspielzustände, darunter laufende Korrektursprünge. Der größte Abstand zwischen Messabfragen stieg von 316 auf 906 ms.
+
+Erst danach meldete QEMU, dass beide virtuellen CPU-Kerne und die Hauptschleife mehr als 15 Sekunden lang nicht reagierten. Der Emulatorprozess beendete sich. Diese 15 Sekunden sind ein Ausfall der Testumgebung. Die vorher gemessenen Abweichungen bleiben eigenständige Befunde. Nach dem Neustart ließen sich beide Clients mit demselben fortbestehenden Raum verbinden, die zwei Teilnehmer prüfen und beide Plätze regulär freigeben.
+
+Bei einer Wiederholung während anderer gleichzeitiger Simulatortests stoppten beide QEMU-Instanzen. Bis zum Ausfall waren vier Phasen abgeschlossen. 38 von 40 Bildpaaren waren nach dem Einpendeln auswertbar. Der größte gemessene Bildversatz betrug 674 ms. Nach der Netzrückkehr überschritten zwei korrigierte Playerwerte die Sekundengrenze mit einem Maximum von 1.337 ms. Die beiden abgebrochenen Läufe gelten als fehlgeschlagen.
+
+## Archiv der Version 0.2.0
+
+### Paketstand
 
 Die Android-App trägt weiterhin die ID de.kinotix.firetv. Die Versionsnummer steigt von 0.1.7 mit Code 1007 auf 0.2.0 mit Code 2000. Der Stand enthält den zuvor lokal vorbereiteten Startfilm mit Überspringen. Mindestversion ist Android API 25. Die APK ist für Android-basierte Fire-TV-Geräte bestimmt.
 
@@ -8,7 +63,7 @@ Das signierte Paket KinoTix-0.2.0-FireTV.apk umfasst 21.325.004 Byte. Seine SHA-
 
 Das direkte Update einer vorhandenen 0.1.7 auf das signierte Paket lief in Android TV 12 erfolgreich. Das zweite lokal angelegte Profil blieb aktiv. Nach dem Wechsel zum ersten Profil waren der Testfilm in der Merkliste und der Stand von zwei der fünf Sekunden erhalten. Die Startanimation ließ sich überspringen. Das Release enthält die drei abgestimmten Datendateien und keinen Testzugang.
 
-## Veröffentlichtes Update vom 31. Dezember 2026
+### Veröffentlichtes Update vom 31. Dezember 2026
 
 Die [GitHub-Vorabversion firetv-v0.2.0](https://github.com/Nevio197/KinoTix/releases/tag/firetv-v0.2.0) ist mit der [signierten APK](https://github.com/Nevio197/KinoTix/releases/download/firetv-v0.2.0/KinoTix-0.2.0-FireTV.apk) veröffentlicht. Das öffentliche GitHub-Verzeichnis enthielt die richtige Version, Dateigröße und SHA-256-Prüfsumme. Ein separater Download war bytegleich mit dem lokal gebauten Paket und bestätigte beide Signaturen.
 
@@ -18,7 +73,7 @@ Mit dem Steuerkreuz wurden **Update installieren**, die einmalig erforderliche F
 
 Eine weitere, frisch eingerichtete 0.1.7 startete erst nach der erfolgreichen Netzwerkprüfung von Android. Die App lud 0.2.0 beim Start automatisch herunter und zeigte ohne manuelle Updatesuche **Version 0.2.0 ist bereit zur Installation**. Auch hier führte die Bestätigung im Systeminstaller zu Version 0.2.0 mit identischer Prüfsumme. Der überspringbare Startfilm wurde angezeigt. Beide eingebauten Updateprüfungen liefen direkt über GitHub ohne den DNS-Hilfsdienst der Raumtests.
 
-## Funktionen und Prüfungen
+### Funktionen und Prüfungen
 
 Der abschließende Lauf der [TV-Prüfungen](tests/README.md) umfasste 141 Einzelprüfungen, 25 Prüfungen am produktiven Profilabgleich und 29 Prüfungen für Together und Matching. Alle bestanden. Die Prüfung mit der Fernbedienung umfasste die Größen 960 × 540 und 1920 × 1080 im Emulator.
 
@@ -36,13 +91,13 @@ Der abschließende Lauf der [TV-Prüfungen](tests/README.md) umfasste 141 Einzel
 | 10 Wrapped | Gemessene Wiedergabe, Pausen, Sprünge, doppelte und überlappende Ereignisse, Jahreswechsel, Marathon, Offline-Nachtrag, wiederholter Abruf und Deaktivierung geprüft. Nur tatsächlich erfasste Intervalle zählen. Die Abschlusskarte kann freiwillig per QR-Code als Text übernommen werden. |
 | 11 Quellen | Wertung von Qualität, Anlaufzeit, Unterbrechungen, Fehlern und Erfolg, zeitlicher Abbau und manuelle Wahl geprüft. Die lokale Statistik verwendet einen Hash aus Anbieterhost und Quellenposition. Private Links und Tokens gehören nicht in die Statistik. Die Einstufung lokaler Netzfehler ist von Android-Netzsignalen abhängig. |
 
-## Together im Detail
+### Together im Detail
 
 Die zwei isolierten TV-Instanzen unter Android TV 12 verwenden je eine eigene synthetische Kopie des Videos. Der produktive Raumdienst übermittelt Steuerdaten und die Raumzeit. Beide Testkonten waren zeitlich begrenzt. Ein lokaler CONNECT-Proxy half nur im Testprozess bei zeitweiligen DNS-Störungen. Die TLS-Prüfung erfolgte Ende zu Ende im Android-Client.
 
 Der Test belegte die Ablehnung eines nicht eingeladenen Kontos. Eine fehlende Quelle und eine abweichende Laufzeit von 55 statt 90 Sekunden verhinderten den Start. Geprüft wurden Countdown, Pause und Sprung durch den Gast, konkurrierende Sprünge, Sperre und Freigabe durch den Gastgeber, Pufferstopp über einen simulierten Player-Callback, echte WLAN-Unterbrechung im Gastemulator, Rückkehr, später Beitritt, Folgenwechsel, neue Bereitschaftsprüfung sowie die Übernahme beim Verlassen durch den Gastgeber. Die anschließende private Filmabstimmung führte mit der gemeinsamen IMDb-Kennung bis zur Wiedergabe.
 
-### Messung am Freigabekandidaten
+#### Messung am Freigabekandidaten
 
 Das Testvideo codiert in jedem der 1.350 H.264-Bilder eine Bildnummer. Android PixelCopy liest sie aus der tatsächlich ausgegebenen Videofläche. Je Phase wurden zuerst drei Sekunden separat protokolliert und danach zehn Bildpaare ausgewertet. Zeitunterschiede zwischen den Abfragen wurden anhand der abgeglichenen Raumuhr berücksichtigt.
 
@@ -61,7 +116,7 @@ Alle 80 eingependelten Bildpaare blieben unter einer Sekunde. Der Median betrug 
 
 In den jeweils ersten drei Sekunden gab es unter 123 Abfragen 121 auswertbare Bildpaare. Der Median betrug 243 ms. Direkt nach der Netzrückkehr zeigte die erste Bildprobe bei 22 ms noch das 8.033 ms ältere Standbild des Gastgeräts. Bei 220 ms lag der Bildversatz bei 150 ms. Die zwei fehlenden Bildpaare fielen vor die Ausgabe eines gültigen Videobilds.
 
-### Frühere Fehler und offene Prüfungen
+#### Frühere Fehler und offene Prüfungen
 
 - Ein früherer WebM-Lauf erreichte nach dem Einpendeln 290 ms im Median und maximal 953 ms anhand von 70 Positionspaaren. Bei späteren H.264-Läufen sprang die von Android gemeldete Abspielzeit vereinzelt zurück. Ein früher optischer Lauf überschritt nach einem künstlichen Pufferstopp mit 1.092 ms bei einem von 80 Bildpaaren das Ziel. Der Player prüft solche Rücksprünge jetzt kurz und korrigiert anhaltenden Stillstand anhand der Raumzeit. Manuelle Sprünge setzen diese Prüfung zurück.
 - Beim Abbruch einer HTTPS-Quelle mit gestörter Namensauflösung blockierte die Freigabe des nativen Players die Oberfläche. Die Freigabe läuft jetzt im Hintergrund. Zurück und der nachfolgende Start einer lokalen Quelle wurden erneut geprüft.

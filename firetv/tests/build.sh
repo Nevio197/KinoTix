@@ -2,7 +2,7 @@
 set -euo pipefail
 project=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$project"
-out=dist/firetv-qa
+out=${KINOTIX_FIRETV_QA_DIR:-dist/firetv-qa}
 cache=dist/firetv-cache
 signing=dist/firetv-test-signing
 android="$ANDROID_SDK_ROOT/platforms/android-34/android.jar"

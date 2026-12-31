@@ -814,13 +814,16 @@ public final class MainActivity extends Activity {
         }
         TvLibrary.Title title = detail;
         TvLibrary source = library;
+        if (title.meta.conflicted) {
+            margin(body, text(TvMeta.CONFLICT_MESSAGE, 18, MUTED, false), 10);
+        }
         if (!title.isSeries && !title.fromCatalog() && !title.meta.named) {
             actionLine(body, button("Titel festlegen · für Together, Matching und Reisen",() ->
                     prompt("Eindeutiger Titel · nur Filmtitel und Jahr", "Filmtitel (2024)", "",
                             InputType.TYPE_CLASS_TEXT, label -> runTask("Titel wird gespeichert …",
                                     () -> source.nameVideo(title,label), updated -> { detail = updated; showDetail(); }))));
         }
-        if (!title.isSeries) recommendations(source, title);
+        if (!title.isSeries && !title.meta.conflicted) recommendations(source, title);
         Button remove = button("Aus Mediathek entfernen", () -> new AlertDialog.Builder(this)
             .setTitle("Titel aus Mediathek entfernen?").setMessage(title.title)
             .setNegativeButton("Abbrechen", null)
@@ -1303,7 +1306,7 @@ public final class MainActivity extends Activity {
     private void onAccount(TvAccount.State state) {
         String owner = state.connected ? state.id : null;
         if (!Objects.equals(owner, accountId)) {
-            together.reset();
+            together.accountChanged();
             if (player != null) releasePlayer();
             accountId = owner;
             detailBack.clear();

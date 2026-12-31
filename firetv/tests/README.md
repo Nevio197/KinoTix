@@ -8,15 +8,15 @@ Erforderlich sind JDK 17, Android Platform 34, Build-Tools 35.0.0, adb, Python 3
 
     firetv/tests/build.sh
     for tv in emulator-5574 emulator-5576; do
-        adb -s "$tv" install -r --no-incremental dist/firetv/KinoTix-0.2.0-FireTV-Test.apk
+        adb -s "$tv" install -r --no-incremental dist/firetv/KinoTix-$(cat firetv/version.txt)-FireTV-Test.apk
         adb -s "$tv" install -r --no-incremental dist/firetv-qa/runner.apk
     done
 
-Die Tests verwenden eine lokale Wegwerfsignatur. Verwende für ein echtes Upgrade eine eigene Emulatorinstallation mit einer Veröffentlichungssignatur. Installiere diese Test-APK nur auf den leeren Testgeräten.
+Die Tests verwenden eine lokale Wegwerfsignatur. Verwende für ein echtes Upgrade eine eigene Emulatorinstallation mit einer Veröffentlichungssignatur. Installiere diese Test-APK nur auf den leeren Testgeräten. Für parallele Versionsprüfungen lässt sich das Verzeichnis von Testdaten, runner.apk und Messprotokollen mit KINOTIX_FIRETV_QA_DIR ändern. Verwende dann auch bei der Installation des Prüfprogramms denselben Ordner.
 
 ## Einzelprüfungen
 
-    for role in offline discovery extras tracks automatic cancel trailer; do
+    for role in offline identity-filters conflict-ui discovery extras tracks automatic cancel trailer; do
         adb -s emulator-5574 shell am instrument -w -e role "$role" \
             de.kinotix.firetv.qa/de.kinotix.firetv.TvChecks
     done
@@ -25,7 +25,9 @@ Jeder Durchlauf muss eine Zeile mit result=ok ausgeben. Die letzte Zahl von am i
 
 | Rolle | Gegenstand |
 |---|---|
-| offline | Gastmodus, Kennungen, Einladungslinks, Uhrabweichungen, Zeitkorrektur, Profilwechsel |
+| offline | Gastmodus, Kennungen, Einladungslinks, Kontowechsel, einmalige Kennzeichnung des Wiedereinstiegs, Uhrabweichungen, Zeitkorrektur, Profilwechsel |
+| identity-filters | Widersprüchliche IMDb-Kennungen, vorhandene falsche Filmzuordnungen, Reiseübergabe, Quellen- und Untertitelsprachen, Negation, Zeitspannen und Grenzwerte |
+| conflict-ui | Hinweis in den Titeldetails, lokale Merkliste und Wiedergabe mit der Fernbedienung, Korrektur des Titels, erneutes Laden mit erhaltenem Wiedergabestand |
 | discovery | Filmdaten und Modell, bestätigte Filmreihe, Ausschluss von Dubletten, IMDb für Matching, Filter und Farben |
 | extras | Startseite, Reisepakete, Serienlücken, Wiedergabeintervalle, Jahreswechsel, Statistik, Qualitätsentscheidungen, Quellen |
 | tracks | 720p und 360p mit zwei Tonspuren und Untertiteln, manuelle Wahl bei Pause, Weiterschauen |
@@ -43,7 +45,9 @@ Verwende ausschließlich zwei kurzlebige Testkonten mit getrennten IDs. Pro Kont
     KINOTIX_QA_FORMAT=optical python3 firetv/tests/live.py \
         emulator-5574 "$QA_A" emulator-5576 "$QA_B"
 
-profile.py verwendet ein Testkonto an zwei Geräten. live.py verwendet je ein eigenes Konto an zwei Geräten und lehnt reale Geräte ab. Bei lokaler DNS-Störung kann ausschließlich der Testprozess mit KINOTIX_QA_PROXY_PORT einen eigenen HTTP-CONNECT-Proxy auf dem Emulatorhost verwenden. Die TLS-Prüfung bleibt beim Client. Für den Trailer-Einzeltest ist die entsprechende optionale Angabe -e proxyPort PORT. Die Produktiv-App hat diese Funktion nicht.
+profile.py verwendet ein Testkonto an zwei Geräten. live.py verwendet je ein eigenes Konto an zwei Geräten und lehnt reale Geräte ab. Der Test hält die lokale Quellenprüfung beim Wiedereinstieg aus der Raumliste, per Code und nach 16,5 Sekunden ohne Raumabfrage kurz an. Der Gast muss erneut geprüft werden und der Gastgeber muss mit dem Start warten. Im dritten Fall fehlt die frühere Datei, bis die Testquelle wiederhergestellt wird.
+
+Bei lokaler DNS-Störung kann ausschließlich der Testprozess mit KINOTIX_QA_PROXY_PORT einen eigenen HTTP-CONNECT-Proxy auf dem Emulatorhost verwenden. Die TLS-Prüfung bleibt beim Client. Für den Trailer-Einzeltest ist die entsprechende optionale Angabe -e proxyPort PORT. Die Produktiv-App hat diese Funktion nicht.
 
 ## Auswertung
 

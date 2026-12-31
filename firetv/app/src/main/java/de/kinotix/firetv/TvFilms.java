@@ -61,12 +61,25 @@ final class TvFilms {
         if (previous != null && !string(previous, "imdb").equals(string(row, "imdb"))) AMBIGUOUS.add(key);
     }
 
+    private static JSONObject byName(String title, int year) {
+        if (year == 0) return null;
+        String key = TvMeta.normalize(TvMeta.baseTitle(title, year)) + "|" + year;
+        return AMBIGUOUS.contains(key) ? null : BY_NAME.get(key);
+    }
+
     static TvMeta enrich(String title, TvMeta meta) {
         if (!meta.named) return meta;
-        String key = TvMeta.normalize(TvMeta.baseTitle(title, meta.year)) + "|" + meta.year;
-        JSONObject facts = meta.imdb.isEmpty() ? (AMBIGUOUS.contains(key) ? null : BY_NAME.get(key))
-                : BY_IMDB.get(meta.imdb);
-        if (facts == null || meta.year > 0 && meta.year != facts.optInt("year")) return meta;
+        // Check both identities before enriching the record. Check the ID's
+        // inferred year now too, so reopening a saved title gives the same result.
+        JSONObject identity = BY_IMDB.get(meta.imdb);
+        int year = meta.year > 0 ? meta.year : TvMeta.suffixYear(title,true);
+        JSONObject named = byName(title,year);
+        if (named == null && meta.year == 0 && identity != null) named = byName(title,identity.optInt("year"));
+        if (named != null && !meta.imdb.isEmpty() && !meta.imdb.equals(string(named,"imdb")))
+            return TvMeta.conflict(title,named.optInt("year"));
+        JSONObject facts = meta.imdb.isEmpty() ? named : identity;
+        if (facts == null) return meta;
+        if (meta.year > 0 && meta.year != facts.optInt("year")) return TvMeta.conflict(title,meta.year);
         return meta.merge(title, TvMeta.parse(title, facts, true));
     }
 

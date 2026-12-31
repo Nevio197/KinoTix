@@ -46,20 +46,32 @@ final class TvDiscovery {
     private static final Pattern MARKS = Pattern.compile("\\p{M}+");
     private static final Pattern SEPARATOR = Pattern.compile("[^a-z0-9]+");
     private static final Pattern REFERENCE = Pattern.compile(" (?:wie|ahnlich(?: zu| wie)?|vergleichbar mit|erinnert an|statt) (.{2,})");
-    private static final Pattern DURATION = Pattern.compile("\\b(\\d{1,3}(?:[. ]\\d)?)\\s*(stunden?|std|h|minuten?|min|m)\\b");
+    private static final Pattern DURATION = Pattern.compile("\\b(?:(nicht langer als|nicht mehr als|nicht weniger als|nicht unter|nicht uber"
+            + "|mindestens|hochstens|maximal|ab|bis|langer als|mehr als|uber|unter|kurzer als|weniger als) )?"
+            + "(?:(\\d{1,3}(?:[. ]\\d{1,2})?)\\s*(?:stunden?|std|h)(?:\\s*(?:und )?(\\d{1,3})\\s*(?:minuten?|min|m))?"
+            + "|(\\d{1,4})\\s*(?:minuten?|min|m))\\b");
     private static final Pattern YEAR = Pattern.compile("\\b(ab|seit|nach|vor|bis|aus) (1[89]\\d\\d|20\\d\\d|2100)\\b");
     private static final Pattern SIMPLE = Pattern.compile("\\b(einfach|geradlinig|leicht|humorvoll|komodie|unkompliziert|unbeschwert)\\w*");
     private static final Pattern DIFFICULT = Pattern.compile("\\b(komplex|kompliziert|verwirrend|verschachtelt)\\w*");
     private static final Pattern EASIER = Pattern.compile("weniger (?:kompliziert|komplex|verwirrend)|nicht (?:so )?(?:kompliziert|komplex)|einfacher|unkompliziert|leicht verstandlich");
     private static final Pattern NO_HORROR = Pattern.compile("ohne (?:horror|grusel)|kein(?:en)? horror|nicht gruselig");
-    private static final Pattern IGNORED = Pattern.compile("\\b(?:deutsch|englisch|franzosisch|italienisch|spanisch|hochstens|stunden?|minuten?|film|filme|serie|serien|maximal|mindestens|sowas|ahnlich|ein|eine|zwei|drei|vier|funf|sechs)\\b");
+    private static final Pattern IGNORED = Pattern.compile("\\b(?:mit|und|aber|auf|tonspur(?:en)?|ton|audio|film|filme|serie|serien|sowas|ahnlich)\\b");
     private static final String[][] LANGUAGES = {
-        {"de","Deutsch","deutsch","deutscher","german","deu","ger"},
-        {"en","Englisch","englisch","englischer","english","eng"},
-        {"fr","Französisch","franzosisch","franzosischer","french","fra"},
-        {"es","Spanisch","spanisch","spanischer","spanish","spa"},
-        {"it","Italienisch","italienisch","italienischer","italian","ita"}
+        {"de","Deutsch","deutsch(?:e[nrms]?)?|german|deu|ger"},
+        {"en","Englisch","englisch(?:e[nrms]?)?|english|eng"},
+        {"fr","Französisch","franzosisch(?:e[nrms]?)?|french|fra"},
+        {"es","Spanisch","spanisch(?:e[nrms]?)?|spanish|spa"},
+        {"it","Italienisch","italienisch(?:e[nrms]?)?|italian|ita"}
     };
+    private static final Pattern AUDIO, CAPTIONS;
+    static {
+        List<String> alternatives = new ArrayList<>();
+        for (String[] row : LANGUAGES) alternatives.add("(" + row[2] + ")");
+        String language = "(?:" + TextUtils.join("|",alternatives) + ")";
+        String caption = "(?:untertiteln?|subtitles?|subs?|ut)";
+        CAPTIONS = Pattern.compile("\\b(?:" + language + " " + caption + "|" + caption + " (?:auf )?" + language + ")\\b");
+        AUDIO = Pattern.compile("\\b(?:(kein(?:e[nrms]?)?|ohne|nicht(?: auf)?) )?" + language + "\\b");
+    }
 
     private final Map<String, byte[]> tokens = new HashMap<>();
     private final Map<Title, float[]> cached = Collections.synchronizedMap(new java.util.WeakHashMap<>());
@@ -152,6 +164,7 @@ final class TvDiscovery {
     }
 
     private static boolean same(String title, TvMeta meta, Title b) {
+        if (meta.conflicted || b.meta.conflicted) return false;
         if (!meta.imdb.isEmpty() && !b.meta.imdb.isEmpty()) return meta.imdb.equals(b.meta.imdb);
         if (meta.year != 0 && b.meta.year != 0 && meta.year != b.meta.year) return false;
         return TvMeta.normalize(TvMeta.baseTitle(title,meta.year)).equals(
@@ -187,13 +200,14 @@ final class TvDiscovery {
 
     Related related(Title movie, List<Title> candidates) {
         Related result = new Related();
+        if (movie.meta.conflicted) return result;
         float[] vector = embedding(movie);
         Set<String> ids = new HashSet<>();
         List<Hit> pool = new ArrayList<>();
         boolean allPartsKnown = true;
         for (Title item : candidates) {
             if (Thread.currentThread().isInterrupted()) break;
-            if (item.isSeries || same(movie, item) || !ids.add(key(item))) continue;
+            if (item.isSeries || item.meta.conflicted || same(movie, item) || !ids.add(key(item))) continue;
             if (inSeries(movie, item)) {
                 result.parts.add(item);
                 if (item.meta.part <= 0) allPartsKnown = false;
@@ -321,54 +335,79 @@ final class TvDiscovery {
             for (int i = 0; i < names.length(); i++) ref.consider(target,names.optString(i),title,meta,text);
         }
         for (Title item : pool) {
+            if (item.meta.conflicted) continue;
             String title = TvMeta.baseTitle(item.title,item.meta.year);
             ref.consider(target,title,title,item.meta,describe(item));
         }
         return ref;
     }
 
-    private static boolean language(Title title, String code) {
-        if (code.isEmpty() || title.meta.languages.contains(code)) return true;
-        if (title.episodes.isEmpty()) return false;
-        for (TvLibrary.Episode e : title.episodes) {
-            boolean matches = false;
-            for (TvLibrary.Source source : e.sources) {
-                for (TvLibrary.Variant variant : source.variants) {
-                    String audio = variant.language.isEmpty() ? source.language : variant.language;
-                    if (audio.equals(code)) { matches = true; break; }
-                }
-                if (matches) break;
-            }
-            if (!matches) return false;
-        }
-        return true;
-    }
-
     private static final class Filters {
-        String language = "", languageLabel = "";
-        int min = 0, max = 0, since = 0, before = 0;
+        final Set<String> required = new HashSet<>(), excluded = new HashSet<>();
+        final String languageLabel, intent;
+        int min = 0, max = Integer.MAX_VALUE, since = 0, before = 0;
         boolean simple, noHorror, series, movie;
+
+        private boolean language(Title title) {
+            if (required.isEmpty() && excluded.isEmpty()) return true;
+            if (title.episodes.isEmpty()) return !title.meta.languages.isEmpty()
+                    && title.meta.languages.containsAll(required) && Collections.disjoint(title.meta.languages,excluded);
+            Set<String> known = new HashSet<>();
+            for (TvLibrary.Episode episode : title.episodes) {
+                known.clear();
+                boolean unlabelled = false;
+                for (TvLibrary.Source source : episode.sources) {
+                    for (TvLibrary.Variant variant : source.variants) {
+                        String audio = variant.language.isEmpty() ? source.language : variant.language;
+                        if (audio.isEmpty()) unlabelled = true;
+                        else known.add(audio);
+                    }
+                }
+                // Specific track information overrides the generic catalogue
+                // label. Unknown audio is not evidence that a language is absent.
+                if (known.isEmpty()) known.addAll(title.meta.languages);
+                if (unlabelled && !excluded.isEmpty() && (title.meta.languages.isEmpty()
+                        || !Collections.disjoint(title.meta.languages,excluded))) return false;
+                if (known.isEmpty() || !known.containsAll(required) || !Collections.disjoint(known,excluded)) return false;
+            }
+            return true;
+        }
+
         Filters(String query) {
             String q = query.replaceAll("\\b(?:ein|eine|einer|eins)\\b","1").replaceAll("\\bzwei\\b","2")
                 .replaceAll("\\bdrei\\b","3").replaceAll("\\bvier\\b","4").replaceAll("\\bfunf\\b","5")
                 .replaceAll("\\bsechs\\b","6").replaceAll("\\bneunzig\\b","90")
+                .replaceAll("\\bdreissig\\b","30")
                 .replaceAll("\\bhundertzwanzig\\b","120").replaceAll("\\b(?:anderthalb|eineinhalb)\\b","1.5");
-            for (String[] group : LANGUAGES) {
-                for (int i = 2; i < group.length; i++) if (q.contains(" " + group[i] + " ")) {
-                    language = group[0];
-                    languageLabel = group[1];
-                    break;
+            Matcher audio = AUDIO.matcher(CAPTIONS.matcher(q).replaceAll(" "));
+            List<String> labels = new ArrayList<>();
+            while (audio.find()) {
+                boolean negative = audio.group(1) != null;
+                for (int i = 0; i < LANGUAGES.length; i++) {
+                    if (audio.group(i+2) == null) continue;
+                    if ((negative ? excluded : required).add(LANGUAGES[i][0]))
+                        labels.add((negative ? "ohne " : "") + LANGUAGES[i][1]);
                 }
-                if (!language.isEmpty()) break;
             }
-            Matcher time = DURATION.matcher(q);
-            if (time.find()) {
-                int minutes = (int)Math.round(Double.parseDouble(time.group(1).replace(' ','.'))
-                        * (time.group(2).startsWith("m") ? 1 : 60));
-                if (q.matches(".*\\b(?:mindestens|langer als|ab \\d{1,3} (?:min|st)).*"))
-                    min = minutes + (q.contains(" langer als ") ? 1 : 0);
-                else max = minutes - (q.matches(".*\\b(?:unter|kurzer als|weniger als)\\b.*") ? 1 : 0);
+            languageLabel = TextUtils.join(" · ",labels);
+            Matcher time = DURATION.matcher(audio.replaceAll(" "));
+            while (time.find()) {
+                int minutes = time.group(4) == null
+                        ? (int)Math.round(60 * Double.parseDouble(time.group(2).replace(' ','.')))
+                        : Integer.parseInt(time.group(4));
+                if (time.group(3) != null) minutes += Integer.parseInt(time.group(3));
+                min = Math.max(1,min); // Every requested time constraint requires known runtime.
+                switch (time.group(1) == null ? "" : time.group(1)) {
+                    case "langer als": case "mehr als": case "uber":
+                        min = Math.max(min,minutes+1); break;
+                    case "mindestens": case "ab": case "nicht weniger als": case "nicht unter":
+                        min = Math.max(min,minutes); break;
+                    case "unter": case "kurzer als": case "weniger als":
+                        max = Math.min(max,minutes-1); break;
+                    default: max = Math.min(max,minutes);
+                }
             }
+            intent = time.replaceAll(" ");
             Matcher year = YEAR.matcher(q);
             if (year.find()) {
                 int n = Integer.parseInt(year.group(2));
@@ -388,9 +427,9 @@ final class TvDiscovery {
         boolean matches(Title item) {
             TvMeta meta = item.meta;
             if (series != movie && item.isSeries != series) return false;
-            if (min > 0 && meta.minutes < min || max > 0 && (meta.minutes <= 0 || meta.minutes > max)
+            if (meta.minutes < min || meta.minutes > max
                     || meta.year < since || before > 0 && (meta.year <= 0 || meta.year >= before)
-                    || !language(item,language)) return false;
+                    || !language(item)) return false;
             if (noHorror) for (String genre : meta.genres)
                 if (words(genre).matches(".*(?:horror|grusel).*")) return false;
             return true;
@@ -401,8 +440,8 @@ final class TvDiscovery {
         String q = " " + words(query) + " ";
         if (q.trim().isEmpty() || !available()) return Collections.emptyList();
         Reference ref = reference(q, candidates);
-        Filters filter = new Filters(q);
-        String desired = ref.meta != null ? q.replace(" " + ref.matched + " ", " ") : q;
+        Filters filter = new Filters(ref.meta != null ? q.replace(" " + ref.matched + " ", " ") : q);
+        String desired = filter.intent;
         desired = EASIER.matcher(desired).replaceAll("einfach");
         desired = NO_HORROR.matcher(desired).replaceAll(" ");
         float[] intent = vector(IGNORED.matcher(desired).replaceAll(" "));
@@ -427,7 +466,7 @@ final class TvDiscovery {
             else if (!item.meta.genres.isEmpty()) reason.add(TextUtils.join(" und ",
                     item.meta.genres.subList(0, Math.min(2,item.meta.genres.size()))));
             if (ease > 0) reason.add("leichter zugänglich");
-            if (!filter.language.isEmpty()) reason.add(filter.languageLabel);
+            if (!filter.languageLabel.isEmpty()) reason.add(filter.languageLabel);
             if (item.meta.minutes > 0) reason.add(item.meta.minutes + " Min.");
             if (reason.isEmpty() && semantic > .12) reason.add("Thematisch passend zur Suche");
             if (!reason.isEmpty() && (score > .08 || ref.meta == null && intent == null))

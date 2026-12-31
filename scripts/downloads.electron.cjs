@@ -122,6 +122,17 @@ async function test(){
   if (!restart) {
     await until("document.querySelectorAll('.card').length===2")
     if (!upgrade) {
+      // The title and duration are in the front of the file. The last
+      // bytes still have to be present for an offline-ready result.
+      const {inspect}=require(path.join(root,'download-inspect.cjs'))
+      const partial=path.join(folder,'incomplete-test-video.mp4')
+      fs.copyFileSync(clip,partial,fs.constants.COPYFILE_EXCL)
+      try {
+        fs.truncateSync(partial,length-100)
+        const url=require('node:url').pathToFileURL(partial).href
+        await assert.rejects(inspect(url,new AbortController().signal),/unvollständig/)
+      } finally { fs.rmSync(partial,{force:true}) }
+      console.log('PASS rejected a truncated offline file with intact metadata and initial pictures')
       await click('.card')
       await until("!!document.querySelector('.identity-warning') && !!document.querySelector('.check-title')")
       assert(await ui("!!document.querySelector('.hero .primary') && !document.querySelector('.hero .party-cta,.hero .trailer-toggle,.movie-parts')"))

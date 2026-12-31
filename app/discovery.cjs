@@ -1,5 +1,6 @@
 const {createHash}=require('node:crypto')
 const files=require('node:fs/promises')
+const {mediaID}=require('./media.cjs')
 const core=require('./kino-core.js')
 const data=require('./film-data.json')
 let model
@@ -7,6 +8,25 @@ try { model=require('./film-model.json') } catch { /* Text search stays availabl
 const discovery=core.create(data,model)
 const sha=text=>createHash('sha256').update(text).digest('hex')
 const verified=id=>/^tt\d{7,12}$/.test(id)
+// Metadata persists after a volume is unmounted. Check availability again
+// whenever we resolve a room or travel reference, even if a vote succeeded.
+// The decoder still verifies the actual picture before a shared start.
+async function hasSource(episode) {
+  for (const source of episode?.sources || []) {
+    for (const variant of source.variants || []) {
+      try {
+        const url=new URL(variant.url)
+        if(url.protocol==='https:') return true
+        if(url.protocol!=='file:') continue
+        const file=await files.stat(url)
+        if(!file.isFile() || !file.size) continue
+        await files.access(url,files.constants.R_OK)
+        return true
+      } catch { /* Another variant or a matching copy may be accessible. */ }
+    }
+  }
+  return false
+}
 // A catalog path is a location, not a film ID. Resolve each side separately
 // before spreading metadata, including a known title/year without an IMDb ID.
 function disagree(left,right) {
@@ -125,7 +145,13 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
         checkProfile()
         if (!matchesMedia(title,mediaRef)) return
         const episode=title.episodes?.find(e=>e.season===(mediaRef.season||1) && e.episode===(mediaRef.episode||1))
-        if (episode) return {title,episode}
+        if (!episode) return
+        if (mediaID(candidate.url)) {
+          const current=media.episode(candidate.url,episode.season,episode.episode)
+          if(!await hasSource(current)) throw Error('Keine aktuelle Quelle.')
+          checkProfile()
+        }
+        return {title,episode}
       } catch {
         checkProfile()
         const ep={season:mediaRef.season||1,episode:mediaRef.episode||1}
@@ -206,24 +232,11 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
     async function check(row) {
       const title=await hints(row)
       if(!matchesMedia(title,ref)) return uncertain(title)
-      const candidate=row.url.startsWith('catalog:') ?
-        await catalog.playback(row.url,1,1,title):
-        {title,episode:media.episode(row.url,1,1)}
+      if(mediaID(row.url)) return title
+      const candidate=await catalog.playback(row.url,1,1,title)
       checkProfile()
       if(disagree(title,candidate.title) || !matchesMedia(candidate.title,ref)) return uncertain(title)
-      for (const source of candidate.episode?.sources || []) {
-        for (const variant of source.variants || []) {
-          try {
-            const url=new URL(variant.url)
-            if(url.protocol==='https:') return title
-            if(url.protocol!=='file:') continue
-            const file=await files.stat(url)
-            if(!file.isFile() || !file.size) continue
-            await files.access(url,files.constants.R_OK)
-            return title
-          } catch { /* A missing drive can leave another valid source. */ }
-        }
-      }
+      if(await hasSource(candidate.episode)) return title
       throw Error('Keine aktuelle Quelle.')
     }
     return select(ref,item,rows,check)
@@ -232,29 +245,29 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
     if (!model) throw Error('Das lokale Suchmodell ist nicht verfügbar. Nutze die normale Titelsuche.')
     const all=await rows()
     const intent=core.intent(text)
-    const uncheckedAudio=new Set()
-    if (intent.lang || intent.excludedLang || intent.min || intent.max) {
-      // A language cannot be inferred from a title, trailer or country.
-      // Relax filters only for deciding which details to fetch. Even a bare
-      // catalog title with no genres, runtime or language can be a candidate.
-      const soft=intent.q.replace(/\b(?:auf )?(?:deutsch|deu|ger|german|englisch|eng|english|franzosisch|fra|italienisch|ita|spanisch|spa)\b/g,' ')
-        .replace(/\b\d{1,3}(?:[. ]\d)?\s*(?:stunden?|std|h|minuten?|min|m)\b/g,' ')
-      // Recheck audio for a bounded set of good candidates even when the
-      // listing advertises a language. The detail can explicitly deny it.
-      const unknown=all.filter(r=>r.url.startsWith('catalog:') && !r.unavailable && !r.identityConflict &&
-        ((intent.lang || intent.excludedLang) ||
-          ((intent.min || intent.max) && !(Number(r.runtime)>0))))
-      // Cards, old favorites and sitemaps can disagree about spoken tracks.
-      // When a track is mandatory, only include catalog hits whose details
-      // actually returned before the lookup deadline.
-      if(intent.lang || intent.excludedLang) for(const row of unknown) uncheckedAudio.add(row)
+    const runtimeRequested=Boolean(intent.min || intent.max)
+    const unchecked=new Set()
+    if (intent.filterTracks || runtimeRequested) {
+      // Cards, old favorites and sitemaps can disagree with the actual cut.
+      // Verify a bounded set of details even for already populated cards.
+      const unknown=all.filter(r=>r.url.startsWith('catalog:') && !r.unavailable && !r.identityConflict)
+      for(const row of unknown) unchecked.add(row)
+      // Only the shortlist may use incomplete metadata. Keep named titles
+      // and promising listings first, then try equally relevant sparse rows.
+      const soft=intent.q.replace(/\b(?:auf )?(?:deutsch|deu|ger|german|englisch|eng|english|franzosisch|fra|french|italienisch|ita|italian|spanisch|spa|spanish)\b/g,' ')
+        .replace(/\b\d{1,3}(?:\.\d{1,2})?\s*(?:(?:stunden?|std|h)(?:\s*(?:und\s+)?\d{1,2}\s*(?:minuten?|min|m)?)?|minuten?|min|m)\b/g,' ')
       const normalized=core.norm(soft)
-      const priority=new Map(discovery.search(soft,unknown).map((result,index)=>[result.item.url,index]))
+      const priority=new Map()
+      if(unknown.length>12) {
+        for(const hit of [...discovery.search(text,unknown),...discovery.search(soft,unknown)]) {
+          if(!priority.has(hit.item.url)) priority.set(hit.item.url,priority.size)
+        }
+      }
       for(const row of unknown) {
         const title=core.norm(core.titleOf(row))
         if(title && normalized.includes(title)) priority.set(row.url,-1)
       }
-      const shortlist=unknown.sort((a,b)=>(priority.get(a.url)??40)-(priority.get(b.url)??40)).slice(0,12)
+      const shortlist=unknown.sort((a,b)=>(priority.get(a.url)??priority.size)-(priority.get(b.url)??priority.size)).slice(0,12)
       let done=false,timer
       const worker=async()=>{
         while(!done && shortlist.length) {
@@ -263,7 +276,7 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
             const detail=compact(await hints(row))
             if(!done) {
               Object.assign(row,detail)
-              uncheckedAudio.delete(row)
+              unchecked.delete(row)
             }
           } catch { checkProfile() }
         }
@@ -274,8 +287,9 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
       } finally {done=true;clearTimeout(timer)}
       checkProfile()
     }
-    return {results:discovery.search(text,all.filter(item=>!item.identityConflict && !uncheckedAudio.has(item))),
-      total:all.length,intent,uncheckedAudio:uncheckedAudio.size}
+    return {results:discovery.search(text,all.filter(item=>!item.identityConflict && !unchecked.has(item))),
+      total:all.length,intent,uncheckedAudio:intent.lang || intent.excludedLang ? unchecked.size : 0,
+      uncheckedRuntime:runtimeRequested ? unchecked.size : 0,uncheckedSubtitles:intent.subtitles.length || intent.excludedSubtitles.length ? unchecked.size : 0}
   }
   return {rows,select,tripSelector,candidates,confirmChoice,related,smartSearch,hints}
 }

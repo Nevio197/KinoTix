@@ -1,7 +1,11 @@
 const path = require('node:path')
 const {WebContentsView} = require('electron')
+const {checkExtent}=require('./media-extent.cjs')
 
 async function inspect(url, signal) {
+  signal.throwIfAborted()
+  await checkExtent(new URL(url),signal)
+  signal.throwIfAborted()
   const view=new WebContentsView({webPreferences:{
     sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false,
     partition:'kino-download-check',

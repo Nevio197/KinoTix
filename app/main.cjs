@@ -303,6 +303,7 @@ function bindDownloads(location=accountFolder) {
   let progressId
   downloads=require('./downloads.cjs').openDownloads({
     location,library,catalog,media,network:catalogOptions,
+    audioLanguage:()=>deviceLibrary.audioLanguage(),
     notify(message) {
       if (win && !win.isDestroyed()) {
         const {job}=message

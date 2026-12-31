@@ -1,4 +1,5 @@
 const {filmFields,trackData,runtime}=require('./film-fields.cjs')
+const {trackLanguages}=require('./kino-core.js')
 const fs = require('node:fs')
 const path = require('node:path')
 const { createHash } = require('node:crypto')
@@ -242,13 +243,27 @@ function mediaView(find, visible) {
   function detail(id) {
     const item=requireItem(id)
     const {source,episodes,segments,captions,...metadata}=item
-    // A concrete track declaration supersedes title-level audio information.
-    // Never return the location or access parameters of a source to the UI.
-    if (!item.isSeries && episodes?.length) {
-      const languages=new Set(episodes[0].sources.flatMap(s=>s.variants.map(v=>v.language || s.language || item.language)).filter(Boolean))
-      if (languages.size) metadata.language=[...languages].join(', ')
+    const entries=episodeEntries(item)
+    // Keep distinct episode combinations so the search cannot promise a
+    // language for a series based on a single episode or a stale title tag.
+    // Send only language codes, never caption text, labels or source URLs.
+    if (episodes?.length || captions?.length) {
+      const combinations=new Map(),descriptions=new Set()
+      for (const entry of entries) {
+        const spoken=[...new Set(entry.sources.flatMap(s=>s.variants.map(v=>v.language || s.language || item.language)).filter(Boolean))]
+        const subs=(entry.captions || []).map(c=>c.language)
+        const key=JSON.stringify([spoken,subs])
+        if(!combinations.has(key)) combinations.set(key,trackLanguages(spoken,subs))
+        descriptions.add(spoken.join(', '))
+      }
+      metadata.trackLanguages=[...combinations.values()]
+      if(descriptions.size===1) metadata.language=[...descriptions][0] || undefined
+      else {
+        const common=metadata.trackLanguages[0].audio.filter(code=>metadata.trackLanguages.every(t=>t.audio.includes(code)))
+        metadata.language=common.join(', ') || undefined
+      }
     }
-    return {...metadata,episodes:episodeEntries(item).map(({id,season,episode,runtime})=>({id,season,episode,...(runtime?{runtime}:{})}))}
+    return {...metadata,episodes:entries.map(({id,season,episode,runtime})=>({id,season,episode,...(runtime?{runtime}:{})}))}
   }
   return {
     detail,

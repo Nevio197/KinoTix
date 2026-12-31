@@ -58,6 +58,47 @@ test('Match verifies the selected film and a remaining readable source before a 
   const link=local.addURL('https://demo.invalid/quelle.mp4',{title:row.title})
   assert.equal((await discover.confirmChoice(id,row)).title.url,link.url)
 })
+test('A guest rechecks duplicate copies at a remote Match start, retry and rejoin',async t=>{
+  const {desktopRoom}=require('../app/desktop-room.cjs')
+  const dir=folder(t)
+  const local=require('../app/media.cjs').openMedia(dir)
+  const item={imdb:film.imdb,title:film.title}
+  const first=path.join(dir,'first.mp4'),second=path.join(dir,'second.mp4')
+  fs.writeFileSync(first,Buffer.alloc(64,1))
+  fs.writeFileSync(second,Buffer.alloc(64,2))
+  const backup=local.addFile(second,item),primary=local.addFile(first,item)
+  const discover=discoverFor([],[],{media:local,getTitle:local.detail})
+  const id=item.imdb,ref={id,alias:id,season:0,episode:0}
+  let watch=false
+  const sent=[]
+  const api=desktopRoom({discover,remember(){},update(){},control(){},notify(){},player:()=>null,
+    cloud:()=>({experience:async(_,p)=>{
+      sent.push(p)
+      // The other party opens this film. The guest never uses the watch button.
+      if(p.op==='vote')watch=true
+      return {ok:true,room:'abc',mode:watch?'watch':'match',now:Date.now(),rev:watch?1:0,
+        members:[{me:true,ready:false}],media:watch?ref:null,items:watch?[]:[id],matches:[],votes:{}}
+    }})})
+  t.after(()=>api.stop())
+  const opened=await api.open({mode:'match'})
+  assert.equal(opened.items[0].item.url,primary.url)
+  fs.unlinkSync(first)
+  await api.act('vote',{id,vote:'yes'})
+  const prepare=()=>api.act('prepare')
+  for(let i=0;i<2;i++) assert.equal((await prepare()).title.url,backup.url)
+  await api.open({mode:'resume',room:'abc'})
+  assert.equal((await prepare()).title.url,backup.url)
+  const select=discover.tripSelector([ref])
+  assert.equal((await select(ref)).title.url,backup.url)
+  fs.truncateSync(second)
+  assert.equal(await prepare(),null)
+  assert.equal(sent.at(-1).ready,false)
+  assert.equal(await select(ref),null)
+  fs.writeFileSync(first,Buffer.alloc(64,1))
+  assert.equal((await prepare()).title.url,primary.url)
+  assert(!sent.some(p=>p.op==='watch'))
+  assert.doesNotMatch(JSON.stringify(sent),/\.mp4|media:|file:|https:/)
+})
 test('Match rejects empty catalog sources and a new identity on a reused path',async()=>{
   const probe={title:film,episode:{...film.episodes[0],sources:[]}}
   const discover=discoverFor([film],[],{catalog:{has:()=>true,localSearchRows:()=>[film],playback:async()=>probe}})
@@ -79,6 +120,51 @@ function planning(t,state,extra={}) {
   return (action,payload={},more={})=>travel.handle('travel-'+action,payload,{...env,...more})
 }
 
+test('Travel checks the same language and cut as the player, even if a different local file is smaller',async t=>{
+  const state=setup(t)
+  const media=require('../app/media.cjs').openMedia(state.dir)
+  const discover=discoverFor([],[],{media,getTitle:media.detail})
+  const list=path.join(state.dir,'language.json')
+  const preferred=path.join(state.dir,'de.mp4')
+  fs.writeFileSync(preferred,Buffer.alloc(500))
+  fs.writeFileSync(path.join(state.dir,'en.mp4'),Buffer.alloc(200))
+  fs.writeFileSync(list,JSON.stringify({id:'synth',title:'Testfilm',edition:'Kino',
+    sources:[{file:'en.mp4',edition:'Verlängert',language:'English',height:720},
+      {file:'de.mp4',edition:'Kino',language:'Deutsch',height:720}]}))
+  const local=media.addList(list)
+  const ep=media.episode(local.url,1,1)
+  const expected=state.features.selection(local,ep,'de')
+  const act=planning(t,state,{media,audioLanguage:()=>'de',
+    inspect:async url=>{assert(url.endsWith('/de.mp4'));return {duration:60,height:720}},
+    options:()=>assert.fail('never download a local file')})
+  const plan=await act('prepare',{...budget,chosen:[local.url]},{discover})
+  assert.equal(plan.items[0].localIndex,expected.source)
+  assert.equal(plan.bytes,500)
+  assert.equal(await act('start',{token:plan.token}),0)
+  assert.equal((await act('check',{})).ready,true)
+  fs.unlinkSync(preferred)
+  assert.equal((await act('check',{})).ready,false)
+  assert.doesNotMatch(JSON.stringify(state.features.summary().localTrip),/file:|\.mp4/)
+})
+test('Travel applies limits to existing jobs only at confirmation and detects a replacement',async t=>{
+  const state=setup(t)
+  const key=episodeID(film.url,1,1)
+  const job={state:'paused',bytes:12,total:500,height:720}
+  const jobs=new Map([[key,job]])
+  const bounded=[]
+  const act=planning(t,state,{jobs,limitExisting:entries=>bounded.push(...entries)})
+  const options={minutes:100,bytes:550,chosen:[film.url]}
+  const plan=await act('prepare',options)
+  assert.deepEqual(bounded,[])
+  jobs.set(key,{...job})
+  await assert.rejects(act('start',{token:plan.token}),/Warteschlange/)
+  assert.deepEqual(bounded,[])
+  const updated=await act('prepare',options)
+  assert.equal(await act('start',{token:updated.token}),0)
+  assert.equal(bounded.length,1)
+  assert.equal(bounded[0].job,jobs.get(key))
+  assert.equal(bounded[0].limit,500)
+})
 test('travel measures local files even with metadata and rechecks duration, resolution and size before departure',async t=>{
   const state=setup(t)
   const file=path.join(state.dir,'clip.mp4')

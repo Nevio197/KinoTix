@@ -1,7 +1,7 @@
 // Opt-in live interoperability test. Run in two separate networks, each with a
 // short-lived account and its own copy of a numbered H.264 video (MP4 and HLS). No refresh tokens
 // or privileged keys. Only timing and playback measurements leave the runner.
-// With no QA session, the workflow covers the direct 0.4.11 to 0.5.4
+// With no QA session, the workflow covers the 0.5.4 to 0.5.5
 // upgrade, data retention and player checks without opening a room.
 const {app,webContents}=require('electron')
 const {setTimeout:pause}=require('node:timers/promises')
@@ -32,7 +32,8 @@ const seriesName='KinoTix Serienprobe '+String(auth.round || '')
 const title='KinoTix Netzwerktest'
 let release,waiting=false,reported=0
 const gate=new Promise(resolve=>{release=resolve})
-const drive=path.join(folder,'removable.mp4')
+const primary=path.join(folder,'removable.mp4')
+const drive=path.join(folder,'spare.mp4')
 if(multi) {
   // Every client uses its own synthetic video. This known record exercises
   // identity lookup across five different local catalogs, not actual media.
@@ -55,8 +56,15 @@ if(multi) {
   titleRecord=media.addList(list,{id:'clock-'+auth.round+(host?'-left':replay?'-check':'-right'),
     title:seriesName,year:2026,episodes,genres:['Drama']})
 } else if (!host) {
+  const list=path.join(folder,'spare.json')
+  fs.writeFileSync(list,'{}',{flag:'wx'})
   fs.copyFileSync(path.join(__dirname,'clock-24.mp4'),drive,fs.constants.COPYFILE_EXCL)
-  media.addFile(drive,{title})
+  const other=media.addList(list,{id:'spare',title,sources:[{name:'Reserve',file:'spare.mp4'}]})
+  fs.renameSync(drive,drive+'.gone')
+  fs.copyFileSync(path.join(__dirname,'clock-24.mp4'),primary,fs.constants.COPYFILE_EXCL)
+  const original=media.addFile(primary,{title})
+  assert.notEqual(other.url,original.url)
+  assert.equal(media.all()[0].url,original.url)
 } else {
   const list=path.join(folder,'input.json')
   fs.writeFileSync(list,'{}',{flag:'wx'})
@@ -120,6 +128,7 @@ account.createAccountSync=options=>{
         }
       }
       if(url.includes('kinotix_room')){
+        assert(!params.body.includes('spare.mp4') && !params.body.includes('Reserve') && !params.body.includes('file:'))
         assert(!params.body.includes('demo.invalid') && !params.body.includes('clock-24') && !params.body.includes('Testrunde') && !params.body.includes('fallback.mp4') && !params.body.includes('Ersatzquelle') && !params.body.includes('removable.mp4'))
         const msg=JSON.parse(params.body).p
         if(msg.op==='buffer'){reported++;console.log('PASS sent',msg.op,msg.buffering,Math.round(msg.position*10)/10)}
@@ -224,7 +233,7 @@ async function test(){
     await until(()=>ui("!!document.querySelector('.match-yes')"),'revisit')
     // Unplug the synthetic drive twice. Neither a positive vote nor the
     // opening of a shared match should pass until the file returns.
-    fs.renameSync(drive,drive+'.gone')
+    fs.renameSync(primary,primary+'.gone')
     await key('ArrowRight')
     await until(()=>ui("party.report.textContent.includes('Keine passende Quelle') && !party.voting"),'missing source rejected on vote')
     assert(await ui("Object.values(party.s.votes).join()==='later' && !party.s.matches.length"))
@@ -232,7 +241,12 @@ async function test(){
     await key('ArrowRight')
   }
   await room("party.s.matches.length===1 && !!document.querySelector('.match-watch')",'mutual match')
-  if (!host) {
+  if (host) {
+    // Let the guest attempt to open the hit with both copies absent.
+    // The host then starts the match using a different catalog.
+    await pause(5600)
+    await ui("document.querySelector('.match-watch').click()")
+  } else {
     await pause(2100)
     fs.renameSync(drive,drive+'.gone')
     await ui("document.querySelector('.match-watch').click()")
@@ -241,7 +255,8 @@ async function test(){
     // The movie was replaced with a file of exactly the same duration that
     // contains no picture. The existence check alone cannot catch this.
     fs.copyFileSync(path.join(__dirname,'clock-audio.mp4'),drive,fs.constants.COPYFILE_EXCL)
-    await ui("document.querySelector('.match-watch').click()")
+    assert(!fs.existsSync(primary))
+    console.log('PASS only the second library item is mounted')
   }
   await room("party.s.mode==='watch'",'selected film opened for both')
   await room("!party.s.started && party.s.members.some(m=>!m.host && !m.ready && m.reason==='missing')",
@@ -266,6 +281,21 @@ async function test(){
     await ui("document.querySelector('.room-retry').click()")
   }
   await room('party.s.members.filter(m=>m.online && m.ready).length===2','both sources ready',host?1200000:35000)
+  if(host) {
+    await pause(6400)
+  } else {
+    assert(await video("video.currentSrc.endsWith('/spare.mp4')"))
+    await ui("document.querySelector('#home-tab').click()")
+    await pause(440)
+    await ui("document.querySelector('#together').click()")
+    await until(()=>ui("!!document.querySelector('.room-resume')"),'return to saved lobby')
+    await ui("document.querySelector('.room-resume').click()")
+    await room("party.s.mode==='watch' && party.s.members.some(m=>m.me && m.ready)",'second copy confirmed again')
+    assert(await video("video.currentSrc.endsWith('/spare.mp4')"))
+    assert(!fs.existsSync(primary))
+    console.log('PASS remote match start, repair and rejoin use the available duplicate')
+  }
+  await room('party.s.members.filter(m=>m.online && m.ready).length===2','both ready after lobby rejoin')
   assert.equal(writes,0)
   assert(await video('video.videoWidth===640 && video.videoHeight===360'))
   const ticker=record()

@@ -4,13 +4,41 @@ const normalizedLanguage=value=>{
   const code=norm(String(value||'').split(/[-_,/ ]/)[0])
   if(['german','ger','deu','deutsch','de'].includes(code))return 'de'
   if(['english','englisch','eng','en'].includes(code))return 'en'
+  if(['french','franzosisch','francais','fra','fre','fr'].includes(code))return 'fr'
+  if(['spanish','spanisch','espanol','spa','es'].includes(code))return 'es'
+  if(['italian','italienisch','italiano','ita','it'].includes(code))return 'it'
   return code
+}
+function audioLanguages(value) {
+  const fields=(Array.isArray(value)?value:[value]).flatMap(v=>String(v||'').split(/[,;/+|&]+|\s+(?:und|and)\s+/i))
+  return [...new Set(fields.map(v=>normalizedLanguage(v.trim())).filter(Boolean))].sort()
 }
 function track(title,source,variant) {
   return {
     edition:norm(variant?.edition || source.edition || title.edition),
-    language:normalizedLanguage(variant?.language || source.language || title.language),
+    language:audioLanguages(variant?.language || source.language || title.language).join(','),
   }
+}
+// Select the cut and language before comparing transfer size, reliability
+// or resolution. A smaller file in another cut is not an alternative.
+function eligibleTracks(title,episode,language,fixedQuality) {
+  const expected=norm(title.edition)
+  const preferred=normalizedLanguage(language || title.language)
+  const rows=[]
+  for(const [source,row] of (episode?.sources || []).entries()) {
+    for(const [quality,variant] of (row.variants || []).entries()) {
+      if(Number.isInteger(fixedQuality) && fixedQuality!==quality) continue
+      const effective=track(title,row,variant),explicit=track({},row,variant)
+      if(expected && effective.edition!==expected) continue
+      const languageRank=!preferred?0:explicit.language.split(',').includes(preferred)?3:
+        effective.language.split(',').includes(preferred)?2:!effective.language?1:0
+      rows.push({source,quality,...effective,languageRank,confirmedCut:Number(!!explicit.edition)})
+    }
+  }
+  rows.sort((a,b)=>b.languageRank-a.languageRank || (expected?b.confirmedCut-a.confirmedCut:0))
+  const first=rows[0]
+  return rows.filter(r=>r.edition===first.edition && r.language===first.language &&
+    r.languageRank===first.languageRank && r.confirmedCut===first.confirmedCut)
 }
 function compatible(title,a,av,b,bv) {
   if(!a || !b || !av || !bv)return false
@@ -109,4 +137,4 @@ function watchLink(info,v,now) {
   if(height>selected.height && now<(info.request.retryHigherAt||0)) return
   if(height!==selected.height) return source.variants.findIndex(v=>v.height===height && options.includes(v))
 }
-module.exports={normalizedLanguage,compatible,sameLength,roomPicture,track,remainingOption,watchLink,isPlaylist,fixedHeight,fitsHeight}
+module.exports={normalizedLanguage,audioLanguages,eligibleTracks,compatible,sameLength,roomPicture,track,remainingOption,watchLink,isPlaylist,fixedHeight,fitsHeight}

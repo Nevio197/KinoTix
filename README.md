@@ -2,11 +2,15 @@
 
 Desktop-Videoplayer für Windows x64 und macOS. Unter **Hinzufügen** kannst du eine Webadresse prüfen oder eine Datei auswählen. KinoTix erkennt unterstützte Videolinks, [Medienlisten](examples/medienliste.json) und [Kataloge](docs/KATALOGE.md). Die Mediathek ist auch im Gastmodus verfügbar.
 
-**KinoTix herunterladen** · [Windows x64 0.5.3 (EXE)](https://github.com/Nevio197/KinoTix/releases/download/v0.5.3/KinoTix-0.5.3-Windows-x64-Setup.exe) · [Mac mit Apple Silicon oder Intel 0.5.3 (DMG)](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.5.3/KinoTix-0.5.3-macOS-universal.dmg)
+**KinoTix herunterladen** · [Windows x64 0.5.4 (EXE)](https://github.com/Nevio197/KinoTix/releases/download/v0.5.4/KinoTix-0.5.4-Windows-x64-Setup.exe) · [Mac mit Apple Silicon oder Intel 0.5.4 (DMG)](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.5.4/KinoTix-0.5.4-macOS-universal.dmg)
 
-**Weitere Geräte** · [iPhone und Simulator](https://github.com/Nevio197/KinoTix/releases/tag/ios-v0.3.2) · [Fire TV](https://github.com/Nevio197/KinoTix/releases/tag/firetv-v0.2.3) · [Samsung TV](https://github.com/Nevio197/KinoTix/releases/tag/samsung-v0.4.3)
+**Weitere Geräte** · [iPhone und Simulator](https://github.com/Nevio197/KinoTix/releases/tag/ios-v0.3.3) · [Fire TV](https://github.com/Nevio197/KinoTix/releases/tag/firetv-v0.2.4) · [Samsung TV](https://github.com/Nevio197/KinoTix/releases/tag/samsung-v0.4.4)
 
 Für iPhone und Samsung TV müssen die öffentlichen Gerätepakete vor der Installation passend signiert werden. Android-basierte Fire-TV-Geräte brauchen bei der Aktualisierung eine Bestätigung am Fernseher.
+
+## Änderungen in 0.5.4
+
+Together prüft vor dem Countdown, ob jede Quelle ein Videobild liefert. Eine reine Tondatei blockiert den Start auch bei identischer Laufzeit. Wechsle zur passenden Quelle oder wähle nach einer Reparatur **Quelle erneut prüfen**. Bei Pufferproblemen kann der Raum am letzten abspielbaren Bild anhalten, sofern das betroffene Gerät den Raum steuern darf.
 
 ## Änderungen in 0.5.3
 

@@ -1,5 +1,7 @@
 # Together im Internet unter Windows und macOS
 
+Der ergänzende [Gruppentest mit allen fünf Plattformen](gruppe/README.md) vergleicht jeweils vier gleichzeitig laufende Player im selben Raum.
+
 Am 31. Dezember 2026 liefen zwei eigenständige Electron-Player aus den gepackten Anwendungen mit unterschiedlichen temporären Konten. Der Mac mit Apple Silicon war Gastgeber und der Windows-x64-Rechner bei GitHub Actions Gast. Beide nutzten in den ersten drei Läufen ihre eigene lokale Kopie des KinoTix-Startvideos, ab dem vierten Lauf ein nummeriertes Testvideo. Die Tests starteten mit vorbereiteten Anmeldesitzungen und bedienten die Oberfläche per Skript. Authentifizierung, Raumzustand und Zeitstempel kamen über HTTPS vom bereitgestellten Dienst. Die Medien blieben auf den Geräten.
 
 | Durchlauf | Stabile Paare | Median | 95. Perzentil | Maximum | Unkorrigiertes stabiles Maximum | Während absichtlicher Störung |
@@ -153,4 +155,31 @@ Der Windows-Client setzte den Statistikabgleich bei laufender Raumverbindung aus
 node scripts/compare-rooms.cjs docs/qa/mac-8.json docs/qa/windows-8.json
 node scripts/compare-rooms.cjs docs/qa/mac-8.json docs/qa/windows-8.json --pictures
 node scripts/compare-rooms.cjs docs/qa/mac-8.json docs/qa/windows-8.json --pictures --wide
+```
+
+## Zurückgewiesene Tondatei und gemeinsames Anhalten in 0.5.4
+
+Im [neunten Lauf](https://github.com/Nevio197/KinoTix/actions/runs/53037040757) arbeiteten die beiden Player nach dem Update von 0.5.3 auf 0.5.4. Der [Test im aktualisierten Programmarchiv](https://github.com/Nevio197/KinoTix/blob/97f11031ba9d5f0183897d54511359232cf70edd/scripts/room-pair.electron.cjs) begann mit der privaten Auswahlrunde. Der Gast unter Windows wählte zunächst „Später“, öffnete die Runde erneut und versuchte ein Ja bei fehlender Datei. Nach Wiederherstellung der Datei entstand der gemeinsame Treffer. Bei erneut entfernter Datei blieb dessen Start gesperrt.
+
+Dann lag am selben Ort eine abspielbare, 660 Sekunden lange Tondatei ohne Videospur. Die Dauer stimmte exakt mit der des Films überein. Das Bild fehlte, der Gast blieb als nicht bereit gekennzeichnet und der Mac konnte den Countdown nicht starten. In einem ersten Versuch hatte die Teststeuerung den Player beim Wechsel selbst geschlossen und anschließend den zuvor sichtbaren Knopf im geschlossenen Player gesucht. Im erneuten Lauf blieb die App geöffnet. Nach dem Zurücklegen der Videodatei und „Quelle erneut prüfen“ sahen beide Player 640 × 360 Pixel. Bis zum Countdown erfolgte kein Schreibzugriff auf den persönlichen Wiedergabestand.
+
+Auf dem Mac blieb das fünfte HLS-Segment aus. Der Abstand zwischen dem angehaltenen Videoplayer und der vom Server bestätigten Position betrug auf volle Millisekunden gerundet 0 ms. Der Windows-Gast wartete. 12,639 Sekunden nach Überschreiten der Testmarke bei 7,5 Sekunden war die MP4-Ersatzquelle an der gemeinsamen Position geladen. Erst nach der Positionierung und der sichtbaren Wiedergabe der Ersatzquelle gab der Test die ursprüngliche Quelle wieder frei. Es folgten die Gastpause, der Sprung auf Sekunde 25, die Fortsetzung durch den Gast und die Sperre. Während einer 3,35 Sekunden langen Unterbrechung der Raumverbindung am Gast sprang der Gastgeber zurück auf Sekunde drei.
+
+Der Mac las alle 2.845 und Windows alle 2.846 Bildnummern. Die Player lieferten insgesamt 2.240 zugeordnete Bildpaare. Der Gast spielte noch bis mindestens 8,725 Sekunden, bevor die Pufferpause bei 7,894 Sekunden wirkte. Er wiederholte damit rund 0,83 Sekunden. Nach dem Anhalten blieb am Mac Bild 188 und am Gast Bild 189 sichtbar. Die beiden Player meldeten dieselbe Zeit. Der größte eingependelte Abstand entstand unmittelbar vor der Pufferpause, als das Bild des Mac bereits stand. Am Ende übernahm Windows die Gastgeberrolle und verließ den Raum geordnet.
+
+| Vergleich nach dem Einpendeln | Messpaare | Median | 95. Perzentil | Maximum |
+|---|---:|---:|---:|---:|
+| Playerposition mit Zeitkorrektur | 2.087 | 6 ms | 21 ms | 636 ms |
+| Dekodierte Bilder mit Zeitkorrektur | 2.087 | 16 ms | 67 ms | 672 ms |
+| Dekodierte Bilder ohne Zeitkorrektur | 2.087 | 42 ms | 83 ms | 750 ms |
+| Nur während der Wiedergabe mit Zeitkorrektur | 1.979 | 16 ms | 72 ms | 672 ms |
+| Pausen | 108 | 42 ms | 42 ms | 42 ms |
+| Nach Wiederverbindung mit Zeitkorrektur | 1.777 | 15 ms | 35 ms | 55 ms |
+
+Beim absichtlichen Rücksprung während des Ausfalls betrug der ungefilterte Abstand bis zu 32,917 Sekunden. Online einschließlich der Sprünge waren es bis zu 8,125 Sekunden. Im Standardvergleich mit 80 ms Toleranz entstand nach Wiederverbindung durch den Versatz der Abtastzeitpunkte eine 100,339 Sekunden lange Zuordnungslücke. Die Gegenprobe mit 140 ms Toleranz ergab insgesamt 2.681 stabile Bildpaare, davon 2.370 nach Wiederverbindung über 608,491 Sekunden. Die größte zeitliche Lücke dieser Phase betrug dann 514 ms. Beide Höchstwerte blieben gleich, 672 ms insgesamt und 55 ms nach dem Wiederverbinden.
+
+```sh
+node scripts/compare-rooms.cjs docs/qa/mac-9.json docs/qa/windows-9.json
+node scripts/compare-rooms.cjs docs/qa/mac-9.json docs/qa/windows-9.json --pictures
+node scripts/compare-rooms.cjs docs/qa/mac-9.json docs/qa/windows-9.json --pictures --wide
 ```

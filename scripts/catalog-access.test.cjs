@@ -16,6 +16,36 @@ function setup(t, options = {}) {
   return openCatalog(dir,{detectBlock:()=>false,...options})
 }
 
+test('A verified listing can supply a missing cut without replacing actual detail data',async t=>{
+  const film={title:'Bergpfad',imdb:'tt0001111',year:2025}
+  const listing={...film,url:fixture.origin+'/film/bergpfad',edition:'Kino'}
+  const detail={...film,episodes:[{season:1,episode:1,sources:['https://video.example.org/cut.mp4']}]}
+  const catalog=setup(t,{
+    makeParser:()=>({async loadURL(){},isDestroyed:()=>false,close(){},
+      async executeJavaScriptInIsolatedWorld(_,scripts) {
+        return scripts[0].code.includes('"FILMS"')?{ready:true,items:[listing]}:{ready:true,...detail}
+      }}),
+    makeView:()=>assert.fail('unexpected navigation'),
+    fetcher:async address=>new Response(address===fixture.origin+'/'?'FILMS':'DETAIL',
+      {headers:{'content-type':'text/html'}}),
+  })
+  catalog.importSource(fixture)
+  const card=(await catalog.home())[0].items[0]
+  const play=async()=> (await catalog.playback(card.url,1,1)).title
+  assert.equal((await catalog.detail(card.url)).edition,'Kino')
+  assert.equal((await play()).edition,'Kino')
+  assert.equal((await play()).edition,'Kino')
+  detail.edition='Verlängert'
+  catalog.refreshDetail(card.url)
+  assert.equal((await play()).edition,'Verlängert')
+  delete detail.edition
+  detail.imdb='tt0002222'
+  catalog.refreshDetail(card.url)
+  const changed=await play()
+  assert.equal(changed.edition,undefined)
+  assert(changed.identityConflict)
+})
+
 test('a reused catalog address cannot associate two different verified films or keep stale positive audio',async t=>{
   const {createDiscovery,ids}=require('../app/discovery.cjs')
   const {trailerInfo}=require('../app/previews.cjs')

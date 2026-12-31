@@ -1,6 +1,6 @@
-# KinoTix 0.5.3 für Windows und Mac
+# KinoTix 0.5.4 für Windows und Mac
 
-[Windows x64](https://github.com/Nevio197/KinoTix/releases/tag/v0.5.3) · [Mac mit Apple Silicon oder Intel](https://github.com/Nevio197/KinoTix/releases/tag/mac-v0.5.3) · [Prüfstand aller Plattformen](AUFTRAG-STATUS.md)
+[Windows x64](https://github.com/Nevio197/KinoTix/releases/tag/v0.5.4) · [Mac mit Apple Silicon oder Intel](https://github.com/Nevio197/KinoTix/releases/tag/mac-v0.5.4) · [Prüfstand aller Plattformen](AUFTRAG-STATUS.md)
 
 Eine vorhandene Installation mit Updatekanal aktualisierst du über **Einstellungen → Software-Updates → Jetzt prüfen → Installieren und beenden**. Öffne KinoTix anschließend wieder. Lass vorhandene Profile, Downloads und App-Daten auf dem Gerät. Der Mac-Kanal erscheint auf GitHub als Vorabversion. Die Mac-App ist ad hoc signiert und ohne Apple-Notarisierung. Auch beim Windows-Installer kann eine Warnung zum Herausgeber erscheinen. Beide Apps prüfen die signierten Updateinformationen mit ihren bisherigen Schlüsseln.
 
@@ -9,9 +9,9 @@ Eine vorhandene Installation mit Updatekanal aktualisierst du über **Einstellun
 1. Jede Person meldet sich mit einem eigenen Konto an und wählt das Hauptprofil. Beide brauchen eine eigene abspielbare Quelle für den gleichen Film oder die gleiche Folge.
 2. Öffne den Film und wähle **Gemeinsam ansehen**. Bei einer Serie kannst du direkt die gewünschte Folge auswählen. Unter **Together** findest du auch eine Titelsuche.
 3. Teile den Code privat. **Link & QR-Code** zeigt den Einladungslink und den QR-Code. Falls das Gerät den Link nicht öffnet, kann dein Gast in **Together → Raum beitreten** den ganzen Link oder den Code einfügen. Der Code gilt zwei Stunden. Die Sitzung läuft nach zwölf Stunden ab. Bis zu acht Personen einschließlich Gastgeber können zusammen schauen.
-4. Jede App öffnet die eigene Quelle. **Andere Fassung** bedeutet, dass die Laufzeit oder die Schnittfassung abweicht. Wechsle im Player zu einer passenden Quelle. Bei einer fehlenden Folge kann dein Gast einen passenden Eintrag auf seinem Gerät auswählen. Vor der Bestätigung verändert die Prüfung die persönliche Abspielposition nicht.
+4. Jede App öffnet die eigene Quelle. Eine Tonspur ohne Bild reicht nicht aus. Ist eine Datei defekt, tausche sie aus und wähle **Quelle erneut prüfen**. **Andere Fassung** bedeutet, dass die Laufzeit oder die Schnittfassung abweicht. Wechsle im Player zu einer passenden Quelle. Bei einer fehlenden Folge kann dein Gast einen passenden Eintrag auf seinem Gerät auswählen. Vor der Bestätigung verändert die Prüfung die persönliche Abspielposition nicht.
 5. Sind alle bereit, wähle **Countdown starten**. Der Raum beginnt gemeinsam bei null. Pause, Fortsetzen und Sprünge stehen zunächst allen offen. Mit **Nur ich steuere** beschränkt der Gastgeber die Steuerung. Beim Folgenwechsel werden die neuen Quellen geprüft und der Gastgeber startet erneut.
-6. Bei einer Unterbrechung versucht die App den Abgleich erneut. Nach einem Neustart wähle **Together → Letzten Raum öffnen**. Bei längeren Ladepausen kann die Gruppe kurz pausieren. Verlässt der Gastgeber den Raum, übernimmt ein anderes Mitglied. Bei einem Verbindungsverlust kann diese Übergabe etwa 30 Sekunden dauern.
+6. Bei einer Unterbrechung versucht die App den Abgleich erneut. Nach einem Neustart wähle **Together → Letzten Raum öffnen**. Fehlen Videodaten, kann die Gruppe kurz pausieren. Wird die Bildposition des betroffenen Players übernommen, können die anderen Geräte beim Anhalten einen kurzen Abschnitt wiederholen. Verlässt der Gastgeber den Raum, übernimmt ein anderes Mitglied. Bei einem Verbindungsverlust kann diese Übergabe etwa 30 Sekunden dauern.
 
 Jeder Player lädt sein Video selbst. Die Gruppe erhält Sitzplätze, Bereitschaft und Steuerzustand. Die Zuordnung verwendet Titelkennungen sowie bei Serien Staffel und Folge. Die Apps vergleichen Laufzeit und vorhandene Schnittangaben. Gleich lange, unterschiedlich geschnittene Kopien ohne Versionsangabe können sich trotzdem unterscheiden. Trage bei eigenen Medien eine eindeutige Fassung ein. Kontoabgleich, privater Raum und Gerätefreigabe sind getrennte Funktionen.
 

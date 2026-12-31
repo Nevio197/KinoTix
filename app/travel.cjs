@@ -5,6 +5,7 @@ const {isDeepStrictEqual}=require('node:util')
 const {trip}=require('./kino-core.js')
 const {ids,matchesMedia}=require('./discovery.cjs')
 const {mediaID}=require('./media.cjs')
+const {eligibleTracks}=require('./playback-plan.cjs')
 const {episodeID}=require('./catalog-format.cjs')
 const {reserve,available,DownloadError}=require('./download-network.cjs')
 const keyOf=row=>episodeID(row.url,row.season,row.episode)
@@ -31,22 +32,32 @@ function transfer(plan) {
     return {id,alias,season,episode,quality}
   })}
 }
-function openTravel({location,profile,media,jobs,options,inspect,playback,assertCurrent,enqueue}) {
+function openTravel({location,profile,media,jobs,options,inspect,playback,assertCurrent,enqueue,
+    audioLanguage=()=>'',limitExisting}) {
   let draft,checking
   function stop() {
     checking?.abort()
     checking=null
     draft=undefined
   }
-  function localSource(row,height=row.quality) {
+  function localSource(row,height=row.quality,title=row) {
     if(!mediaID(row.url)) return
     const ep=media.episode(row.url,row.season,row.episode)
+    // Keep indices relative to the original flattened list. A changed
+    // playlist or preferred language cannot silently replace a planned cut.
+    const tracks=eligibleTracks(media.detail?.(row.url) || title,ep,audioLanguage())
+    const byVariant=new Map(tracks.map(v=>[ep.sources[v.source].variants[v.quality],v]))
     const files=[]
     for(const [index,file] of (ep?.sources.flatMap(s=>s.variants) || []).entries()) {
       if(row.localIndex!=null && row.localIndex!==index) continue
       if(!file.url.startsWith('file:')) continue
+      const verified=byVariant.get(file)
+      if(!verified) continue
+      const {language,edition}=verified
+      if(row.localTrack && (row.localTrack.language!==language || row.localTrack.edition!==edition)) continue
       const stat=fs.lstatSync(fileURLToPath(file.url),{throwIfNoEntry:false})
-      if(stat?.isFile() && stat.size>0) files.push({url:file.url,height:file.height,bytes:stat.size,index})
+      if(stat?.isFile() && stat.size>0) files.push({url:file.url,height:file.height,bytes:stat.size,index,
+        track:{language,edition}})
     }
     files.sort((a,b)=>a.bytes-b.bytes)
     return choose(files,height) || files[0]
@@ -126,7 +137,7 @@ function openTravel({location,profile,media,jobs,options,inspect,playback,assert
     const remote=payload.fromAccount && features.summary().trip
     const {minutes,bytes}=remote || payload
     validBudget({minutes,bytes})
-    const notes=[],pool=[],choices=new Map(),skip=new Set(payload.exclude||[])
+    const notes=[],pool=[],choices=new Map(),priorJobs=new Map(),skip=new Set(payload.exclude||[])
     const candidatesList=await candidates({...payload,remote},discover,signal,notes)
     const seen=new Set(),blocked=new Set()
     let seconds=0,count=0
@@ -154,10 +165,13 @@ function openTravel({location,profile,media,jobs,options,inspect,playback,assert
       count++
       try {
         const requested=quality ?? payload.height
-        const local=localSource(row,requested)
+        const local=localSource(row,requested,title)
         if(existing || local) {
           row.local=!!local
-          if(local) row.localIndex=local.index
+          if(local) {
+            row.localIndex=local.index
+            row.localTrack=local.track
+          } else priorJobs.set(row.key,existing)
           row.state=local?'local':existing.state
           row.bytes=local?.bytes || existing.total || 0
           row.quality=local?.height ?? existing?.height ?? 0
@@ -211,7 +225,7 @@ function openTravel({location,profile,media,jobs,options,inspect,playback,assert
     const free=Math.max(0,available(location)-reserve-reserved)
     const plan={items:result.items,seconds:result.seconds,bytes:result.bytes,remaining:result.remaining,
       budget:bytes,minutes,notes:[...new Set(notes)].slice(0,18),needed,free,reserve}
-    draft={token:randomUUID(),until:Date.now()+10*60000,plan,choices}
+    draft={token:randomUUID(),until:Date.now()+10*60000,plan,choices,priorJobs}
     return {...plan,token:draft.token,linked:features.summary().linked}
   }
   async function check(plan,signal) {
@@ -225,7 +239,7 @@ function openTravel({location,profile,media,jobs,options,inspect,playback,assert
       list.push(current)
       try {
         const job=jobs.get(row.key)
-        const local=localSource(row)
+        const local=row.local && localSource(row)
         const url=local?.url || (!row.local && playback(row)?.episode.sources[0].variants[0].url)
         if(!url) {
           current.issue=job?.state==='failed'?'Download fehlgeschlagen':job?'Download nicht abgeschlossen':'Datei fehlt'
@@ -272,7 +286,7 @@ function openTravel({location,profile,media,jobs,options,inspect,playback,assert
       return check(plan,signal)
     }
     if(!draft || draft.token!==payload.token || Date.now()>draft.until) fail('Die Auswahl ist abgelaufen. Bitte stelle das Paket erneut zusammen.')
-    const {plan,choices}=draft
+    const {plan,choices,priorJobs}=draft
     if(!plan.items.length) fail('Das Paket ist leer.')
     if(action==='travel-share') {
       if(!features.summary().linked) fail('Bitte melde dich mit deinem Hauptprofil an.')
@@ -289,15 +303,29 @@ function openTravel({location,profile,media,jobs,options,inspect,playback,assert
       const tasks=[]
       const reserved=sum([...jobs.values()].filter(j=>j.state!=='ready'),j=>Math.max(0,j.total-j.bytes))
       const free=Math.max(0,available(location)-reserve-reserved)
-      const pending=plan.items.filter(r=>r.state==='new' && !jobs.has(r.key))
+      const existing=[]
+      for(const row of plan.items) {
+        if(row.local) continue
+        const job=jobs.get(row.key)
+        if(job!==priorJobs.get(row.key)) fail('Die Warteschlange hat sich geändert. Stelle das Reisepaket erneut zusammen.')
+        if(job && job.state!=='ready') existing.push({job,row})
+        if(job?.state==='ready' && job.total>row.bytes)
+          fail('Die Datei ist größer als im Reisepaket vorgesehen. Stelle das Paket erneut zusammen.')
+      }
+      const pending=plan.items.filter(r=>r.state==='new')
       if(sum(pending,r=>r.bytes)>free) fail('Zu wenig freier Speicher nach Abzug der laufenden Downloads und der Reserve.')
-      const unknown=pending.filter(r=>r.sizeEstimated)
+      const unknown=[...pending,...existing.map(({row})=>row)].filter(r=>r.sizeEstimated)
       const extra=Math.floor(Math.min(plan.remaining,Math.max(0,free-plan.needed))/Math.max(1,unknown.length))
       for(const row of pending) {
         const choice=choices.get(row.key)
         if(!choice) fail('Bitte überprüfe deine Auswahl erneut.')
         tasks.push({...choice,limit:row.bytes+(row.sizeEstimated?extra:0)})
       }
+      // Only a confirmed package can constrain jobs the user already had.
+      // A paused or retrying transfer must keep that ceiling after restart.
+      if(existing.length) limitExisting(existing.map(({job,row})=>({
+        job,limit:row.bytes+(row.sizeEstimated?extra:0)
+      })))
       const result=enqueue(tasks)
       features.saveTrip(plan)
       return result

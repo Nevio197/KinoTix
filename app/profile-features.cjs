@@ -15,6 +15,7 @@ const write=(file,data)=>{
 const genresOf=genres=>Array.isArray(genres)?genres.filter(g=>typeof g==='string')
   .map(g=>g.trim()).filter(g=>/^[\p{L}0-9 &+–-]{1,32}$/u.test(g)).slice(0,6):[]
 const eventKey=id=>String(id).toLowerCase()
+const localKey=item=>'local:'+sha(String(item.title).normalize('NFC')+'|'+core.yearOf(item))
 const coordinates=e=>e && Number.isInteger(e.season) && Number.isInteger(e.episode)
 function createFeatures({folder,library,cloud,notify=()=>{},now=Date.now}) {
   const profile=library.profile()
@@ -65,7 +66,8 @@ function createFeatures({folder,library,cloud,notify=()=>{},now=Date.now}) {
     const service=cloud()
     if (!service || !active()) return
     const stats=saved.stats!==false
-    const pending=stats ? [...events.values()].filter(e=>!ack.has(eventKey(e.id))).slice(0,100)
+    const pending=stats ? [...events.values()].filter(e=>!ack.has(eventKey(e.id)) &&
+        /^(tt\d{7,12}|n[0-9a-f]{64})$/.test(e.media)).slice(0,100)
       .map(e=>({...e,genres:genresOf(e.genres)})) : []
     const p={op:'sync',stats,since:saved.cursor || 0}
     if (saved.home?.updated) p.home=saved.home
@@ -111,9 +113,8 @@ function createFeatures({folder,library,cloud,notify=()=>{},now=Date.now}) {
     if(!piece || piece.time<1 || !active() || saved.stats===false) return
     const item=discovery.enrich(piece.info.title)
     const ref=ids(item,piece.info.episode)
-    if(!ref.id) return
     const event={id:randomUUID(),start:Math.round(piece.start),seconds:Math.min(300,Math.round(piece.time*1000)/1000),
-      media:ref.id,season:ref.season,episode:ref.episode,genres:genresOf(item.genres)}
+      media:ref.id || localKey(item),season:ref.season,episode:ref.episode,genres:genresOf(item.genres)}
     append([event])
     events.set(event.id,event)
     schedule()
@@ -162,7 +163,12 @@ function createFeatures({folder,library,cloud,notify=()=>{},now=Date.now}) {
   }
   function wrapped(year) {
     const entries=[...events.values()]
-    const years=[...new Set([new Date(now()).getFullYear(),...entries.map(e=>new Date(e.start).getFullYear())])].sort((a,b)=>b-a)
+    const observed=new Set([new Date(now()).getFullYear()])
+    for (const entry of entries) {
+      observed.add(new Date(entry.start).getFullYear())
+      observed.add(new Date(entry.start+entry.seconds*1000-1).getFullYear())
+    }
+    const years=[...observed].filter(Number.isInteger).sort((a,b)=>b-a)
     const selected=years.includes(year)?year:years[0]
     return {...core.wrapped(entries,selected),year:selected,years,enabled:saved.stats!==false}
   }
@@ -174,7 +180,7 @@ function createFeatures({folder,library,cloud,notify=()=>{},now=Date.now}) {
     const {language,edition}=track(info.title,row,variant)
     let hostname=''
     try {hostname=new URL(variant.url).hostname} catch{}
-    return sha([ref.id,ref.season,ref.episode,info.title.playbackCatalogId || '',row.name,index,hostname,language,edition].join('|'))
+    return sha([ref.id || localKey(info.title),ref.season,ref.episode,info.title.playbackCatalogId || '',row.name,index,hostname,language,edition].join('|'))
   }
   function selection(title,episode,language,fixedQuality) {
     const info={title,episode}
@@ -188,9 +194,7 @@ function createFeatures({folder,library,cloud,notify=()=>{},now=Date.now}) {
         if(expected && effective.edition!==expected) continue
         const languageRank=!preferred?0:explicit.language===preferred?3:
           effective.language===preferred?2:!effective.language?1:0
-        const stats=scores[sourceKey(info,source,quality)]
-        const score=core.sourceScore({...stats,height:variant.height||0},now())+(stats?0:.35)
-        rows.push({source,quality,...effective,languageRank,confirmedCut:Number(!!explicit.edition),score})
+        rows.push({source,quality,...effective,languageRank,confirmedCut:Number(!!explicit.edition)})
       }
     }
     if(!rows.length) throw Error('Für diese Schnittfassung und Qualität ist keine passende Quelle verfügbar.')
@@ -198,12 +202,27 @@ function createFeatures({folder,library,cloud,notify=()=>{},now=Date.now}) {
     // language. Prefer explicit track metadata to title defaults and guesses.
     rows.sort((a,b)=>b.languageRank-a.languageRank || (expected?b.confirmedCut-a.confirmedCut:0))
     const first=rows[0]
-    const [{source,quality}]=rows.filter(r=>r.edition===first.edition && r.language===first.language &&
-      r.languageRank===first.languageRank && r.confirmedCut===first.confirmedCut)
-      .sort((a,b)=>b.score-a.score || a.source-b.source || a.quality-b.quality)
+    const candidates=new Map()
+    // Keep the first eligible quality for each source. Historical errors
+    // choose between sources, never between compatible resolutions.
+    for (const row of rows) {
+      if(candidates.has(row.source) || row.edition!==first.edition || row.language!==first.language ||
+         row.languageRank!==first.languageRank || row.confirmedCut!==first.confirmedCut) continue
+      const variant=episode.sources[row.source].variants[row.quality]
+      const stats=scores[sourceKey(info,row.source,row.quality)]
+      const score=core.sourceScore({...stats,height:variant.height||0},now())+(stats?0:.35)
+      candidates.set(row.source,{...row,score,stats})
+    }
+    const options=[...candidates.values()].sort((a,b)=>b.score-a.score || a.source-b.source)
+    // At most once every eight measured starts of this episode, try a new
+    // source or one we last heard from over four weeks ago. Never probe
+    // private hosts in the background just to estimate the chance of success.
+    const count=options.reduce((n,r)=>n+(r.stats?.attempts||0),0)
+    const retry=count>0 && count%8===0 && options.find(r=>!r.stats || now()-r.stats.updated>28*86400000)
+    const {source,quality}=retry || options[0]
     return {source,quality}
   }
-  const ranked=(title,episode,language,quality=0)=>selection(title,episode,language,quality).source
+  const ranked=(title,episode,language,quality)=>selection(title,episode,language,quality).source
   function recordSource(info,type,value=0) {
     if(!active() || info.title.offline || info.mediaURL.startsWith('file:'))return
     const key=sourceKey(info,info.selection.source,info.selection.quality)
@@ -211,6 +230,7 @@ function createFeatures({folder,library,cloud,notify=()=>{},now=Date.now}) {
     const decay=Math.pow(.5,Math.max(0,now()-row.updated)/(14*86400000))
     for (const f of ['success','failures','wait','stalls']) row[f]=(row[f]||0)*decay
     row.updated=now()
+    if(type==='start' || type==='failure' && !info.resumed) row.attempts=(row.attempts||0)+1
     if(type==='start')row.startMs=row.startMs?Math.round(row.startMs*.6+value*.4):Math.round(value)
     if(type==='failure')row.failures++
     if(type==='success'){row.success++;row.failures*=.8;row.stalls*=.75;row.wait*=.75}

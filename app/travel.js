@@ -31,7 +31,7 @@ async function showTravel() {
     make('p','Stelle dein Paket zusammen und prüfe vor der Abfahrt, ob die Videos offline laufen.'))
   const form=make('form','','night-panel travel-form')
   const values=make('div','','travel-fields')
-  values.append(travelField('hours','Reisedauer in Stunden',6,.25,240,.25),travelField('gb','Speicher in GB',15,.01,10000,.01))
+  values.append(travelField('hours','Reisedauer in Stunden',6,1/60,240,'any'),travelField('gb','Speicher in GB',15,1e-9,10000,'any'))
   const resolution=make('label','Qualität')
   const quality=make('select')
   for(const [value,name] of [[0,'Sparsam'],[720,'Bis 720p'],[1080,'Bis 1080p'],[2160,'Bis 4K']]) {

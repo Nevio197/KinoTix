@@ -45,13 +45,14 @@ async function check(qa) {
     execFileSync(electron, [
       '--user-data-dir='+path.join(qa,profile),'--mute-audio','--disable-gpu',
       path.join(__dirname,script+'.electron.cjs'),
-    ],{cwd:root,env,timeout:110000,stdio:'inherit'})
+    ],{cwd:root,env,timeout:script==='quality'?210000:110000,stdio:'inherit'})
     const result = fs.readFileSync(env.QA_RESULT,'utf8')
     assert.equal(result,expected+' '+process.platform+' '+electronVersion)
     console.log('Verified',script,env.QA_RESTART ? 'after restart' : 'first run',result)
   }
   run('catalog-fetch','network','Katalogtest bestanden')
   run('experience','features','Erlebnis OK')
+  if (env.KT_STREAMS) run('quality','qual-test-player','OK')
   run('downloads','profile','OK')
   env.QA_RESTART = '1'
   run('downloads','profile','OK')

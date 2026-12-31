@@ -47,10 +47,20 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
     checkProfile()
     const seen=new Map()
     for (const entry of [...current,...source,...catalog.localSearchRows()]) {
-      if (!entry?.title || !entry.url || seen.has(entry.url)) continue
+      if (!entry?.title || !entry.url) continue
       if (entry.url.startsWith('catalog:') && !catalog.has(entry.url)) continue
-      const row=discovery.enrich(compact(entry))
-      seen.set(entry.url,row)
+      const current=seen.get(entry.url)
+      const row=compact(entry)
+      // An online index can be sparser than a watched or saved title.
+      // Only carry over metadata when the known identities do not disagree.
+      if(current) {
+        if(core.norm(core.titleOf(row))!==core.norm(core.titleOf(current)) ||
+            (row.imdb && current.imdb && row.imdb!==current.imdb) ||
+            (core.yearOf(row) && core.yearOf(current) && core.yearOf(row)!==core.yearOf(current))) continue
+        for(const key of ['year','imdb','genres','runtime','language','edition','poster','description'])
+          if(!current[key] && row[key]) current[key]=row[key]
+      }
+      seen.set(entry.url,discovery.enrich(current || row))
     }
     return [...seen.values()]
   }
@@ -75,15 +85,24 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
         try { Object.assign(item,compact(await hints(item))) } catch { item.unavailable=true }
       }
     }))
-    return discovery.related(film,all)
+    checkProfile()
+    // Prefer a complete catalog entry over an index alias for the same part.
+    // Retain the playable URL and watch progress of the selected entry.
+    const weight=row=>Number(!!profile.history[row.url])*4+Number(!!row.poster)+
+      Number(series.some(part=>part.imdb===row.imdb && core.norm(part.title)===core.norm(core.titleOf(row))))*2
+    const grouped=all.filter(r=>film.collection && r.collection===film.collection)
+    grouped.sort((a,b)=>weight(b)-weight(a))
+    return discovery.related(film,[...grouped,...all])
   }
-  async function select(mediaRef,preferred) {
+  async function select(mediaRef,preferred,load=rows,detail=hints) {
+    checkProfile()
     const seen=new Set()
     async function resolve(candidate) {
       if(!candidate?.url || candidate.unavailable || seen.has(candidate.url)) return
       seen.add(candidate.url)
       try {
-        const title=await hints(candidate)
+        const title=await detail(candidate)
+        checkProfile()
         if (!matchesMedia(title,mediaRef)) return
         const episode=title.episodes?.find(e=>e.season===(mediaRef.season||1) && e.episode===(mediaRef.episode||1))
         if (episode) return {title,episode}
@@ -103,7 +122,8 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
     // A cached title can point to a removed source, or lack the requested
     // episode. Only stop after checking the other matching local/online rows.
     for (const full of [false,true]) {
-      const list=await rows(full)
+      const list=await load(full)
+      checkProfile()
       const candidates=list.filter(row=>!row.unavailable && matchesMedia(row,mediaRef))
       const distinct=new Set(candidates.map(x=>x.imdb).filter(verified))
       if(!verified(mediaRef.id) && distinct.size>1) return null
@@ -121,6 +141,26 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
       }
     }
     return null
+  }
+  function tripSelector(refs) {
+    // Keep a snapshot for this single import. A season of 100 episodes should
+    // not re-read and hash a large catalog, or re-open its detail, 100 times.
+    const wanted=new Set(refs.flatMap(ref=>[ref.id,ref.alias]))
+    const names=new Set(data.filter(item=>wanted.has(item.imdb))
+      .flatMap(item=>[item.title,...item.names]).map(core.norm))
+    const snapshots=new Map(),details=new Map()
+    const load=full=>{
+      if(!snapshots.has(full)) snapshots.set(full,rows(full).then(list=>list.filter(row=>{
+        const ref=ids(row)
+        return wanted.has(ref.id) || wanted.has(ref.alias) || names.has(core.norm(core.titleOf(row)))
+      })))
+      return snapshots.get(full)
+    }
+    const detail=row=>{
+      if(!details.has(row.url)) details.set(row.url,hints(row))
+      return details.get(row.url)
+    }
+    return ref=>select(ref,undefined,load,detail)
   }
   async function candidates() {
     const set=new Map()
@@ -150,11 +190,13 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
       const unknown=all.filter(r=>r.url.startsWith('catalog:') && !r.unavailable &&
         ((intent.lang && !r.language && !r.languages?.length && !r.audioLanguages?.length) ||
           ((intent.min || intent.max) && !(Number(r.runtime)>0))))
-      const ranked=discovery.search(soft,unknown).map(result=>result.item.url)
-      const shortlist=unknown.sort((a,b)=>{
-        const priority=r=>ranked.includes(r.url)?ranked.indexOf(r.url):soft.includes(core.norm(r.title))?40:41
-        return priority(a)-priority(b)
-      }).slice(0,12)
+      const normalized=core.norm(soft)
+      const priority=new Map(discovery.search(soft,unknown).map((result,index)=>[result.item.url,index]))
+      for(const row of unknown) {
+        const title=core.norm(core.titleOf(row))
+        if(title && normalized.includes(title)) priority.set(row.url,-1)
+      }
+      const shortlist=unknown.sort((a,b)=>(priority.get(a.url)??40)-(priority.get(b.url)??40)).slice(0,12)
       let done=false,timer
       const worker=async()=>{
         while(!done && shortlist.length) {
@@ -173,6 +215,6 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
     }
     return {results:discovery.search(text,all),total:all.length,intent}
   }
-  return {rows,select,candidates,related,smartSearch,hints}
+  return {rows,select,tripSelector,candidates,related,smartSearch,hints}
 }
 module.exports={createDiscovery,discovery,ids,sha,compact,matchesMedia}

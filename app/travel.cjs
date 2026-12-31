@@ -19,14 +19,17 @@ function validBudget({minutes,bytes}) {
 function choose(files,height) {
   if(!height) return files[0]
   return files.find(v=>v.height===height) ||
-    files.filter(v=>v.height && v.height<height).sort((a,b)=>b.height-a.height)[0] || files[0]
+    files.filter(v=>v.height && v.height<height).sort((a,b)=>b.height-a.height)[0]
 }
 function transfer(plan) {
   if(plan.items.some(row=>!row.ref?.id || !row.ref.alias)) {
     fail('Ein Titel hat keine eindeutige Kennung. Ergänze die IMDb-ID, bevor du den Plan übergibst.')
   }
-  return {minutes:plan.minutes,bytes:plan.budget,items:plan.items.map(row=>({...row.ref,
-    quality:row.quality>=144 && row.quality<=4320 ? row.quality : 0}))}
+  return {minutes:plan.minutes,bytes:plan.budget,items:plan.items.map(row=>{
+    const {id,alias,season,episode}=row.ref
+    const quality=Number.isInteger(row.quality) && row.quality>=144 && row.quality<=4320 ? row.quality : 0
+    return {id,alias,season,episode,quality}
+  })}
 }
 function openTravel({location,profile,media,jobs,options,inspect,playback,assertCurrent,enqueue}) {
   let draft,checking
@@ -44,17 +47,19 @@ function openTravel({location,profile,media,jobs,options,inspect,playback,assert
       const stat=fs.lstatSync(fileURLToPath(file.url),{throwIfNoEntry:false})
       if(stat?.isFile() && stat.size>0) files.push({url:file.url,height:file.height,bytes:stat.size})
     }
-    return choose(files,height)
+    return choose(files,height) || files[0]
   }
   async function candidates(payload,discover,signal,notes) {
     const found=[]
     if(payload.remote) {
       const blocked=new Set()
-      for(const ref of payload.remote.items.slice(0,100)) {
+      const refs=payload.remote.items.slice(0,100)
+      const select=discover.tripSelector?.(refs) || (ref=>discover.select(ref))
+      for(const ref of refs) {
         signal.throwIfAborted()
         assertCurrent()
         if(blocked.has(ref.id)) continue
-        const match=await discover.select(ref).catch(()=>null)
+        const match=await select(ref).catch(()=>null)
         signal.throwIfAborted()
         assertCurrent()
         if(match && matchesMedia(match.title,ref,match.episode)) found.push({...match,quality:ref.quality})
@@ -160,7 +165,11 @@ function openTravel({location,profile,media,jobs,options,inspect,playback,assert
         } else {
           const {files,title:resolved}=await options(row,signal)
           const selected=choose(files,requested)
-          if(!selected) throw Error()
+          if(!selected) {
+            if(row.isSeries) blocked.add(identity)
+            notes.push(label(row)+(requested?' · Keine geprüfte Qualität bis '+requested+'p verfügbar.':' · Keine Datei verfügbar.'))
+            continue
+          }
           row.state='new'
           row.bytes=selected.bytes
           row.quality=selected.height

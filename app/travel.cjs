@@ -87,6 +87,10 @@ function openTravel({location,profile,media,jobs,options,inspect,playback,assert
         const row=queue.shift()
         try {
           const title=await discover.hints(row)
+          if(title.identityConflict) {
+            notes.push(row.title+' · Widersprüchliche Filmangaben. Bitte im Katalog prüfen.')
+            continue
+          }
           if(!title.episodes?.length) throw Error()
           const selected=[]
           let last

@@ -11,6 +11,7 @@ const root=process.env.KT_PACKAGE || path.resolve('app')
 const output=process.env.QA_OUT
 const restart=Boolean(process.env.QA_RESTART)
 const upgrade=process.env.QA_UPGRADE==='1'
+let wrongDetail=!upgrade && !restart
 assert(folder && path.isAbsolute(folder) && !folder.includes('Application Support') && ['darwin','win32'].includes(process.platform))
 fs.mkdirSync(folder,{recursive:true})
 app.setPath('userData',folder)
@@ -29,10 +30,12 @@ const server=createServer((req,res)=>{
   res.on('error',()=>{})
   const url=new URL(req.url,source.origin)
   const html=text=>res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'}).end('<html><body>'+text+'</body></html>')
-  if (url.pathname==='/') return html('<a href="/film">Die weite Reise</a><a href="/serie/1">Nordlichter</a>')
+  if (url.pathname==='/') return html('<a href="/film" data-imdb="tt990000000001">Die weite Reise</a><a href="/serie/1">Nordlichter</a>')
   if (url.pathname==='/film' || url.pathname==='/serie/1') {
     const film=url.pathname==='/film'
-    return html('<h1>'+(film?'Die weite Reise':'Nordlichter')+'</h1>'+
+    const heading=film ? wrongDetail?'<h1 data-imdb="tt0304141">Harry Potter und der Gefangene von Askaban</h1>':
+      '<h1 data-imdb="tt990000000001">Die weite Reise</h1>':'<h1>Nordlichter</h1>'
+    return html(heading+
       Array.from({length:film?1:12},(_,i)=>'<button data-episode="1-'+(i+1)+'" data-source="/player/'+(film?'film':i+1)+'"></button>').join(''))
   }
   if (url.pathname.startsWith('/player/')) return html('<video>'+[1080,720,360].map(h=>'<source label="'+h+'p" src="/'+h+'.mp4?ticket=private">').join('')+'</video>')
@@ -119,6 +122,19 @@ async function test(){
   if (!restart) {
     await until("document.querySelectorAll('.card').length===2")
     if (!upgrade) {
+      await click('.card')
+      await until("!!document.querySelector('.identity-warning') && !!document.querySelector('.check-title')")
+      assert(await ui("!!document.querySelector('.hero .primary') && !document.querySelector('.hero .party-cta,.hero .trailer-toggle,.movie-parts')"))
+      assert(await ui("request('experience-titles',{query:'Die weite Reise'}).then(items=>items.length===0)"))
+      await shot('catalog-warning')
+      wrongDetail=false
+      await click('.check-title')
+      await until("document.querySelector('.hero-title')?.textContent==='Die weite Reise' && !!document.querySelector('.hero .party-cta')")
+      assert(await ui("!document.querySelector('.identity-warning')"))
+      assert(await ui("request('experience-titles',{query:'Die weite Reise'}).then(items=>items[0]?.imdb==='tt990000000001')"))
+      console.log('PASS conflicting catalog hidden for Together and trailer, then rechecked and restored')
+      await click('#home')
+      await until("document.querySelectorAll('.card').length===2")
       await click('.travel-button')
       await until("!!document.querySelector('.travel-form')")
       await click('.travel-form .primary')

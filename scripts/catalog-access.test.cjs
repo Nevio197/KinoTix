@@ -16,6 +16,76 @@ function setup(t, options = {}) {
   return openCatalog(dir,{detectBlock:()=>false,...options})
 }
 
+test('a reused catalog address cannot associate two different verified films or keep stale positive audio',async t=>{
+  const {createDiscovery,ids}=require('../app/discovery.cjs')
+  const {trailerInfo}=require('../app/previews.cjs')
+  const folder=fs.mkdtempSync(path.join(os.tmpdir(),'kinotix-conflict-'))
+  t.after(()=>fs.rmSync(folder,{recursive:true,force:true}))
+  const pathname='/film/harry-potter-und-der-gefangene-von-askaban-2004'
+  const url=titleID(fixture.id,pathname)
+  const listing={title:'Shrek 2',year:2004,language:'Deutsch',url:fixture.origin+pathname}
+  const source='https://video.example.org/file.mp4'
+  const detail={title:'Harry Potter und der Gefangene von Askaban',year:2004,imdb:'tt0304141',language:'English',
+    episodes:[{season:1,episode:1,sources:[source]}]}
+  const read=()=>openCatalog(folder,{
+    detectBlock:()=>false,
+    makeParser:()=>({
+      async loadURL(){},isDestroyed:()=>false,close(){},
+      async executeJavaScriptInIsolatedWorld(_,scripts) {
+        return scripts[0].code.includes('"TEST_LISTING"') ? {ready:true,items:[listing]}:{ready:true,...detail}
+      }
+    }),
+    makeView:()=>assert.fail('unexpected navigation'),
+    fetcher:async address=>address===source ? new Response('video',{headers:{'content-type':'video/mp4'}}) :
+      address===fixture.index?new Response('<urlset><url><loc>'+listing.url+'</loc></url></urlset>'):
+      new Response(address===fixture.origin+'/'?'TEST_LISTING':'TEST_DETAIL',
+        {headers:{'content-type':'text/html'}}),
+  })
+  const profile={history:{},lists:[]}
+  let catalog=read()
+  const makeDiscovery=()=>createDiscovery({media:{all:()=>[]},catalog,library:{profile:()=>profile},getTitle:catalog.detail})
+  let discovery=makeDiscovery()
+  catalog.importSource(fixture)
+  const original=(await catalog.home())[0].items[0]
+  assert.equal(ids(original).id,'tt0298148')
+  const index=(await catalog.searchResults('askaban')).items[0]
+  assert.equal(index.url,original.url)
+  const unexpected=await discovery.hints(index)
+  for(const row of [unexpected,await catalog.detail(url),(await catalog.playback(url,1,1)).title,
+    (await catalog.home())[0].items[0],catalog.localSearchRows()[0],(await catalog.availableRows())[0],
+    (await catalog.searchResults('Shrek')).items[0],(await discovery.rows())[0],catalog.listedTitle(original),
+    (await catalog.searchResults('askaban')).items[0]]){
+    assert(row.identityConflict, JSON.stringify(row))
+    assert.equal(ids(row).id,null)
+    assert.equal(trailerInfo(row),null)
+  }
+  assert.equal((await discovery.candidates()).size,0)
+  assert.equal(await discovery.select(ids(original),original),null)
+  assert.equal(await discovery.select(ids(detail)),null)
+  assert.equal((await discovery.smartSearch('Filme auf Deutsch')).results.length,0)
+  assert.equal((await catalog.playback(url,1,1)).episode.sources[0].variants[0].url,source)
+  catalog=read()
+  discovery=makeDiscovery()
+  assert(catalog.shelfRows()[0].items[0].identityConflict)
+  assert((await catalog.home())[0].items[0].identityConflict)
+  assert((await catalog.searchResults('askaban')).items[0].identityConflict)
+  assert.equal((await discovery.candidates()).size,0)
+  assert((await catalog.detail(url)).identityConflict)
+  // Reload the source with the corrected address and a stricter audio declaration.
+  detail.title='Shrek 2'
+  detail.imdb='tt0298148'
+  detail.language='kein Deutsch'
+  catalog.refreshDetail(url)
+  const fixed=await discovery.hints(original)
+  assert.equal(ids(fixed).id,'tt0298148')
+  assert(!fixed.identityConflict)
+  assert.deepEqual([...(await discovery.candidates()).keys()],['tt0298148'])
+  assert.equal((await discovery.smartSearch('Filme auf Deutsch')).results.length,0)
+  assert.equal((await discovery.rows(false))[0].language,'kein Deutsch')
+  assert.equal((await catalog.searchResults('Shrek')).items[0].language,'kein Deutsch')
+  assert(!read().shelfRows()[0].items[0].identityConflict)
+})
+
 test('searching one fallback catalog never contacts the primary or a removed catalog',async t=>{
   const hosts=new Set()
   const catalog=setup(t,{fetcher:async address=>{

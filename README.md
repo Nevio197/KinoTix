@@ -2,9 +2,16 @@
 
 Desktop-Videoplayer für Windows x64 und macOS. Unter **Hinzufügen** kannst du eine Webadresse prüfen oder eine Datei auswählen. KinoTix erkennt unterstützte Videolinks, [Medienlisten](examples/medienliste.json) und [Kataloge](docs/KATALOGE.md). Die Mediathek ist auch im Gastmodus verfügbar.
 
-**KinoTix herunterladen** · [Windows x64 0.4.11 (EXE)](https://github.com/Nevio197/KinoTix/releases/download/v0.4.11/KinoTix-0.4.11-Windows-x64-Setup.exe) · [Mac mit Apple Silicon oder Intel 0.4.11 (DMG)](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.4.11/KinoTix-0.4.11-macOS-universal.dmg)
+**KinoTix herunterladen** · [Windows x64 0.5.0 (EXE)](https://github.com/Nevio197/KinoTix/releases/download/v0.5.0/KinoTix-0.5.0-Windows-x64-Setup.exe) · [Mac mit Apple Silicon oder Intel 0.5.0 (DMG)](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.5.0/KinoTix-0.5.0-macOS-universal.dmg)
 
-Version 0.4.11 bringt Downloads und Offline-Wiedergabe auf Windows und macOS. Version 0.4.10 behebt einen Fehler, bei dem der Player nach einer Weiterleitung nicht startete. In der Suche erkennt KinoTix bekannte Serien anhand ihrer Titel-ID im aktiven Profil.
+## Neu in 0.5.0
+
+- **Together und Film-Match** verbinden getrennte Geräte in privaten Räumen. Jede Person benötigt ein eigenes angemeldetes Hauptprofil und eine eigene passende Quelle. Über **Gemeinsam ansehen** öffnest du den Filmabend, unter **Together → Auswahlrunde erstellen** stimmt ihr zu zweit ab.
+- Die Startseite lässt sich pro Profil anpassen. Filmreihen, Empfehlungen, abschaltbare stumme Trailer, Coverfarben und die lokale KI-Filmsuche helfen bei der Auswahl.
+- Der Player stellt die Auflösung automatisch ein und lernt aus den bisherigen Quellen auf diesem Gerät. Im Reisemodus planst du nach Zeit und Speicherplatz und prüfst deine Offline-Dateien vor der Abfahrt.
+- **Wrapped** zeigt die gemessene Sehzeit und eine freiwillig teilbare Karte. Statistik und automatische Trailer haben je Profil eigene Schalter.
+
+[Anleitung mit Beispielen](docs/ANLEITUNG-0.5.md) · [Prüfstand, Freigaben und verbleibende Grenzen aller fünf Plattformen](docs/AUFTRAG-STATUS.md)
 
 Mit aktivierten Updates wählst du **Einstellungen → Software-Updates → Jetzt prüfen**. Sobald das Update bereit ist, wähle **Installieren und beenden** und öffne KinoTix bei Bedarf erneut. Bei einer Ausgabe ohne Update-Kanal installierst du einmal das passende Paket oben. Die Mac-App ist ad hoc signiert und von Apple nicht notarisiert. Beim ersten Start kann macOS eine Warnung anzeigen.
 

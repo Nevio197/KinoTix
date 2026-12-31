@@ -1,4 +1,6 @@
 const {filmFields}=require('./film-fields.cjs')
+const {disagree,uncertain,discovery}=require('./discovery.cjs')
+const core=require('./kino-core.js')
 const fs=require('node:fs')
 const path=require('node:path')
 const {readSitemap}=require('./catalog-sitemap.cjs')
@@ -81,7 +83,7 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
       for (const row of shelf.items.slice(0,200)) {
         const ref=decodeTitle(row?.url)
         const item=ref?.id===source.id && cleanRow({...row,url:webURL(source,ref.pathname)},source)
-        if (item) items.push(item)
+        if (item) items.push(row.recheck===true ? {...item,recheck:true} : item)
       }
       if (items.length) shelves.set(source.id,{...shelf,items})
     }
@@ -91,6 +93,36 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
       fs.writeFileSync(shelfFile+'.tmp',JSON.stringify(Object.fromEntries(shelves)),{mode:0o600})
       fs.renameSync(shelfFile+'.tmp',shelfFile)
     } catch (error) { console.warn('Katalogvorschau konnte nicht gespeichert werden:',error.code) }
+  }
+  // Keep the original listing separate from the detail, even for an index
+  // lookup. A known mismatch survives refresh and restart, until an actual
+  // detail request for this address can establish a consistent identity.
+  const listingAt=url=>shelves.get(decodeTitle(url)?.id)?.items.find(r=>r.url===url)
+  function checkedDetail(value) {
+    const listed=listingAt(value.url)
+    if (!listed) return value
+    const a=discovery.enrich(listed),b=discovery.enrich(value)
+    const confirmed=a.imdb && a.imdb===b.imdb ||
+      core.norm(core.titleOf(listed))===core.norm(core.titleOf(value)) &&
+      core.yearOf(listed) && core.yearOf(listed)===core.yearOf(value)
+    const mismatch=disagree(a,b) || Boolean(listed.recheck && !confirmed)
+    if (mismatch!==Boolean(listed.recheck)) {
+      if(mismatch) listed.recheck=true
+      else delete listed.recheck
+      saveShelves()
+    }
+    return mismatch?uncertain(value):value
+  }
+  function listedTitle(item) {
+    const cached=titles.get(item.url)
+    const row=listingAt(item.url)
+    if(item.recheck || row?.recheck || row && row!==item && disagree(row,item) ||
+       cached && (disagree(item,cached.value) || row && disagree(row,cached.value))) return uncertain(item)
+    return item
+  }
+  function refreshDetail(url) {
+    titles.delete(url)
+    for (const key of videos.keys()) if (key.startsWith(url+'|')) videos.delete(key)
   }
   function profileTitles(source,limit=Infinity) {
     const items=new Map()
@@ -109,7 +141,10 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
     return {items:profileTitles(source,profileLimit),previewKind:'library'}
   }
   function shelfRows() {
-    return visible().map(source=>({id:source.id,name:source.name,hasIndex:Boolean(source.index),...localShelf(source,24)}))
+    return visible().map(source=>{
+      const local=localShelf(source,24)
+      return {id:source.id,name:source.name,hasIndex:Boolean(source.index),...local,items:local.items.map(listedTitle)}
+    })
   }
   // Sitemap labels are inferred from URLs. Use the exact title ID and the
   // active profile only, without modifying shared listing or index caches.
@@ -120,14 +155,14 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
     }
     return items.map(item=>{
       const cached=titles.get(item.url)
-      const known=cached?.until>Date.now() ? cached.value : saved.get(item.url)
+      const detail=cached?.until>Date.now() && cached.value
+      const known=detail || saved.get(item.url)
+      if (listedTitle(item).identityConflict) return uncertain(item)
       if (!known) return item
-      if (known.identityConflict || item.identityConflict ||
-          known.imdb && item.imdb && known.imdb!==item.imdb ||
-          known.year && item.year && Number(known.year)!==Number(item.year)) return {...item,identityConflict:true,imdb:undefined}
+      if (disagree(known,item)) return uncertain(item)
       const {poster,...details}=filmFields(known)
       const key=reliableID(known.imdb)
-      return {...details,...item,...(key?{imdb:key}:{}),title:clean(known.title,180) || item.title,isSeries:known.isSeries===true || item.isSeries,
+      return {...details,...item,...(detail?details:{}),...(key?{imdb:key}:{}),title:clean(known.title,180) || item.title,isSeries:known.isSeries===true || item.isSeries,
         year:Number(known.year) || item.year,poster:item.poster || safeURL(known.poster)?.href || ''}
     })
   }
@@ -304,7 +339,12 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
       const items=await entry.operation
       if (findSource(source.id)===source && listing.get(source.id)===entry) {
         unavailableListings.delete(source.id)
-        const preview=items.map(row=>({...row,poster:row.poster && !new URL(row.poster).search ? row.poster : ''}))
+        const previouslyBlocked=new Set(shelves.get(source.id)?.items.filter(r=>r.recheck).map(r=>r.url))
+        const preview=items.map(row=>{
+          const known=titles.get(row.url)?.value
+          const recheck=previouslyBlocked.has(row.url) || known && disagree(row,known)
+          return {...row,...(recheck?{recheck:true}:{}),poster:row.poster && !new URL(row.poster).search ? row.poster : ''}
+        })
         shelves.set(source.id,{fingerprint:fingerprint(source),savedAt:Date.now(),items:preview})
         saveShelves()
       }
@@ -364,7 +404,7 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
     const source=ref && findSource(ref.id)
     if (!source) throw Error('Füge den Katalog auf diesem Gerät hinzu.')
     const cached=titles.get(url)
-    if (cached && cached.until>Date.now()) return cached.value
+    if (cached && cached.until>Date.now()) return checkedDetail(cached.value)
     const address=webURL(source,ref.pathname)
     if (!address) throw Error('Die Titeladresse gehört nicht zum Katalog.')
     const response=await read(source,address,{detail:source.detail},value=>value?.ready && typeof value.title==='string')
@@ -383,7 +423,7 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
     const value={...meta,imdb:reliableID(response.imdb),description:clean(response.description,600),episodes}
     if (findSource(source.id)!==source) throw Error('Der Katalog wurde geändert.')
     titles.set(url,{until:Date.now()+600000,value})
-    return value
+    return checkedDetail(value)
   }
   async function resolve(source,address,index) {
     const url=safeURL(address)
@@ -409,7 +449,7 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
     if (!episode || !source) throw Error('Diese Folge ist nicht verfügbar.')
     const key=url+'|'+season+'|'+number
     const cached=videos.get(key)
-    if (cached && cached.until>Date.now()) return cached.value
+    if (cached && cached.until>Date.now()) return {...cached.value,title:checkedDetail(cached.value.title)}
     const responses=await Promise.allSettled(episode.links.map((address,index)=>resolve(source,address,index)))
     const sources=responses.filter(row=>row.status==='fulfilled' && row.value?.variants.length).map(row=>row.value)
     if (!sources.length) {
@@ -467,7 +507,7 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
   return {
     records:()=>[...records.values()],apply,importFile,importSource,
     missingFrom:other=>other.records().filter(row=>row.source && !findSource(row.id)).map(row=>row.source),
-    browserAddress,searchResults,shelfRows,localSearchRows,
+    browserAddress,searchResults,shelfRows,localSearchRows,listedTitle,refreshDetail,
     async availableRows() {
       const result=new Map()
       await Promise.all(visible().map(async source=>{
@@ -477,9 +517,10 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
         for (const row of [...live,...indexRows]) {
           if (result.size>=45000) break
           if (!row || result.has(row.url)) continue
-          const cached=titles.get(row.url)?.value
-          if (cached) {
-            const {episodes,...metadata}=cached
+          const cached=titles.get(row.url)
+          if (row.recheck || cached && disagree(row,cached.value)) result.set(row.url,uncertain(row))
+          else if (cached?.until>Date.now()) {
+            const {episodes,...metadata}=cached.value
             result.set(row.url,{...row,...metadata})
           } else result.set(row.url,row)
         }
@@ -562,12 +603,15 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
       const sources=visible()
       const rows=await Promise.all(sources.map(async source=>{
         const row={id:source.id,name:source.name,hasIndex:Boolean(source.index)}
-        try { return {...row,items:await homeOne(source)} }
+        try {
+          const items=await homeOne(source)
+          return {...row,items:items.map(listedTitle)}
+        }
         catch (error) {
           const issue={issue:error.message,issueCode:error.code}
           if (findSource(source.id)!==source) return null
           const shelf=shelves.get(source.id)
-          if (shelf) return {...row,...issue,items:previewItems(shelf.items),previewKind:'saved',savedAt:shelf.savedAt}
+          if (shelf) return {...row,...issue,items:previewItems(shelf.items.map(listedTitle)),previewKind:'saved',savedAt:shelf.savedAt}
           // A denied listing must not cause an automatic second request to that host.
           // A cached index or an explicitly configured independent index can supply titles.
           if (source.index && (index.get(source.id)?.until>Date.now() ||

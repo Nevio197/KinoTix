@@ -760,7 +760,7 @@ function savedEpisode(record) {
   const [season,episode]=record.last.split(':').map(Number)
   return Number.isInteger(season) && season>0 && Number.isInteger(episode) && episode>0 ? {season,episode} : null
 }
-async function openTitle(item, resume = false) {
+async function openTitle(item, resume = false, recheck = false) {
   const id = reset()
   const goBack = returnTo
   const known=history.find(entry=>entry.url===item.url)
@@ -774,7 +774,7 @@ async function openTitle(item, resume = false) {
   }
   main.append(action('← Zurück', goBack, 'detail-bar'), notice('Titel wird geladen', item.title || 'Verbindung zu KinoTix wird aufgebaut.'))
   try {
-    const [data, records] = await Promise.all([request('title', {...titleRequest(identity),...saved,reportIssues:true}), request('history')])
+    const [data, records] = await Promise.all([request('title', {...titleRequest(identity),...saved,recheck,reportIssues:true}), request('history')])
     if (id !== viewId) return
     history = records
     if (data.issue) {
@@ -816,12 +816,20 @@ async function openTitle(item, resume = false) {
     info.append(make('p',meta,'hero-meta'))
     if (data.description) info.append(make('p', data.description,'lead'))
     const controls = make('div', '', 'actions')
+    if (data.identityConflict) {
+      const warning=make('p','Die Titelangaben widersprechen sich. Prüfe den Film vor dem Abspielen. Trailer, Film-Match und Together bleiben bis zur Klärung aus.','identity-warning')
+      warning.setAttribute('role','status')
+      info.append(warning)
+    }
     if (next) {
       const label = data.isSeries ? 'Staffel ' + next.season + ' · Folge ' + next.episode : 'Abspielen'
       controls.append(iconAction('play',label,() => play(next),'primary'))
       if (offline && data.url.startsWith('catalog:') && !data.isSeries) controls.append(offline.button(data,next))
-      controls.append(partyButton(data,next),tvButton(data,next))
+      if (!data.identityConflict) controls.append(partyButton(data,next))
+      controls.append(tvButton(data,next))
     }
+    if (data.identityConflict && data.url.startsWith('catalog:'))
+      controls.append(action('Filmangaben erneut prüfen',()=>openTitle(item,false,true),'check-title'))
     previewPlayer.detailPreview(hero,controls,data)
     controls.append(action('Merken',() => chooseLists(data)))
     if (data.url.startsWith('media:') && !data.accountLink) controls.append(action('Aus Mediathek entfernen',()=>{
@@ -914,7 +922,7 @@ function episodeSection(data, record, initialSeason) {
         tv.replaceChildren(icon('tv'))
         row.append(tv)
       } else row.append(tvButton(data,ep))
-      row.append(partyButton(data,ep,true))
+      if (!data.identityConflict) row.append(partyButton(data,ep,true))
       list.append(row)
     }
   }

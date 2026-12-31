@@ -777,7 +777,10 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
     return false
   }
   if (!win || event.sender !== win.webContents || event.senderFrame?.url !== win.webContents.getURL()) throw Error('Zugriff verweigert.')
-  if (action==='preview-open') return playback?null:trailers.open(payload.item,payload.token)
+  if (action==='preview-open') {
+    const item=decodeTitle(payload.item?.url)?catalog.listedTitle(payload.item):payload.item
+    return playback?null:trailers.open(item,payload.token)
+  }
   if (action==='preview-read') return trailers.range(payload)
   if (action==='preview-stop') return trailers.close(payload.token)
   if (action==='experience-colors') return coverColor(event.sender)
@@ -789,13 +792,13 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
   if (action==='experience-suggestions') return discover.related(payload)
   if (action==='experience-taste') {
     const rows=await discover.rows(false)
-    return discovery.taste(visibleLibrary().history,rows)
+    return discovery.taste(visibleLibrary().history.filter(r=>!r.identityConflict),rows.filter(r=>!r.identityConflict))
   }
   if (action==='experience-search') return discover.smartSearch(String(payload.query||'').slice(0,240))
   if (action==='experience-titles') {
     const rows=await discover.rows()
     const q=core.norm(String(payload.query||'').slice(0,120))
-    return rows.filter(r=>!q || core.norm(r.title).includes(q)).slice(0,80).map(compact)
+    return rows.filter(r=>!r.identityConflict && (!q || core.norm(r.title).includes(q))).slice(0,80).map(compact)
   }
   if (action==='community-open') return community.open(payload)
   if (action==='community-action') {
@@ -988,7 +991,11 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
   if (action === 'title') {
     let title
     const owner=library.profile()
-    try { title=await getTitle(payload.url,payload) }
+    try {
+      const recheck=payload.recheck===true && decodeTitle(payload.url)
+      if (recheck) catalog.refreshDetail(payload.url)
+      title=await getTitle(payload.url,recheck?{url:payload.url}:payload)
+    }
     catch (error) {
       if (owner!==library.profile()) throw Error('Das Profil hat sich geändert.')
       const ref=decodeTitle(payload.url)

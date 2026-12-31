@@ -38,6 +38,7 @@ add('english',{title:'Die Reise',genres:['Science-Fiction'],runtime:93,language:
 add('mislabel',{title:'Das Weltall',genres:['Science-Fiction'],runtime:93,language:'Deutsch',
   sources:[{name:'Ton',language:'Deutsch',variants:[{file:'one.mp4',height:720,language:'English (Deutsch Untertitel)'}]}]})
 add('ser',{title:'Weltall',episodes:[1,2,3].map(episode=>({season:1,episode,runtime:43,sources}))})
+add('conflict',{title:'Shrek 2',year:2004,imdb:askaban.imdb})
 let win
 const errors=[]
 app.on('browser-window-created',(_,window)=>{
@@ -88,6 +89,10 @@ async function check(){
     assert(info.identityConflict && !info.imdb)
   }
   assert.equal((await readDetail(html+link.replace('tt0304141','tt0298148'))).imdb,'tt0298148')
+  assert.equal((await readDetail('<h1>Blade Runner 2049</h1>')).year,null)
+  assert.equal((await readDetail('<h1>1917</h1>')).year,null)
+  assert.equal((await readDetail('<h1>Shrek 2 2004</h1>')).year,2004)
+  assert.equal((await readDetail('<h1>Blade Runner 2049 [2017]</h1>')).year,2017)
   console.log('PASS contradictory catalog IDs rejected across HTML, JSON-LD and links')
   win.setContentSize(1280,828)
   await shot('home')
@@ -110,6 +115,13 @@ async function check(){
   await ui('request("profile-select",{id:'+JSON.stringify(original)+'}).then(()=>showHome())')
   assert.equal(await ui("document.querySelector('.home-line').dataset.row"),'new')
   console.log('PASS home ordering, hidden rows and profile separation')
+  await ui("request('home').then(rows=>openTitle(rows.find(r=>r.title==='Shrek 2')))")
+  await wait("!!document.querySelector('.identity-warning')")
+  assert(await ui("!!document.querySelector('.hero .primary') && !document.querySelector('.hero .party-cta,.hero .trailer-toggle,.movie-parts')"))
+  await shot('conflict')
+  await ui('showHome()')
+  await wait("!!document.querySelector('.smart-button')")
+  console.log('PASS ambiguous details keep individual playback and hide unsafe trailer and Together actions')
   await click('.smart-button')
   await wait("!!document.querySelector('.smart-examples button')")
   await click('.smart-examples button')
@@ -122,7 +134,7 @@ async function check(){
   await wait("!!document.querySelector('.movie-recommendations')")
   assert.equal(await ui("!!document.querySelector('.movie-parts')"),false)
   console.log('PASS local model, hard filters, reasons and independent-film suggestions')
-  await ui("request('home').then(rows=>openTitle(rows.find(r=>r.imdb==="+JSON.stringify(askaban.imdb)+")))")
+  await ui("request('home').then(rows=>openTitle(rows.find(r=>r.imdb==="+JSON.stringify(askaban.imdb)+" && r.title==="+JSON.stringify(askaban.title)+")))")
   await wait("!!document.querySelector('.movie-recommendations')")
   assert.deepEqual(await ui("[...document.querySelectorAll('.part-info')].map(el=>+el.textContent.match(/Teil (\\d+)/)[1])"),[1,2,4,5,6,7,8])
   assert.equal(await ui("document.querySelector('.movie-recommendations').textContent.includes('Harry Potter')"),false)

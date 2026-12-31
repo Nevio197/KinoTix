@@ -285,6 +285,20 @@ test('smart search fetches missing details before enforcing exact language and d
   assert.deepEqual(longer.results.map(x=>x.item.title),['Lange Freude'])
 })
 
+test('audio details override positive, outdated catalog listings and cross-title evidence is not joined',async()=>{
+  const rows=['A','B','C','D'].map((name,i)=>({url:titleID('probe','/'+i),title:'Komödie '+name,
+    imdb:'tt100000'+i,year:2024,language:'de',genres:['Komödie'],runtime:89}))
+  const detail=['kein Deutsch','English (Deutsch Untertitel)','Deutsch','Deutsch']
+  const service=discoverFor(rows,[],{getTitle:(url,row)=>{
+    const i=rows.findIndex(x=>x.url===url)
+    return {...row,language:detail[i],imdb:i===3?'tt8888888':row.imdb}
+  }})
+  const results=await service.smartSearch('Komödie mit deutscher Tonspur unter 100 Minuten')
+  assert.deepEqual(results.results.map(hit=>hit.item.title),['Komödie C'])
+  const excluded=await service.smartSearch('Komödie kein Deutsch')
+  assert.deepEqual(excluded.results.map(hit=>hit.item.title),['Komödie B'])
+})
+
 test('remote travel keeps the exact episode range and drops a series after its first missing episode',async t=>{
   const state=setup(t)
   const trip={...budget,items:[...series.episodes.map(ep=>({...ids(series,ep),quality:1080})),{...ids(film),quality:720}]}

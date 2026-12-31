@@ -15,7 +15,9 @@ assert(['seed','upgrade','pair'].includes(mode))
 const resources=windows?path.join(process.env.LOCALAPPDATA,'Programs','KinoTix','resources'):process.env.KT_RESOURCES
 const asar=path.join(resources,'app.asar')
 const version=JSON.parse(extractFile(asar,'package.json')).version
-assert.equal(version,mode==='seed'?'0.4.11':require('../app/package.json').version)
+const previous=process.env.QA_PREVIOUS || '0.4.11'
+assert(['0.4.11','0.5.0'].includes(previous))
+assert.equal(version,mode==='seed'?previous:require('../app/package.json').version)
 const live=mode==='pair'
 const env={...process.env,QA_VIDEO:path.join(resources,'assets','startup-intro.mp4'),KT_PACKAGE:asar,
   QA_RESULT:path.join(dir,live?'windows.json':mode+'.txt')}

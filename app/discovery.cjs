@@ -6,6 +6,21 @@ try { model=require('./film-model.json') } catch { /* Text search stays availabl
 const discovery=core.create(data,model)
 const sha=text=>createHash('sha256').update(text).digest('hex')
 const verified=id=>/^tt\d{7,12}$/.test(id)
+// A catalog path is a location, not a film ID. Resolve each side separately
+// before spreading metadata, including a known title/year without an IMDb ID.
+function disagree(left,right) {
+  if (!left || !right) return false
+  if (left.identityConflict || right.identityConflict) return true
+  const a=discovery.enrich(left),b=discovery.enrich(right)
+  if (a.identityConflict || b.identityConflict) return true
+  if (verified(a.imdb) && verified(b.imdb) && a.imdb!==b.imdb) return true
+  const first=core.yearOf(a),second=core.yearOf(b)
+  if (first && second && first!==second) return true
+  // An exact canonical name can disprove a different ID even without a year.
+  return Boolean((verified(a.imdb) && b.title && discovery.enrich({...b,imdb:a.imdb}).identityConflict) ||
+    (verified(b.imdb) && a.title && discovery.enrich({...a,imdb:b.imdb}).identityConflict))
+}
+const uncertain=row=>discovery.enrich({...row,identityConflict:true})
 const compact=row=>{
   const {links,sources,episodes,episode,source,trailer,trailers,trailerPage,segments,...rest}=row
   return rest
@@ -48,16 +63,18 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
     checkProfile()
     const seen=new Map()
     for (const entry of [...current,...source,...catalog.localSearchRows()]) {
-      if (!entry?.title || !entry.url) continue
+      if (!entry?.title || !entry.url || entry.unavailable) continue
       if (entry.url.startsWith('catalog:') && !catalog.has(entry.url)) continue
       const current=seen.get(entry.url)
       const row=compact(entry)
       // An online index can be sparser than a watched or saved title.
       // Only carry over metadata when the known identities do not disagree.
       if(current) {
-        if(core.norm(core.titleOf(row))!==core.norm(core.titleOf(current)) ||
-            (row.imdb && current.imdb && row.imdb!==current.imdb) ||
-            (core.yearOf(row) && core.yearOf(current) && core.yearOf(row)!==core.yearOf(current))) continue
+        if(disagree(current,row)) {
+          seen.set(entry.url,uncertain(current))
+          continue
+        }
+        if(core.norm(core.titleOf(row))!==core.norm(core.titleOf(current))) continue
         for(const key of ['year','imdb','genres','runtime','language','edition','poster','description'])
           if(!current[key] && row[key]) current[key]=row[key]
       }
@@ -69,10 +86,11 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
     checkProfile()
     const record=await getTitle(row.url,row)
     checkProfile()
+    if(disagree(row,record)) return uncertain(record)
     return discovery.enrich({...row,...record})
   }
   async function related(row) {
-    const all=await rows()
+    const all=(await rows()).filter(item=>!item.identityConflict)
     const film=discovery.enrich(row)
     const series=data.filter(f=>film.collection && f.collection===film.collection)
     // An index slug alone cannot establish a collection. Fetch the catalog
@@ -93,7 +111,7 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
       Number(series.some(part=>part.imdb===row.imdb && core.norm(part.title)===core.norm(core.titleOf(row))))*2
     const grouped=all.filter(r=>film.collection && r.collection===film.collection)
     grouped.sort((a,b)=>weight(b)-weight(a))
-    return discovery.related(film,[...grouped,...all])
+    return discovery.related(film,[...grouped,...all].filter(item=>!item.identityConflict))
   }
   async function select(mediaRef,preferred,load=rows,detail=hints) {
     checkProfile()
@@ -111,7 +129,7 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
         checkProfile()
         const ep={season:mediaRef.season||1,episode:mediaRef.episode||1}
         const offline=downloads?.playback({...ep,url:candidate.url})
-        if (offline && matchesMedia({...candidate,...offline.title},mediaRef,ep)) {
+        if (offline && !disagree(candidate,offline.title) && matchesMedia({...candidate,...offline.title},mediaRef,ep)) {
           return {title:{...candidate,...offline.title,offline:true},episode:offline.episode}
         }
       }
@@ -188,8 +206,10 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
       // catalog title with no genres, runtime or language can be a candidate.
       const soft=intent.q.replace(/\b(?:auf )?(?:deutsch|deu|ger|german|englisch|eng|english|franzosisch|fra|italienisch|ita|spanisch|spa)\b/g,' ')
         .replace(/\b\d{1,3}(?:[. ]\d)?\s*(?:stunden?|std|h|minuten?|min|m)\b/g,' ')
-      const unknown=all.filter(r=>r.url.startsWith('catalog:') && !r.unavailable &&
-        (((intent.lang || intent.excludedLang) && !r.language && !r.languages?.length && !r.audioLanguages?.length) ||
+      // Recheck audio for a bounded set of good candidates even when the
+      // listing advertises a language. The detail can explicitly deny it.
+      const unknown=all.filter(r=>r.url.startsWith('catalog:') && !r.unavailable && !r.identityConflict &&
+        ((intent.lang || intent.excludedLang) ||
           ((intent.min || intent.max) && !(Number(r.runtime)>0))))
       const normalized=core.norm(soft)
       const priority=new Map(discovery.search(soft,unknown).map((result,index)=>[result.item.url,index]))
@@ -214,8 +234,8 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
       } finally {done=true;clearTimeout(timer)}
       checkProfile()
     }
-    return {results:discovery.search(text,all),total:all.length,intent}
+    return {results:discovery.search(text,all.filter(item=>!item.identityConflict)),total:all.length,intent}
   }
   return {rows,select,tripSelector,candidates,related,smartSearch,hints}
 }
-module.exports={createDiscovery,discovery,ids,sha,compact,matchesMedia}
+module.exports={createDiscovery,discovery,disagree,uncertain,ids,sha,compact,matchesMedia}

@@ -59,10 +59,13 @@ Für die HLS- und MP4-Prüfungen mit echtem Raumdienst genügt ein einzelner iso
 
     PYTHONDONTWRITEBYTECODE=1 python3 firetv/tests/buffer.py emulator-5574 "$QA_A" "$QA_B"
     PYTHONDONTWRITEBYTECODE=1 python3 firetv/tests/buffer.py emulator-5574 "$QA_A" "$QA_B" --video
+    PYTHONDONTWRITEBYTECODE=1 python3 firetv/tests/buffer.py emulator-5574 "$QA_A" "$QA_B" --anchor
 
 Falls der verwendeten Python-Installation die Stammzertifikate fehlen, kann auf dem Mac mit vorhandenem Systemzertifikatsspeicher dem Befehl SSL_CERT_FILE=/etc/ssl/cert.pem vorangestellt werden. Die HTTPS-Zertifikatsprüfung bleibt aktiv.
 
 Mit --video prüft das zweite Konto die fehlende Bereitschaft einer reinen Audiodatei im Wartezimmer und den späteren Start nach Austausch gegen ein Video. Der Dienst muss den vorzeitigen Start ablehnen. Der Player muss nach der Korrektur des Inhalts unter derselben Adresse per **Erneut prüfen** bereit werden und nach dem Countdown ein Videobild ausgeben.
+
+Mit --anchor prüft der Gastgeber die Rückkehr zur selben HLS-Quelle. Der Test verzögert die Puffermeldung um 650 ms, damit sich der tatsächliche Stillstand von der weiterlaufenden Raumuhr unterscheiden lässt. Die Revision muss unverändert sein. Bei einer Differenz von 0,2 bis 3 Sekunden müssen beide Konten die gemeldete Playerposition auf eine Millisekunde genau als Pausenposition sehen. Nach Freigabe der Segmente muss der Player ohne Quellenwechsel und ohne korrigierenden Zeitsprung weiterlaufen.
 
 Die drei MP4-Dateien im Prüfprogramm sind jeweils 90 Sekunden lang. Sie enthalten H.264 mit AAC, nur AAC oder nur H.264. Der Build prüft das mit ffprobe, der laufende Test noch einmal mit dem Android-Player. Der lokale Testadapter liefert alle drei als video/mp4 aus. Die Auflösungsangabe in der Medienliste und die Dateiendung sind bewusst für Audio und Video gleichartig. Bei einem manuellen Wechsel hält die Probe die Antwort der neuen Quelle zunächst zurück und kontrolliert den Bereitschaftsstatus während des Ladens.
 

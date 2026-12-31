@@ -44,8 +44,8 @@ class Account:
         return value
 
 
-def verify(serial, first, second, *, video=False):
-    role = 'room-video-live' if video else 'room-buffer-live'
+def verify(serial, first, second, *, video=False, anchor=False):
+    role = 'room-video-live' if video else 'room-buffer-return-live' if anchor else 'room-buffer-live'
     tv = Client(role, serial, first)
     if 'KinoTix' not in subprocess.check_output([*tv.adb, 'emu', 'avd', 'name']).decode():
         raise ValueError('Isolated KinoTix AVD required')
@@ -54,7 +54,7 @@ def verify(serial, first, second, *, video=False):
         raise ValueError('Separate accounts required')
     room, media, last = None, None, 0
     ready = stalls = 0
-    paused = resumed = False
+    paused = resumed = anchored = False
     missing = blocked = started = False
     files = ['files/qa-buffer-out.json', 'files/qa-buffer-in.json', 'files/qa-buffer-in.json.tmp',
              'files/qa-buffer.tmp']
@@ -97,6 +97,13 @@ def verify(serial, first, second, *, video=False):
                     raise ValueError('Unexpected QA operation')
                 if video and op == 'start' and not (blocked and ready == 1):
                     raise ValueError('Unexpected early start')
+                if anchor and op == 'buffer' and request.get('buffering'):
+                    before = host.call(dict(op='state',room=room))
+                    if not before['playing'] or request.get('rev') != before['rev']:
+                        raise RuntimeError('No matching moving clock')
+                    # Model transmission latency before delivery, separately
+                    # from the slow acknowledgement in the Android process.
+                    time.sleep(.65)
                 response = host.call(request)
             if video and op == 'ready' and not request.get('ready'):
                 state = peer.call(dict(op='state',room=room))
@@ -127,6 +134,15 @@ def verify(serial, first, second, *, video=False):
                 stalls += 1
                 state = peer.call(dict(op='state',room=room))
                 paused = not state['playing'] and any(person['buffering'] for person in state['members'])
+                if anchor:
+                    sample = request['position']
+                    projected = before['position'] + max(0, response['now'] - before['at']) / 1000
+                    anchored = (.2 <= projected - sample <= 3 and abs(response['position'] - sample) <= .001
+                                and abs(state['position'] - sample) <= .001)
+                    print('sample',sample,'host',response['position'],'peer',state['position'],
+                          'moving clock',round(projected,3),'revision',request['rev'])
+            if anchor and op == 'buffer' and not request.get('buffering'):
+                resumed = peer.call(dict(op='state',room=room))['playing']
             tv.store('buffer-in', json.dumps({'seq': last, 'response': response}).encode())
         output = process.stdout.read().decode()
         for line in output.splitlines():
@@ -138,8 +154,10 @@ def verify(serial, first, second, *, video=False):
             if 'result=ok' not in output or ready != 1 or not (missing and blocked and started and final):
                 raise RuntimeError('Video preflight was not confirmed')
             return
-        print('ready',ready,'stalls',stalls,'peer pause',paused,'replacement ready',resumed,'peer playing',final)
-        if 'result=ok' not in output or ready != 2 or stalls != 1 or not (paused and resumed and final):
+        print('ready',ready,'stalls',stalls,'peer pause',paused,'resumed',resumed,'peer playing',final)
+        if anchor and not anchored:
+            raise RuntimeError('Server anchor did not match the sampled position')
+        if 'result=ok' not in output or ready != (1 if anchor else 2) or stalls != 1 or not (paused and resumed and final):
             raise RuntimeError('Shared HLS stall was not recovered')
     finally:
         if process.poll() is None:
@@ -157,6 +175,6 @@ def verify(serial, first, second, *, video=False):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 4 and not (len(sys.argv) == 5 and sys.argv[4] == '--video'):
-        sys.exit('buffer.py emulator-PORT session-a.json session-b.json [--video]')
-    verify(*sys.argv[1:4], video=len(sys.argv) == 5)
+    if len(sys.argv) != 4 and not (len(sys.argv) == 5 and sys.argv[4] in ('--video','--anchor')):
+        sys.exit('buffer.py emulator-PORT session-a.json session-b.json [--video|--anchor]')
+    verify(*sys.argv[1:4], video='--video' in sys.argv[4:], anchor='--anchor' in sys.argv[4:])

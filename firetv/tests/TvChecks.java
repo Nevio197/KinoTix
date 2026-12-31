@@ -95,7 +95,8 @@ public final class TvChecks extends Instrumentation {
             if ("trailer".equals(role)) trailer();
             else if ("room-video".equals(role) || "room-video-live".equals(role)) roomVideo();
             else if ("room-buffer-hls".equals(role) || "room-buffer-switch".equals(role) || "room-buffer-return".equals(role)
-                    || "room-buffer-live".equals(role)) roomBuffer(!"room-buffer-switch".equals(role));
+                    || "room-buffer-live".equals(role) || "room-buffer-return-live".equals(role))
+                roomBuffer(!"room-buffer-switch".equals(role));
             else if ("catalog-identity".equals(role)) catalogIdentity();
             else if ("catalog-legacy".equals(role) || "catalog-upgrade".equals(role)) catalogUpgrade();
             else if ("identity-filters".equals(role)) identityFilters();
@@ -978,7 +979,7 @@ public final class TvChecks extends Instrumentation {
         TvLibrary prior = activity.library;
         check(!prior.isAccountLibrary(),"guest-only buffering test");
         FixtureHls media = new FixtureHls(getContext().getAssets());
-        FixtureHls.Room service = new FixtureHls.Room("room-buffer-live".equals(role) ? this::bufferRelay : null);
+        FixtureHls.Room service = new FixtureHls.Room(role.endsWith("-live") ? this::bufferRelay : null);
         java.net.URL.setURLStreamHandlerFactory(protocol -> "https".equals(protocol) ? media : null);
         TvLibrary library = new TvLibrary(activity,java.util.UUID.randomUUID().toString());
         JSONArray variants = new JSONArray()
@@ -1045,13 +1046,23 @@ public final class TvChecks extends Instrumentation {
                             (Runnable)get(activity.player,"mediaTimeout"))),"missing stall timeout on shared pause");
             measurements.putBoolean("seekDuringStall",main(() ->
                     (long)get(activity.player,"lastCorrection") >= service.stalledAt));
-            if ("room-buffer-return".equals(role)) {
+            if (role.startsWith("room-buffer-return")) {
+                if (service.upstream != null) {
+                    long anchor = main(() -> connection.state().position);
+                    measurements.putLong("anchorMs",anchor);
+                    verify(Math.abs(anchor-service.stalledPosition)<=1, "server kept the reported position");
+                }
                 media.resume.countDown();
                 boolean returned = awaitMain(12000,() -> !connection.state().self.optBoolean("buffering")
                         && connection.state().playing && activity.player.waitingMs() == 0
                         && activity.player.actuallyPlaying() && activity.player.getPositionMs() > pausedAt+500);
                 verify(returned,"room resumed on original HLS source");
                 measurements.putLong("resumePositionMs",main(() -> activity.player.getPositionMs()));
+                if (service.upstream != null) {
+                    verify(main(() -> (long)get(activity.player,"lastCorrection")<service.stalledAt),
+                            "no corrective seek on recovery");
+                    verify(measurements.getLong("resumePositionMs")-pausedAt<1100,"continuous resume");
+                }
                 verify(!service.buffering && service.stalls == 1 && service.loads == 1
                         && media.replacement.get() == 0,"no replacement needed");
                 check(regressions.isEmpty(),"Failed " + regressions.size() + " " + regressions);

@@ -21,15 +21,21 @@ app.dock?.hide()
 const media=require(path.join(root,'media.cjs')).openMedia(folder)
 const short=process.env.QA_SHORT==='1'
 const title='KinoTix Netzwerktest'
-let release,waiting=false,reported=0,stopped=0
+let release,waiting=false,reported=0
 const gate=new Promise(resolve=>{release=resolve})
-if (host) {
-  media.addFile(path.join(__dirname,'clock-24.mp4'),{title})
+const drive=path.join(folder,'removable.mp4')
+if (!host) {
+  fs.copyFileSync(path.join(__dirname,'clock-24.mp4'),drive,fs.constants.COPYFILE_EXCL)
+  media.addFile(drive,{title})
 } else {
   const list=path.join(folder,'input.json')
   fs.writeFileSync(list,'{}',{flag:'wx'})
-  media.addList(list,{id:'clock',title,sources:[{name:'Testrunde',variants:[{url:'https://demo.invalid/clock.m3u8',height:0}]}]})
-  // HLS.js fetches real MPEG-TS segments. The guest supplies its own
+  fs.copyFileSync(path.join(__dirname,'clock-24.mp4'),path.join(folder,'fallback.mp4'))
+  media.addList(list,{id:'clock',title,sources:[
+    {name:'Testrunde',variants:[{url:'https://demo.invalid/clock.m3u8',height:0}]},
+    {name:'Ersatzquelle',variants:[{file:'fallback.mp4',height:0}]}
+  ]})
+  // HLS.js fetches real MPEG-TS segments. The host supplies its own
   // local bytes via the player transport and withholds the fifth segment.
   // Keep the entire fixture in one file and split it by playlist offsets.
   const chunks=new Map()
@@ -75,7 +81,7 @@ account.createAccountSync=options=>{
     fetcher:async(url,params)=>{
       if(url.endsWith('/auth/v1/token?grant_type=pkce')) return Response.json({access_token:auth.access,refresh_token:'',expires_in:1600})
       if(url.includes('kinotix_room')){
-        assert(!params.body.includes('demo.invalid') && !params.body.includes('clock-24') && !params.body.includes('Testrunde'))
+        assert(!params.body.includes('demo.invalid') && !params.body.includes('clock-24') && !params.body.includes('Testrunde') && !params.body.includes('fallback.mp4') && !params.body.includes('Ersatzquelle') && !params.body.includes('removable.mp4'))
         const msg=JSON.parse(params.body).p
         if(msg.op==='buffer'){reported++;console.log('PASS sent',msg.op,msg.buffering,Math.round(msg.position*10)/10)}
       }
@@ -169,11 +175,23 @@ async function test(){
     assert(await ui("Object.values(party.s.votes).join()==='later' && !party.s.matches.length"))
     await ui("document.querySelector('.match-body .night-panel button.primary').click()")
     await until(()=>ui("!!document.querySelector('.match-yes')"),'revisit')
+    // Unplug the synthetic drive twice. Neither a positive vote nor the
+    // opening of a shared match should pass until the file returns.
+    fs.renameSync(drive,drive+'.gone')
+    await key('ArrowRight')
+    await until(()=>ui("party.report.textContent.includes('Keine passende Quelle') && !party.voting"),'missing source rejected on vote')
+    assert(await ui("Object.values(party.s.votes).join()==='later' && !party.s.matches.length"))
+    fs.renameSync(drive+'.gone',drive)
     await key('ArrowRight')
   }
   await room("party.s.matches.length===1 && !!document.querySelector('.match-watch')",'mutual match')
   if (!host) {
     await pause(2100)
+    fs.renameSync(drive,drive+'.gone')
+    await ui("document.querySelector('.match-watch').click()")
+    await until(()=>ui("party.report.textContent.includes('Keine passende Quelle') && !party.checkingChoice"),'missing source rejected before Together')
+    assert(await ui("party.s.mode==='match' && party.s.matches.length===1"))
+    fs.renameSync(drive+'.gone',drive)
     await ui("document.querySelector('.match-watch').click()")
   }
   await room("party.s.mode==='watch'",'selected film opened for both')
@@ -183,20 +201,25 @@ async function test(){
   await room('party.s.started && party.s.playing','started')
   await until(()=>video("!!state.together?.count"),'countdown',3600)
   await until(()=>video("video.currentTime>4 && !video.paused"),'first samples')
-  if(!host) {
+  if(host) {
     await until(()=>waiting,'held HLS segment')
     await until(()=>video('video.currentTime>7.5 && !video.paused'),'played to segment boundary')
-    await pause(4700)
-    console.log("PASS state during HLS outage",await video('[video.currentTime,video.paused,video.seeking,video.readyState]'))
-    stopped=await ui("party.s.members.some(m=>m.buffering) && !party.s.playing")
+    const before=view()
+    const started=Date.now()
+    await room("party.s.members.some(m=>m.me && m.buffering) && !party.s.playing",'host reported missing segment')
+    await until(()=>video('video.paused'),'host paused for missing segment')
+    await until(()=>view() && view()!==before,'replacement player',30000)
+    await until(()=>video('video.readyState>=2 && source.value==="1" && video.currentTime>7.2'),'loaded alternate source')
+    console.log("PASS fallback in milliseconds",Date.now()-started)
+    await until(()=>video("state.ready && getComputedStyle(video).visibility==='visible' && video.currentTime>7.5"),'alternate source positioned before display')
     release()
   } else {
-    await room("party.s.members.some(m=>m.buffering) && !party.s.playing",'host sees real guest buffering',15000)
-    await until(()=>video('video.paused'),'host paused for guest')
+    await room("party.s.members.some(m=>m.buffering) && !party.s.playing",'guest sees host buffering',18000)
+    await until(()=>video('video.paused'),'guest paused for host')
   }
-  await room('party.s.playing && !party.s.members.some(m=>m.buffering)','play after buffering')
+  await room('party.s.playing && !party.s.members.some(m=>m.buffering)','play after source recovery',30000)
   await until(()=>video('video.currentTime>17 && !video.paused'),'position after buffer')
-  if(!host){assert(stopped);assert.equal(reported,2)}
+  if(host) assert.equal(reported,1)
   if(!host) await ui("runVideo('toggle')")
   await room('!party.s.playing','guest pause')
   await until(()=>video('video.paused'),'confirmed local pause')
@@ -256,5 +279,3 @@ test().then(()=>app.quit()).catch(e=>{
   persist()
   app.exit(1)
 })
-
-// The public updater check also runs on its own without paired clients.

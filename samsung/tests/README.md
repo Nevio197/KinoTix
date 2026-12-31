@@ -12,6 +12,14 @@ npm test --prefix samsung/tests
 
 Ohne weitere Variablen laden die Tests `samsung/widget` mit einem synthetischen Katalog. Die Oberflächentests ersetzen die Tizen-spezifische HTTPS-Schnittstelle und simulieren AVPlay separat. Playwright steuert die echte Widget-Oberfläche mit Pfeiltasten, OK und Zurück. Die HTML-Mediendateien dekodiert Chromium. Mit `KT_TEST_OUT` lassen sich ausgewählte Ansichten in ein lokales Verzeichnis sichern.
 
+`player-regression.test.cjs` führt die zehn Wiedergabeprüfungen der Version 0.3.0 mit lokal erzeugten 40-Sekunden-Dateien in 1080p und 360p aus. Der Fall `stalledManual` prüft die für 0.4.0 geforderte feste manuelle Auflösung. Nach 22 Sekunden simulierter Ladepause muss die App anhalten und einen neuen Versuch anbieten. Beim erneuten Start muss die gewählte Auflösung bestehen bleiben. Erst die Wahl von „Automatisch“ darf die Auflösung wieder freigeben.
+
+Für einen gezielten Durchlauf des geänderten Falls genügt der folgende Befehl.
+
+```sh
+node --test --test-name-pattern=stalledManual samsung/tests/player-regression.test.cjs
+```
+
 `account.test.cjs` lädt zusätzlich die unveränderten Konten- und Transportmodule des Widgets. Ein nachgebildeter Tizen-Schlüsselspeicher und Worker prüfen, ob der Raumdienst bei blockiertem Profilabgleich weiterläuft, die Sitzung einmal erneuert wird, eine Weiterleitung scheitert und verspätete Antworten nach der Abmeldung verworfen werden.
 
 Für eine Prüfung der gepackten Version die eigenen vertrauenswürdigen WGT-Dateien jeweils in einen leeren Ordner entpacken. `WIDGET_DIR` und `KT_PRIOR_WIDGET_DIR` benötigen absolute Pfade. Der zusätzliche Upgradetest lädt zunächst die bisherige App, richtet zwei Profile mit Merklisten und einem Wiedergabestand ein und ersetzt anschließend nur die Widget-Dateien im selben Browserspeicher.

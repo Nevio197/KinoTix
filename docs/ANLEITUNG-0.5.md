@@ -1,6 +1,6 @@
-# KinoTix 0.5.1 für Windows und Mac
+# KinoTix 0.5.2 für Windows und Mac
 
-[Windows x64](https://github.com/Nevio197/KinoTix/releases/tag/v0.5.1) · [Mac mit Apple Silicon oder Intel](https://github.com/Nevio197/KinoTix/releases/tag/mac-v0.5.1) · [Prüfstand aller Plattformen](AUFTRAG-STATUS.md)
+[Windows x64](https://github.com/Nevio197/KinoTix/releases/tag/v0.5.2) · [Mac mit Apple Silicon oder Intel](https://github.com/Nevio197/KinoTix/releases/tag/mac-v0.5.2) · [Prüfstand aller Plattformen](AUFTRAG-STATUS.md)
 
 Eine vorhandene Installation mit Updatekanal aktualisierst du über **Einstellungen → Software-Updates → Jetzt prüfen → Installieren und beenden**. Öffne KinoTix anschließend wieder. Lass vorhandene Profile, Downloads und App-Daten auf dem Gerät. Der Mac-Kanal erscheint auf GitHub als Vorabversion. Die Mac-App ist ad hoc signiert und ohne Apple-Notarisierung. Auch beim Windows-Installer kann eine Warnung zum Herausgeber erscheinen. Beide Apps prüfen die signierten Updateinformationen mit ihren bisherigen Schlüsseln.
 
@@ -40,7 +40,7 @@ Bleib mit der Maus rund zwei Sekunden auf einem Film. Bei verfügbarem, verifizi
 
 Die Detailseite übernimmt dezente Farben aus dem Bild. Zu einer erkannten Hauptreihe zeigt sie zuerst die verfügbaren weiteren Teile mit Teilnummer, Jahr und vorhandenem Sehstand. Weitere Filme stehen darunter bei **Das könnte dir auch gefallen**. Die gebündelten Metadaten enthalten 171 Filme, 28 Reihen und 41 Trailer-Zuordnungen. Dein Katalog bestimmt, welche Filme du siehst. Ein Trailer-Anbieter kann seine Verfügbarkeit ändern.
 
-**Wenn die Titelangaben einander widersprechen**, prüfe zuerst die konkrete Datei oder den Katalogeintrag. Die Einzelwiedergabe bleibt verfügbar. Der Titel ist für Trailer und gemeinsame Abende gesperrt. Wähle im Katalog nach einer Korrektur **Filmangaben erneut prüfen**. Bei einer eigenen Medienliste korrigiere Titel, Erscheinungsjahr und IMDb-Kennung und lies sie erneut ein.
+**Wenn die Titelangaben einander widersprechen**, prüfe zuerst die konkrete Datei oder den Katalogeintrag. Die Einzelwiedergabe bleibt verfügbar. Der Titel ist für Trailer und gemeinsame Abende gesperrt. KinoTix schützt den bisherigen Abspielstand, wenn der Katalog unter der Adresse einen anderen Film anbietet. Wähle nach einer Korrektur **Filmangaben erneut prüfen**. Liste und Detailseite müssen dafür erreichbar sein und zusammenpassen. Bei einer eigenen Medienliste korrigiere Titel, Erscheinungsjahr und IMDb-Kennung und lies sie erneut ein.
 
 ## KI-Filmsuche
 

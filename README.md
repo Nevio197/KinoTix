@@ -2,7 +2,15 @@
 
 Desktop-Videoplayer für Windows x64 und macOS. Unter **Hinzufügen** kannst du eine Webadresse prüfen oder eine Datei auswählen. KinoTix erkennt unterstützte Videolinks, [Medienlisten](examples/medienliste.json) und [Kataloge](docs/KATALOGE.md). Die Mediathek ist auch im Gastmodus verfügbar.
 
-**KinoTix herunterladen** · [Windows x64 0.5.1 (EXE)](https://github.com/Nevio197/KinoTix/releases/download/v0.5.1/KinoTix-0.5.1-Windows-x64-Setup.exe) · [Mac mit Apple Silicon oder Intel 0.5.1 (DMG)](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.5.1/KinoTix-0.5.1-macOS-universal.dmg)
+**KinoTix herunterladen** · [Windows x64 0.5.2 (EXE)](https://github.com/Nevio197/KinoTix/releases/download/v0.5.2/KinoTix-0.5.2-Windows-x64-Setup.exe) · [Mac mit Apple Silicon oder Intel 0.5.2 (DMG)](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.5.2/KinoTix-0.5.2-macOS-universal.dmg)
+
+**Weitere Geräte** · [iPhone und Simulator](https://github.com/Nevio197/KinoTix/releases/tag/ios-v0.3.2) · [Fire TV](https://github.com/Nevio197/KinoTix/releases/tag/firetv-v0.2.3) · [Samsung TV](https://github.com/Nevio197/KinoTix/releases/tag/samsung-v0.4.3)
+
+Für iPhone und Samsung TV müssen die öffentlichen Gerätepakete vor der Installation passend signiert werden. Android-basierte Fire-TV-Geräte brauchen bei der Aktualisierung eine Bestätigung am Fernseher.
+
+## Änderungen in 0.5.2
+
+Fehlt im gemeinsamen Film ein Videosegment, hält Together die Wiedergabe der Gruppe kurz an. Sobald die Daten wieder da sind, geht es gemeinsam weiter. Beim Öffnen aus der Merkliste und aus dem Verlauf prüft KinoTix wiederverwendete Katalogadressen. Der Abspielstand des ursprünglichen Films bleibt bei einer Verwechslung erhalten. Die KI-Filmsuche zeigt an, wenn sich die Tonspur weiterer Titel nicht prüfen ließ.
 
 ## Änderungen in 0.5.1
 

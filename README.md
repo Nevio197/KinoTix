@@ -2,7 +2,11 @@
 
 Desktop-Videoplayer für Windows x64 und macOS. Unter **Hinzufügen** kannst du eine Webadresse prüfen oder eine Datei auswählen. KinoTix erkennt unterstützte Videolinks, [Medienlisten](examples/medienliste.json) und [Kataloge](docs/KATALOGE.md). Die Mediathek ist auch im Gastmodus verfügbar.
 
-**KinoTix herunterladen** · [Windows x64 0.5.0 (EXE)](https://github.com/Nevio197/KinoTix/releases/download/v0.5.0/KinoTix-0.5.0-Windows-x64-Setup.exe) · [Mac mit Apple Silicon oder Intel 0.5.0 (DMG)](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.5.0/KinoTix-0.5.0-macOS-universal.dmg)
+**KinoTix herunterladen** · [Windows x64 0.5.1 (EXE)](https://github.com/Nevio197/KinoTix/releases/download/v0.5.1/KinoTix-0.5.1-Windows-x64-Setup.exe) · [Mac mit Apple Silicon oder Intel 0.5.1 (DMG)](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.5.1/KinoTix-0.5.1-macOS-universal.dmg)
+
+## Änderungen in 0.5.1
+
+KinoTix prüft bei Katalogen auch, ob die Liste und die Detailseite an derselben Adresse verschiedene Filme beschreiben. Bei einem Widerspruch zeigt die App einen Hinweis und hält den Titel aus Trailer, Film-Match und Together heraus. Mit **Filmangaben erneut prüfen** kannst du korrigierte Katalogdaten laden. Bei der KI-Suche haben genauere Tonangaben des Films Vorrang vor älteren Angaben der Liste.
 
 ## Neu in 0.5.0
 
@@ -19,7 +23,7 @@ Auf der Startseite zeigt **Weiterschauen** den Fortschritt und die Restlaufzeit.
 
 Bei Problemen mit der Namensauflösung versucht KinoTix automatisch einen zweiten Zugriff über verschlüsseltes DNS. Unter **Einstellungen → Verbindung** kannst du den Modus ändern. [Quellen und Verbindung](docs/KATALOGE.md)
 
-Katalogimport, Wiedergabe, Quellenwechsel, Zeitleistenvorschau und Tonspurwahl sind auf Windows geprüft. Google-Anmeldung und die Verbindung zum Supabase-Projekt wurden auf Windows live getestet. Der [Testbericht](docs/MAC-AUFTRAG.md) beschreibt die Prüfungen unter macOS und Windows und die noch offenen Tests.
+Die [Messungen zwischen Windows und macOS](docs/qa/README.md) dokumentieren Countdown, Steuerung und Wiederverbindung über zwei getrennte Internetzugänge. Weitere Prüfungen liefen mit dem [iPhone-Simulator](docs/qa/iphone/README.md) und dem [Android-TV-Emulator](docs/qa/fire-tv/README.md). Der [Desktop-Testbericht](docs/MAC-AUFTRAG.md) dokumentiert auch frühere Versionen.
 
 ## Downloads unter Windows und macOS
 

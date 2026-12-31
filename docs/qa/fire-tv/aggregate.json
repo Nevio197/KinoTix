@@ -1,0 +1,134 @@
+{
+  "Mac": {
+    "warm": {
+      "count": 45,
+      "raw": {
+        "n": 45,
+        "median": 236,
+        "max": 679,
+        "over1s": 0
+      },
+      "delta": {
+        "n": 45,
+        "median": 212,
+        "max": 674,
+        "over1s": 0
+      },
+      "optical": {
+        "n": 44,
+        "median": 185.0,
+        "max": 723,
+        "over1s": 0
+      }
+    },
+    "settled": {
+      "count": 30,
+      "raw": {
+        "n": 30,
+        "median": 357.5,
+        "max": 606,
+        "over1s": 0
+      },
+      "delta": {
+        "n": 30,
+        "median": 349.0,
+        "max": 598,
+        "over1s": 0
+      },
+      "optical": {
+        "n": 30,
+        "median": 211.5,
+        "max": 625,
+        "over1s": 0
+      }
+    }
+  },
+  "TV": {
+    "warm": {
+      "count": 39,
+      "raw": {
+        "n": 39,
+        "median": 299,
+        "max": 655,
+        "over1s": 0
+      },
+      "delta": {
+        "n": 39,
+        "median": 259,
+        "max": 718,
+        "over1s": 0
+      },
+      "optical": {
+        "n": 38,
+        "median": 266.5,
+        "max": 613,
+        "over1s": 0
+      }
+    },
+    "settled": {
+      "count": 30,
+      "raw": {
+        "n": 30,
+        "median": 251.0,
+        "max": 391,
+        "over1s": 0
+      },
+      "delta": {
+        "n": 30,
+        "median": 255.0,
+        "max": 396,
+        "over1s": 0
+      },
+      "optical": {
+        "n": 30,
+        "median": 222.0,
+        "max": 390,
+        "over1s": 0
+      }
+    }
+  },
+  "both": {
+    "warm": {
+      "count": 84,
+      "raw": {
+        "n": 84,
+        "median": 258.5,
+        "max": 679,
+        "over1s": 0
+      },
+      "delta": {
+        "n": 84,
+        "median": 240.0,
+        "max": 718,
+        "over1s": 0
+      },
+      "optical": {
+        "n": 82,
+        "median": 223.0,
+        "max": 723,
+        "over1s": 0
+      }
+    },
+    "settled": {
+      "count": 60,
+      "raw": {
+        "n": 60,
+        "median": 270.0,
+        "max": 606,
+        "over1s": 0
+      },
+      "delta": {
+        "n": 60,
+        "median": 258.0,
+        "max": 598,
+        "over1s": 0
+      },
+      "optical": {
+        "n": 60,
+        "median": 216.5,
+        "max": 625,
+        "over1s": 0
+      }
+    }
+  }
+}

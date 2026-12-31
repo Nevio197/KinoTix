@@ -1,5 +1,23 @@
 # Aufgabe für das MacBook
 
+## 31. Dezember 2026 · Windows und macOS 0.5.1
+
+Der [Windows-Build](https://github.com/Nevio197/KinoTix/actions/runs/53023284830) bestand 95 automatisierte Tests und die Prüfung des gepackten Players. Das Mac-Paket bestand 114 Tests einschließlich der Mac-spezifischen Updateprüfungen. Auf beiden Systemen liefen Katalog, Oberfläche, Reiseplanung, Downloadwarteschlange und Offline-Neustart. Die Windows-EXE und die Mac-App stimmen für die 63 geprüften Programmdateien mit dem markierten Quellstand überein. Unter Windows wurden plattformspezifische Zeilenumbrüche berücksichtigt. Beide Update-Manifeste ließen sich mit dem bisherigen Vertrauensschlüssel der jeweiligen Plattform prüfen.
+
+Die unmodifizierte Mac-App 0.5.0 aus dem ersten automatischen Update erhielt ein eigenes Testverzeichnis mit zwei Profilen, Merkliste, Abspielposition und drei Downloads. Die App lud beim Start das neue ZIP von GitHub, prüfte es und installierte 0.5.1 beim regulären Beenden. Ihre lokale Sicherung enthielt 0.5.0. Beide Apps bestanden die vollständige Signaturprüfung. Das heruntergeladene ZIP und das installierte Programmarchiv stimmten bytegenau mit den geprüften lokalen Exemplaren überein. Das separat von GitHub geladene DMG bestand zusätzlich die Datenträgerprüfung. Nach dem erneuten Start blieben die Daten erhalten. Weiterschauen ohne Katalog, Aufruf der nächsten Folge und anschließendes Entfernen der Testdateien gelangen ohne einzigen Medienabruf im Netz.
+
+Auf dem Mac wechselte der Player bei gedrosseltem Datentransfer nach 6,7 Sekunden von 720p zu 360p und bei stabiler Verbindung nach 46,8 Sekunden zurück. Englischer Ton und deutsche WebVTT-Untertitel blieben erhalten. Ein unpassender Schnitt wurde beim Probeladen verworfen. Ein separater HLS-Test prüfte die Automatik, die manuelle Stufenwahl und das Rückgängigmachen eines unpassenden Quellenwechsels.
+
+Die Windows-Version wird über das [stabile Release](https://github.com/Nevio197/KinoTix/releases/tag/v0.5.1) und die Universal-App über das [separate Mac-Release](https://github.com/Nevio197/KinoTix/releases/tag/mac-v0.5.1) verteilt. Der Mac-Test lief auf Apple Silicon. Beide Architekturen sind im Paket enthalten. Authenticode für Windows, Apple-Notarisierung und ein Test auf einem Intel-Mac bleiben offen.
+
+## 31. Dezember 2026 · Veröffentlichung von 0.5.0
+
+Unter [Windows x64](https://github.com/Nevio197/KinoTix/actions/runs/53019751216) und unter macOS wurden isolierte Installationen der veröffentlichten 0.4.11 mit zwei Testprofilen, Favorit, Abspielposition und drei Downloads angelegt. Beide alten Apps bezogen 0.5.0 über ihren öffentlichen Updatekanal und installierten beim Beenden die neue Version. Unter macOS blieb die Vorgängerversion im eigenen Installationsordner als Sicherung erhalten. Nach dem Neustart ließen sich die gesicherten Videos ohne Katalog weiterschauen und die nächste Folge öffnen. Persönliche Anwendungsordner blieben unangetastet.
+
+Der [Together-Test](qa/README.md) über verschiedene Netzwerke umfasst sowohl Playerpositionen als auch nummerierte Videobilder. [iPhone und macOS](qa/iphone/README.md) und [Fire TV und macOS](qa/fire-tv/README.md) wurden zusätzlich auf demselben Testrechner kombiniert.
+
+## Archiv
+
 ## 31. Dezember 2026 · Windows und macOS 0.4.11
 
 [Windows-Installer und Update-Dateien](https://github.com/Nevio197/KinoTix/releases/tag/v0.4.11) · [Windows-Build mit Testprotokoll](https://github.com/Nevio197/KinoTix/actions/runs/52994032859) · [Mac-Ausgabe vom 22. Dezember](https://github.com/Nevio197/KinoTix/releases/tag/mac-v0.4.11)

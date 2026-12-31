@@ -1,6 +1,54 @@
 # KinoTix · Entwicklungsstand
 
-Bestandsaufnahme am 31.12.2026 für den Ausbau aller fünf Plattformen. Die Matrix beschreibt den **Ausgangspunkt**. Stand und Freigaben werden im Verlauf ergänzt. Vorhandene Teilfunktionen sind hier keine Abnahme.
+## Nutzbare Versionen
+
+| Plattform | GitHub-Release und Quelle | Was auf dem Gerät möglich ist |
+|---|---|---|
+| Windows x64 | [0.5.1](https://github.com/Nevio197/KinoTix/releases/tag/v0.5.1) · [Quellstand](https://github.com/Nevio197/KinoTix/tree/v0.5.1) | Installationsprogramm und integriertes Update mit bisherigem Vertrauensschlüssel. Kein Authenticode-Zertifikat. |
+| macOS | [0.5.1](https://github.com/Nevio197/KinoTix/releases/tag/mac-v0.5.1) · [Quellstand](https://github.com/Nevio197/KinoTix/tree/mac-v0.5.1) | Universal-DMG und integriertes ZIP-Update im Mac-Kanal. Ad hoc signiert, ohne Apple-Notarisierung. Getestet auf Apple Silicon. Die Intel-Komponente wurde im Paket geprüft. |
+| iPhone | [0.3.1 (8)](https://github.com/Nevio197/KinoTix/releases/tag/ios-v0.3.1) · [Prüfbericht](https://github.com/Nevio197/KinoTix/blob/codex/ios/ios/PRUEFUNG.md) | Simulator-ZIP und unsignierte ARM64-IPA. Entwicklungsinstallation mit zugelassener Signatur erforderlich. Kein öffentliches Direktupdate oder TestFlight-Build. |
+| Fire TV | [0.2.2](https://github.com/Nevio197/KinoTix/releases/tag/firetv-v0.2.2) · [Prüfbericht](https://github.com/Nevio197/KinoTix/blob/codex/fire-tv/firetv/STATUS.md) | Signierte APK für Android-basierte Geräte ab API 25. Die App erkennt das Update. Android verlangt eine Bestätigung am Gerät. |
+| Samsung TV | [0.4.2](https://github.com/Nevio197/KinoTix/releases/tag/samsung-v0.4.2) · [Prüfbericht](https://github.com/Nevio197/KinoTix/blob/codex/samsung-s95f/samsung/STATUS.md) | Tizen ab 9.0. Öffentliches unsigniertes WGT, Entwicklerinstallation mit passendem Autoren- und Geräteprofil. Kein selbst installierender Kanal. |
+
+Die Windows-Version ist das reguläre GitHub-Release. Die übrigen Plattformen haben eigene als Vorabversion markierte Kanäle. Die angegebenen Pakete wurden nach Veröffentlichung heruntergeladen und mit den geprüften Ausgaben verglichen. Persönlich signierte Gerätepakete bleiben außerhalb von GitHub.
+
+## Funktionsmatrix
+
+In jeder Zelle steht der geprüfte Umfang der implementierten und als Paket veröffentlichten Funktion. **PC** bezeichnet automatisierte Tests mit dem gepackten Player auf Windows x64 bzw. macOS. **Sim** bezeichnet iOS-Simulator und Swift-Tests, **Emu** den Android-TV-Emulator, **Web** das gebaute Tizen-Widget in Chromium. Tests einzelner Funktionen fanden teilweise in früheren Builds derselben Versionsreihe statt. Die Berichte nennen die Einzelstände. Ein Stern kennzeichnet einen eingeschränkten Umfang. Offene Geräteprüfungen stehen unter der Tabelle.
+
+| Funktion | Windows x64 | macOS | iPhone | Fire TV | Samsung TV |
+|---|---|---|---|---|---|
+| 01 Trailer | PC · Maus | PC · Maus, deutscher Trailer | Sim · Touch | Emu · Fokus | Web · Fokus |
+| 02 Startseite | PC · Profil | PC · Profil und Abgleich | Sim · Profil und Abgleich | Emu · Profil und Abgleich | Web · Profil und Abgleich |
+| 03 Reihen und Vorschläge | PC · Askaban | PC · Askaban | Sim · Askaban | Emu · Askaban | Web · Askaban |
+| 04 Farben | PC · Cover | PC · Cover | Sim · Bilddaten | Emu · Kontrast | Web · Kontrast |
+| 05 Automatik | PC · HLS und Dateien | PC · HLS und Dateien | Sim · AVPlayer | Emu · Varianten* | Web · AVPlay-Testadapter* |
+| 06 Reise | PC · Download und Prüfung | PC · Download und Prüfung | Sim · Plan und Import* | Emu · Plan* | Web · Plan* |
+| 07 KI-Suche | PC · lokal | PC · lokal | Sim · lokal | Emu · lokal | Web · lokal |
+| 08 Together | PC · Internet | PC · Internet | Sim · zwei Player | Emu · zwei Player* | Web · zwei Player* |
+| 09 Film-Match | PC · Tastatur | PC · Tastatur | Sim · Stimmen und Wiedereinstieg | Emu · Steuerkreuz | Web · Pfeiltasten |
+| 10 Wrapped | PC · Karten | PC · Karten und Abgleich | Sim · Teilen | Emu · QR | Web · QR |
+| 11 Quellenwahl | PC · Rangfolge und Ausweichquelle | PC · Rangfolge und Ausweichquelle | Sim · Ausweichquelle | Emu · Rangfolge | Web · Rangfolge |
+
+### Was die Prüfungen abdecken
+
+- [Anleitung für den Filmabend, die Auswahlrunde und den Reisemodus](ANLEITUNG-0.5.md). Die Bedienwege und Grenzen der anderen Plattformen stehen in den verlinkten Zweigen.
+- [Desktop-Updates und Wiedergabe](MAC-AUFTRAG.md). Die Tests umfassen die alten Profile, Merkliste, Abspielposition, drei echte Testdownloads, Neustart ohne Katalog, acht Fenstergrößen, gedrosselte Übertragung, manuelle Wahl, Tonspur und Untertitel. Der [Windows-Build](https://github.com/Nevio197/KinoTix/actions/runs/53023284830) bestand 95 automatisierte Tests, das Mac-Paket 114.
+- [Zeitmessungen Windows ↔ Mac](qa/README.md). Zwei verschiedene Konten und Netze, jeweils eine eigene Quelle. Weitere kombinierte Prüfungen unter demselben Internetzugang liefen mit [iPhone ↔ Mac](qa/iphone/README.md) und [Fire TV ↔ Mac](qa/fire-tv/README.md). Diese Tests verwenden synthetische Videos. Eine reale TV-Ausgabe und der Tonversatz von Lautsprechern bleiben ungemessen.
+- Für den [Raumdienst](SUPABASE.md) wurden die drei versionierten Migrationen eingespielt. Vier getrennte Konten prüften in 93 authentifizierten Anfragen unter anderem unberechtigten Zutritt, überholte Befehle, verdeckte gleichzeitige Stimmen, Versionskonflikte, Pufferpause und Profiltrennung. Im Testlauf betrug die Antwortzeit im Median 68 ms, im 95. Perzentil 97 ms. Beide neuen Schnittstellen lehnten anonyme Zugriffe mit HTTP 401 ab. Die künstlich vorgerückte Einladungsfrist wurde in einer isolierten Datenbank geprüft. Die bestehenden Kontodaten und die bisherige Synchronisierung bleiben nutzbar.
+- Die Reihenfolge für **Harry Potter und der Gefangene von Askaban** war bei vollständigem Testkatalog auf allen fünf Plattformen **1, 2, 4, 5, 6, 7, 8**. Die weitere Empfehlungsreihe bleibt separat. Für **6 Stunden und 15 GB** wurden an beiden Computern acht ungesehene Folgen à 45 Minuten vorgeschlagen. Tauschen, ausdrückliche Bestätigung, Offline-Prüfung und das Erkennen einer fehlenden Datei wurden getestet.
+
+### Grenzen und offene Arbeit
+
+1. **Hardware**. Auf dem physischen iPhone, Fire TV und Samsung TV stehen Installation, Anmeldung, Eingabe, längere Wiedergabe und ein kompletter Updateversuch aus. Auf Tizen waren AVPlay und Schlüsselspeicher durch Testadapter vertreten. Android TV prüfte den echten Auflösungswechsel zwischen Dateien mit simulierten Pufferereignissen. Bei zwei überlasteten Emulatorläufen gab es auch Abweichungen über einer Sekunde und Abbrüche. Der erfolgreiche Android-Doppellauf mit 0.2.1 erreichte maximal 218 ms Bildabstand nach dem Einpendeln. Ein echter Intel-Mac fehlt ebenfalls.
+2. **Reise**. Windows und Mac laden über die bestehende Warteschlange und halten 512 MiB Reserve frei. iPhone und Fernseher übergeben den Plan über das Hauptprofil. Das iPhone prüft auch bereits importierte lokale Dateien. Die Ziel-App prüft erneut und verlangt vor dem Laden eine Bestätigung. Die Dekodierprobe kann Schäden an späteren Stellen übersehen.
+3. **Katalog**. Für 171 Filme stehen gemeinsame Metadaten mit 28 Hauptreihen und 41 Trailer-Zuordnungen bereit. Davon verweisen 39 auf deutsche Trailerseiten. Verfügbarkeit und Zuordnung hängen vom Anbieter ab. Titel ohne sichere Daten können fehlen. Die jüngsten Korrekturen behandeln widersprüchliche Karten und Detailseiten sowie verneinte Tonspuren. Die KI-Suche nutzt 947 lokal vorberechnete mehrsprachige Vektoren mit 64 Dimensionen. Das begrenzt seltene Formulierungen. Keine Suchanfrage geht an einen externen KI-Dienst. Laufzeit- und Sprachfilter verlangen bestätigte Angaben.
+4. **Räume und Profile**. Für Together und Film-Match ist je Person ein eigenes angemeldetes Hauptprofil nötig. Film-Match gleicht bis zu 200 Kennungen pro Person ab. Der Player prüft die tatsächliche Abspielbarkeit vor dem Start. Unterschiedlich geschnittene Kopien ohne Versionsangabe und mit praktisch identischer Dauer können ununterscheidbar bleiben. Gast- und Zusatzprofile bleiben lokal. Wrapped berücksichtigt nur tatsächliche neue Messintervalle, die Erfassung kann auf jedem Gerät abgeschaltet werden.
+5. **Betrieb**. Die lokale Suche benötigt keinen kostenpflichtigen KI-Zugang. Während eines gemeinsamen Abends fragen die Apps den Raum regelmäßig per HTTPS ab. Datenbank, Netzwerk, Paketdownloads und Builds nutzen die vorhandenen Dienstkontingente. Eine Kostenfreiheit bei beliebigem Verkehr ist damit nicht belegt.
+
+## Ausgangslage am 31. Dezember 2026
+
+Die folgende Bestandsaufnahme beschreibt den Stand vor der Umsetzung.
 
 | Nr. und Funktion | Windows x64 | macOS | iPhone | Fire TV | Samsung Tizen |
 |---|---|---|---|---|---|
@@ -16,7 +64,7 @@ Bestandsaufnahme am 31.12.2026 für den Ausbau aller fünf Plattformen. Die Matr
 | 10 Wrapped | Nur Positionen | Nur Positionen | Nur Positionen | Nur Positionen | Nur Positionen |
 | 11 Quellen | Ausweichquelle | Ausweichquelle | Offen | Auswahl | Ausweichquelle |
 
-## Auslieferung und Tests
+### Ursprüngliche Auslieferung und Tests
 
 - Windows und Mac starten bei main 5758ed6, GitHub v0.4.11 und mac-v0.4.11. Windows x64 per Tag und GitHub Actions mit signiertem Manifest. Mac lokal universal mit bestehendem Schlüssel für die Updates, ZIP, DMG, Manifest und Signatur als separates Pre-Release. Node, Electron mit eigenen Videos, Offline-Neustart, frühere Updater und Installationskopie sind verfügbar.
 - iPhone startet bei codex/ios 5ec3bdd und den lokalen Änderungen. Simulator, Gerätetarget und Entwicklungsidentität verfügbar. Kein öffentlicher iOS-Autoupdater im Repo. Signierbare Pakete und TestFlight getrennt prüfen.
@@ -24,13 +72,9 @@ Bestandsaufnahme am 31.12.2026 für den Ausbau aller fünf Plattformen. Die Matr
 - Samsung TV startet bei codex/samsung-s95f 711b742 und lokalen Änderungen bis 0.3.0. Tizen-SDK und Geräteprofil lokal. Kein öffentlicher WGT-Updater. Gerätebezogene Zertifikate bleiben privat. Webtests, Paketprüfung und AVPlay-Doppel separat vom Fernseher dokumentieren.
 - Alle Plattformen behalten App-Kennung, lokale Profile und bestehende Synchronisation. Die alten Arbeitskopien bleiben erhalten. Keine privaten Kataloge, Geräteprofile oder Schlüssel ins Git-Repository.
 
-## Arbeitspakete
+### Ursprüngliche Arbeitspakete
 
 1. Authentifizierte Räume mit verbindlicher Serverzeit, privaten Stimmen und unabhängigen Clients. Vertrag in [TOGETHER-API.md](TOGETHER-API.md). Kein öffentlicher Realtime-Kanal. Zunächst Migration sowie Last-, Zugriffstests und Zeitmessung.
 2. Tatsächliche Katalogdaten haben teils nur Titel, Poster und Jahr, teils IMDb. Es fehlen verlässlich Trailer, Reihenfolge, Version, Laufzeit und Audiosprache. Kuratierte ID-Zuordnungen, explizite Metadaten und lokale semantische Vektoren ergänzen. Unbekannte Werte nicht als Treffer werten.
 3. Profilgebundene Startseite, Reiseübergabe und echte Betrachtungsintervalle getrennt von kinotix_sync. Keine rückwirkenden Spielzeiten aus vorhandenen Positionen errechnen.
 4. Integration, Bedienung und Wiederanlauf pro Plattform, anschließend signierte Kanäle prüfen und tatsächliche Veröffentlichung mit Downloadprüfung dokumentieren.
-
-## Integration und Freigabe am 31.12.2026
-
-Alle elf Bereiche sind in den fünf Plattformzweigen angebunden. Der Dienst verarbeitet Raum- und Profildaten getrennt vom bisherigen Abgleich. Der erste Mac-Wechsel von 0.4.11 hat in einem isolierten Test mit zwei Profilen, einer Merkliste und drei echten Downloads funktioniert. Zugriffsrechte, Versionen, Pufferpause und Konflikte wurden mit vier unabhängigen Sitzungen gegen den bereitgestellten Dienst geprüft. Im dritten [Internettest zwischen Windows und macOS](qa/README.md) betrug die größte Positionsabweichung bei 126 stabilen Messpaaren 254 ms. Die Pakete für 0.5.0 bestanden 92 Windows- und 111 Mac-Tests sowie die automatisierte Prüfung der bisherigen Profile und Downloads. Die abschließende Prüfung der öffentlichen Updatekanäle wird nach dem Hochladen ergänzt. [Anleitung zu den elf Funktionen](ANLEITUNG-0.5.md)

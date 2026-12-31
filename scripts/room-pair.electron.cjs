@@ -256,3 +256,5 @@ test().then(()=>app.quit()).catch(e=>{
   persist()
   app.exit(1)
 })
+
+// The public updater check also runs on its own without paired clients.

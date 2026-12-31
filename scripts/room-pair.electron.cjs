@@ -1,7 +1,7 @@
 // Opt-in live interoperability test. Run in two separate networks, each with a
 // short-lived account and its own copy of a numbered H.264 video (MP4 and HLS). No refresh tokens
 // or privileged keys. Only timing and playback measurements leave the runner.
-// With no QA session, the workflow covers the public 0.5.3 to 0.5.4
+// With no QA session, the workflow covers the direct 0.4.11 to 0.5.4
 // upgrade, data retention and player checks without opening a room.
 const {app,webContents}=require('electron')
 const {setTimeout:pause}=require('node:timers/promises')

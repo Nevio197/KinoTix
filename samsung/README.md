@@ -22,6 +22,8 @@ Unter **Einstellungen → Google-Konto** lässt sich die Anmeldung mit dem Handy
 
 Bei längerem Verbindungsverlust pausiert die betroffene Wiedergabe. Nach einem Neustart findest du einen noch aktiven Raum über **Together → Raum fortsetzen**. Mit **Raum verlassen** steigst du bewusst aus. Der Raumdienst erhält Steuerdaten, Titelkennungen, Folgenangaben und die Laufzeit. Medien und private Quelladressen bleiben bei den einzelnen Playern.
 
+Kehrst du vor dem Countdown über die Raumliste oder mit einem Einladungscode zurück, prüft KinoTix deine Quelle erneut. Dasselbe gilt, wenn die Verbindung in der Startansicht länger als 15 Sekunden unterbrochen war. Bestätige anschließend noch einmal **Ich bin bereit**. Läuft der Film bereits, prüft der TV die Fassung und synchronisiert sich mit dem laufenden Film.
+
 **Film-Match** öffnet eine Runde für zwei Personen. Ladet die zweite Person wie oben ein. KinoTix gleicht bis zu 200 Filmkennungen je Person ab. Auf dem Poster bedeutet **←** Nein, **→** Ja und **OK** Später. Alternativ gibt es eigene Tasten für die drei Antworten. Einzelstimmen bleiben verdeckt. Bei zwei Ja-Stimmen erscheint der Film unter **Eure Treffer**. Wählt **Zusammen starten** oder bewertet weitere Titel. Bei leerer Schnittmenge könnt ihr nach einer Katalogänderung **Auswahl abgleichen** wählen.
 
 ## Mediathek und Suche
@@ -29,7 +31,8 @@ Bei längerem Verbindungsverlust pausiert die betroffene Wiedergabe. Nach einem 
 * **Startseite anpassen** in der Mediathek oder unter Einstellungen öffnet die Reihen Weiterschauen, Neue Folgen, Meine Merkliste, Für dich und Neu im Katalog. Mit ↑ und ↓ verschiebst du die Reihen. Du kannst sie ausblenden und über **Standard wiederherstellen** zurücksetzen. Das Hauptprofil gleicht die Anordnung mit deinem Konto ab. Gast und weitere Profile speichern getrennt auf diesem TV.
 * Lässt du den Fokus etwa zwei Sekunden auf einem Titel stehen, startet ein verfügbarer, eindeutig zugeordneter Trailer stumm. Die Ladezeit kommt hinzu. Bei fehlender Vorschau bleibt das Cover stehen. Unter **Einstellungen → Trailer automatisch abspielen** kannst du das ausschalten. **Trailer ansehen** in den Details bleibt verfügbar, wenn ein Trailer bekannt ist.
 * In den Details passen sich Farben dem Bild an. Bei erkannten Filmreihen siehst du die verfügbaren weiteren Teile in Reihenfolge. **Das könnte dir auch gefallen** enthält eigene Vorschläge aus deinen Katalogen.
-* Unter **Suche** kannst du einen Wunsch eingeben und **KI-Suche** wählen, etwa „Sowas wie Interstellar, aber weniger kompliziert, auf Deutsch und höchstens zwei Stunden“. Der TV vergleicht Bedeutungen mit einem kompakten, lokal gespeicherten Modell. Für feste Grenzen müssen Laufzeit und Tonsprache belegt sein. **Suchen** bleibt die klassische Titelsuche. Es gibt keinen kostenpflichtigen KI-Zugriff.
+* Widersprechen sich die Angaben zu Film, Kennung oder Erscheinungsjahr, kannst du den Titel einzeln abspielen. Die Vorschau und **Together starten** bleiben für diesen Titel ausgeblendet. Er wird keiner Filmreihe zugeordnet.
+* Unter **Suche** kannst du einen Wunsch eingeben und **KI-Suche** wählen, etwa „Sowas wie Interstellar, aber weniger kompliziert, auf Deutsch und höchstens zwei Stunden“. Der TV vergleicht Bedeutungen mit einem kompakten, lokal gespeicherten Modell. Für feste Grenzen müssen Laufzeit und Tonsprache belegt sein. **Suchen** bleibt die klassische Titelsuche. Es gibt keinen kostenpflichtigen KI-Zugriff. Auch „mit deutscher Tonspur“, „kein Deutsch“, „höchstens 1h30min“ und „mehr als 90 Minuten“ lassen sich kombinieren. Die Originalsprache oder ein Untertitel allein belegt keine Tonspur.
 
 ## Reise und Jahresrückblick
 
@@ -39,7 +42,7 @@ Bei längerem Verbindungsverlust pausiert die betroffene Wiedergabe. Nach einem 
 
 **Mediathek → Wrapped** zeigt Jahreskarten ab dem ersten gemessenen Wiedergabeintervall. Blättere mit **←**, **→** oder **OK**. **Abschlusskarte teilen** zeigt auf Wunsch einen QR-Code mit der Zusammenfassung. Frühere Abspielpositionen liefern keine verlässliche Sehdauer. Unter **Einstellungen → Wrapped-Statistik** schaltest du die Erfassung für das aktuelle Profil ab. Messwerte aus dem Hauptprofil werden beim nächsten erfolgreichen Abgleich nachgetragen.
 
-## Wiedergabe in Version 0.4.0
+## Wiedergabe in Version 0.4.1
 
 **Schneller starten.** KinoTix lädt Videoquellen unabhängig von Covern. Sobald eine passende Variante verfügbar ist, kann der Player starten. Weitere Varianten erscheinen nach und nach im Menü. **Zurück** schließt zuerst die offene Auswahl für Qualität, Ton, Untertitel oder Schlaftimer. Ein weiterer Druck führt aus dem Player.
 
@@ -67,7 +70,7 @@ patch -d "$sdk/fastcomp/emscripten" -p1 < samsung/samsung-sdk-cxx17.patch
 EMCC="$sdk/fastcomp/emscripten/emcc.py" PYTHON=python3 \
   samsung/build-transport.sh '/Pfad/zur/cacert.pem'
 python3 samsung/package-widget.py --unsigned \
-  dist/samsung/KinoTix-0.4.0-Samsung-unsigned.wgt
+  dist/samsung/KinoTix-0.4.1-Samsung-unsigned.wgt
 ```
 
 `package-widget.py` übernimmt aus `app/supabase.json` ausschließlich Projektadresse und öffentlichen Publishable Key. `KINOTIX_SAMSUNG_ACCOUNT_CONFIG` kann eine andere Konfigurationsdatei auswählen. Ohne Konfiguration ist der Gastmodus verfügbar. Der Netzwerk-Worker entsteht unter `samsung/build/transport`. [Transport-Schnittstelle](TRANSPORT.md)
@@ -77,11 +80,11 @@ Erstelle im Samsung Certificate Manager ein Profil mit Autoren- und Distribution
 ```sh
 python3 samsung/package-widget.py --profile 'Mein-TV-Profil' \
   --tizen '/Pfad/zu/tizen-studio/tools/ide/bin/tizen' \
-  dist/samsung/private/KinoTix-0.4.0-Samsung.wgt
-tizen install -n KinoTix-0.4.0-Samsung.wgt -t '<TV-Ziel>' -- dist/samsung/private
+  dist/samsung/private/KinoTix-0.4.1-Samsung.wgt
+tizen install -n KinoTix-0.4.1-Samsung.wgt -t '<TV-Ziel>' -- dist/samsung/private
 ```
 
-Der Fernseher muss über den Entwicklermodus als autorisiertes Ziel verbunden sein. Für das Upgrade der bisherigen KinoGER-Installation bleiben Paket- und App-ID erhalten. Der Anzeigename ist KinoTix, die Versionsnummer ist 0.4.0. [Samsung Zertifikate](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/creating-certificates.html) · [Samsung TV als Testgerät](https://developer.samsung.com/smarttv/develop/getting-started/using-sdk/tv-device.html)
+Der Fernseher muss über den Entwicklermodus als autorisiertes Ziel verbunden sein. Für das Upgrade der bisherigen KinoGER-Installation bleiben Paket- und App-ID erhalten. Der Anzeigename ist KinoTix, die Versionsnummer ist 0.4.1. [Samsung Zertifikate](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/creating-certificates.html) · [Samsung TV als Testgerät](https://developer.samsung.com/smarttv/develop/getting-started/using-sdk/tv-device.html)
 
 ## Updates
 
@@ -89,9 +92,9 @@ Das öffentliche WGT ist unsigniert. Persönliche Samsung-Entwicklerzertifikate 
 
 ```sh
 mkdir -p privat
-tizen package -t wgt -s 'Mein-TV-Profil' -o "$PWD/privat" -- "$PWD/KinoTix-0.4.0-Samsung-unsigned.wgt"
-mv privat/KinoTix-0.4.0-Samsung-unsigned.wgt privat/KinoTix-0.4.0-Samsung.wgt
-tizen install -n KinoTix-0.4.0-Samsung.wgt -t '<TV-Ziel>' -- "$PWD/privat"
+tizen package -t wgt -s 'Mein-TV-Profil' -o "$PWD/privat" -- "$PWD/KinoTix-0.4.1-Samsung-unsigned.wgt"
+mv privat/KinoTix-0.4.1-Samsung-unsigned.wgt privat/KinoTix-0.4.1-Samsung.wgt
+tizen install -n KinoTix-0.4.1-Samsung.wgt -t '<TV-Ziel>' -- "$PWD/privat"
 ```
 
 Ein neues WGT aus GitHub wird bei dieser Entwicklerinstallation über einen verbundenen Rechner installiert. Die App besitzt keine öffentliche Berechtigung, ihr eigenes WGT zu installieren. Ein Download oder eine Versionsprüfung allein führt deshalb noch keine Installation durch. Für Updates unmittelbar am Fernseher bietet Samsung seinen Store oder ein genehmigtes Beta-Programm. [Samsung Package API](https://developer.samsung.com/smarttv/develop/api-references/tizen-web-device-api-references/package-api.html) · [Samsung Beta-FAQ](https://developer.samsung.com/tv-seller-office/faq/beta-test.html)

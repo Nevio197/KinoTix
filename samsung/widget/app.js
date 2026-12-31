@@ -45,9 +45,10 @@
     allowPreviews: explicit => !intro && !playing && !document.hidden && route.name !== 'player' &&
       (explicit || preferences.autoTrailer),
     trailers: async (item, signal) => {
+      await KinoTVGuide.ready
+      if (signal.aborted || KinoTVGuide.enrich(item).identityConflict) return []
       const title = item.episodes ? item : await KinoProvider.detail(item, {signal})
-      if (signal.aborted || title.url !== item.url || title.imdb && item.imdb && title.imdb !== item.imdb ||
-          title.year && item.year && title.year !== item.year) return []
+      if (signal.aborted || title.url !== item.url || KinoMetadata.disagree(item,title)) return []
       return KinoTVGuide.trailers(title,signal)
     }
   })
@@ -495,7 +496,8 @@
         await KinoTVGuide.ready
         if (id !== generation) return
         const known = library.views.filter(entry=>!entry.hidden).sort((a,b)=>b.updated-a.updated).map(entry=>entry.title)
-        const suggestions = KinoTVGuide.core()?.taste(known,catalog) || []
+        const verified = row => !KinoTVGuide.enrich(row).identityConflict
+        const suggestions = KinoTVGuide.core()?.taste(known.filter(verified),catalog.filter(verified)) || []
         replace('taste',rail(suggestions.slice(0,12),'taste'))
       }
       if (!rows.querySelector('.card')) {
@@ -911,6 +913,7 @@
       const prior = historyFor(selected)
       const last = prior?.positions[prior.lastEpisode]
       const hint = prior ? {...selected, ...prior.title, isSeries: prior.title.isSeries || selected.isSeries} : selected
+      if (prior && (KinoMetadata.disagree(selected,prior.title) || KinoTVGuide.enrich(selected).identityConflict)) hint.identityConflict = true
       detailRequest = new AbortController()
       const raw = route.detail || await (KinoProvider.playableDetail || KinoProvider.detail)(hint, last, detailRequest.signal)
       await KinoTVGuide.ready
@@ -934,6 +937,8 @@
         title.year ? KinoCore.titleOf(title) || title.title : title.title))
       const facts = [title.year, title.runtime && title.runtime + ' Min.', title.genres?.slice(0, 3).join(' · ')].filter(Boolean)
       if (facts.length) description.append(el('p', 'caption', facts.join('   ·   ')))
+      if (title.identityConflict) description.append(el('p', 'caption',
+        'Die Titelangaben widersprechen sich. Du kannst den Titel einzeln abspielen.'))
       if (title.playbackProvider) description.append(el('p', 'caption', 'Wiedergabe über ' + title.playbackProvider))
       if (!suggested && latest) description.append(el('p', 'caption', 'Deine zuletzt gesehene Folge ist gerade nicht verfügbar.'))
       if (title.description) description.append(el('p', '', title.description))
@@ -947,7 +952,7 @@
         })
         if (title.isSeries) play.setAttribute('aria-label', label + ', Staffel ' + suggested.season + ' Folge ' + suggested.episode)
         actions.append(play)
-        if (KinoFormats.decodeTitle(title.url)) {
+        if (!title.identityConflict && KinoFormats.decodeTitle(title.url)) {
           actions.append(button('Together starten', () => void party.start(title, suggested), {focus:'together'}))
         }
       }
@@ -1009,7 +1014,7 @@
     const toolbar = el('div','action-row episodes-header')
     toolbar.append(el('h2', 'section-title', 'Folgen'))
     let together = false
-    if (KinoFormats.decodeTitle(title.url)) {
+    if (!title.identityConflict && KinoFormats.decodeTitle(title.url)) {
       const mode = button('Folge für Together auswählen', () => {
         together = !together
         mode.setAttribute('aria-pressed',String(together))
@@ -1079,7 +1084,7 @@
     }
     updateStats()
     playbackOptions.append(analytics)
-    root.append(playbackOptions, el('p', 'caption', 'KinoTix 0.4.0 · Samsung TV'))
+    root.append(playbackOptions, el('p', 'caption', 'KinoTix 0.4.1 · Samsung TV'))
     root.append(el('p', 'caption', 'Zeitmarken von IntroDB · ODbL. Serieninformationen von TVmaze · CC BY-SA.'))
     focusKey(route.focus, row.querySelector('button'))
   }

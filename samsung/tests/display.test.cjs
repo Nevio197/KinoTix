@@ -1,13 +1,15 @@
 'use strict'
 const {test,before,after} = require('node:test')
 const assert = require('node:assert/strict')
-const {launch,setup,movie} = require('./harness.cjs')
+const {launch,setup,movie,fixture} = require('./harness.cjs')
 let browser
 before(async()=>{movie(6,180);movie(45,0);browser=await launch()})
 after(async()=>browser?.close())
 
 test('Only the verified German trailer plays, after focus dwell, and never updates progress',async()=>{
-  const {card,page,key,requests,tap,view,close}=await setup(browser)
+  const films=fixture()
+  Object.assign(films[3],{schemaImdb:'tt99999999',explicitTrailer:true})
+  const {card,page,key,requests,tap,view,close}=await setup(browser,{films})
   await card(0).focus()
   await page.waitForTimeout(900)
   assert.deepEqual(requests,[])

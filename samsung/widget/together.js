@@ -100,7 +100,9 @@
         'Öffne einen Titel und wähle „Together starten“. Oder entscheide mit einer zweiten Person im Film-Match.'))
       const options = row()
       const previous = saved()
-      if (previous) options.append(action('Raum fortsetzen', () => void open({op:'state', room:previous}), 'resume', true))
+      // Only a deliberate return from this list invalidates an old lobby
+      // confirmation. The shared client's ordinary polls remain plain state.
+      if (previous) options.append(action('Raum fortsetzen', () => void open({op:'state', room:previous, rejoin:true}), 'resume', true))
       options.append(action('Film auswählen', () => navigate({name:'home'}), 'choose', !previous),
         action('Film-Match starten', () => void open({op:'create', mode:'match'}), 'match'))
       const fields = el('div', 'party-join')
@@ -217,6 +219,8 @@
     function onState(next) {
       if (!next?.room || (state && next.room !== state.room) || next.rev < (state?.rev ?? -1)) return
       const changedRoom = !state
+      const recheck = state && !next.started && member(next)?.reason === 'recheck' &&
+        !member(next)?.ready && (member(state)?.ready || member(state)?.reason !== 'recheck')
       state = next
       lastSeen = Date.now()
       if (changedRoom) saveRoom()
@@ -224,7 +228,7 @@
       invite = next.host ? next.code : null
       if (next.mode === 'match') { paintMatch(); return }
       const changed = mediaKey !== key(next.media)
-      if (changed) {
+      if (changed || recheck) {
         mediaKey = key(next.media)
         missing = selecting = false
         notice = ''
@@ -528,7 +532,7 @@
       }
 
       async function begin(position) {
-        if (command || !state.host || !approved || !prepared || state.started) return
+        if (command || !state.host || !member(state)?.ready || !approved || !prepared || state.started) return
         await send('start', {position})
       }
 
@@ -572,12 +576,13 @@
         const hostReady = Boolean(state.members.find(person => person.host)?.ready)
         const preparedLabel = prepared ? 'Geprüft · ' + timeLabel(video.duration) + ' Laufzeit' :
           blocked ? 'Quelle nicht verfügbar' : 'Quelle wird geprüft …'
-        waiting.textContent = [preparedLabel, !state.host && !hostReady && 'Die gastgebende Person prüft zuerst.',
+        waiting.textContent = [preparedLabel, !me?.ready && me?.reason === 'recheck' && 'Bitte bestätige deine Bereitschaft erneut.',
+          !state.host && !hostReady && 'Die gastgebende Person prüft zuerst.',
           approved && !state.started && (allReady ? 'Alle sind bereit.' : 'Es fehlen noch Zusagen.')].filter(Boolean).join(' · ')
         ready.hidden = Boolean(me?.ready && approved)
         ready.disabled = !prepared || working || !state.host && !hostReady
         start.hidden = !state.host || state.started
-        start.disabled = !allReady || !approved || !prepared
+        start.disabled = !me?.ready || !allReady || !approved || !prepared
         const progress = historyFor(title)?.positions[episode.season + ':' + episode.episode]
         resume.hidden = start.hidden || !progress || progress.finished || progress.seconds < 1
         if (!resume.hidden) resume.textContent = 'Ab ' + timeLabel(progress.seconds) + ' starten'
@@ -654,7 +659,7 @@
         blocked = false
         session.clearLoading()
         refresh()
-        if (member(state)?.ready || approved) void confirm()
+        if (member(state)?.ready && (approved || state.started)) void confirm()
         else if (!ready.disabled) focus(ready)
       }
 

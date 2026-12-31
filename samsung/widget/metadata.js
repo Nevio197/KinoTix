@@ -36,6 +36,7 @@
   }
 
   function properties(raw) {
+    if (raw.identityConflict) return {identityConflict:true}
     const result = {}
     if (ids.test(raw.imdb)) result.imdb = raw.imdb
     if (year(raw.year)) result.year = year(raw.year)
@@ -43,7 +44,7 @@
     if (Number.isFinite(runtime) && runtime > 0 && runtime < 1440) result.runtime = Math.ceil(runtime)
     const genres = labels(raw.genres)
     if (genres.length) result.genres = [...new Set(genres)]
-    const languages = labels(raw.languages).map(language).filter(Boolean)
+    const languages = labels(raw.languages || raw.audioLanguages || raw.language).map(language).filter(Boolean)
     if (languages.length) {
       result.languages = [...new Set(languages)]
       result.language = result.languages.includes('de') ? 'de' : result.languages[0]
@@ -57,7 +58,36 @@
     if (!node) return {}
     const get = name => node.getAttribute('data-kt-' + name) || node.getAttribute('data-' + name)
     return properties({imdb:get('imdb'), year:get('year'), genres:get('genres'), runtime:get('runtime'),
-      languages:get('audio-languages'), edition:get('edition')})
+      languages:get('audio-languages') || get('audio-language'), edition:get('edition')})
+  }
+
+  // Keep the conflict marker through caches and profile changes. A playable
+  // URL and an unambiguous cross-device identity are separate requirements.
+  function disagree(...sources) {
+    const years = new Set(), references = new Set()
+    for (const source of sources) {
+      if (!source) continue
+      if (source.identityConflict) return true
+      const suffix = /[\[(]((?:18|19|20)\d{2})[\])]\s*$/.exec(source.title || '')
+      if (year(suffix?.[1])) years.add(year(suffix[1]))
+      if (year(source.year)) years.add(year(source.year))
+      if (ids.test(source.imdb)) references.add(source.imdb)
+    }
+    if (years.size > 1 || references.size > 1) return true
+    // Compare each title against the combined evidence. A card can omit its
+    // own ID while the detail page identifies a different, known film.
+    if (sources.length < 2 || sources.some(source => source?.isSeries)) return false
+    const core = window.KinoTVGuide?.core?.()
+    if (!core) return false
+    const [imdb] = references, [release] = years
+    const known = new Set()
+    for (const source of sources) {
+      if (typeof source?.title !== 'string' || !source.title.trim()) continue
+      const item = core.enrich({title:source.title, year:release, imdb})
+      if (item.identityConflict) return true
+      if (item.imdb) known.add(item.imdb)
+    }
+    return known.size > 1
   }
 
   function schemaItems(page) {
@@ -75,18 +105,15 @@
 
   const isType = (item, type) => list(item?.['@type']).some(name =>
     typeof name === 'string' && name.replace(/^https?:\/\/schema\.org\//, '') === type)
-  function externalID(record) {
+  function externalIDs(record) {
     const matches = list(record?.sameAs).map(url => typeof url === 'string' &&
       /^https?:\/\/(?:www\.)?imdb\.com\/title\/(tt\d{7,12})(?:[/?#]|$)/.exec(url)?.[1]).filter(Boolean)
-    return new Set(matches).size === 1 ? matches[0] : null
+    return [...new Set(matches)]
   }
 
-  function compatible(record, title) {
+  function relevant(record, title) {
     if (!isType(record, title.isSeries ? 'TVSeries' : 'Movie')) return false
-    const imdb = externalID(record)
-    const release = year(record.datePublished)
-    if (release && title.year && title.year !== release) return false
-    if (imdb && title.imdb) return imdb === title.imdb
+    if (title.imdb && externalIDs(record).includes(title.imdb)) return true
     const wanted = cleanName(title.title)
     return wanted && [record.name, record.alternateName].some(label => cleanName(label) === wanted)
   }
@@ -107,13 +134,24 @@
     return address.href
   }
 
-  function detail(page, title, base, hosts) {
-    const records = schemaItems(page).filter(item => compatible(item, title))
-    if (records.length !== 1) return {}
+  function detail(page, title, base, hosts, heading) {
+    const body = listing(page.body)
+    const headline = listing(heading)
+    const fields = {...body,...headline}
+    const records = schemaItems(page).filter(item => relevant(item, {...title,...fields}))
+    if (records.length > 10 || records.some(record => list(record.sameAs).length > 20)) return {identityConflict:true}
+    const claims = records.flatMap(record => [
+      {title:record.name,year:year(record.datePublished)},
+      ...externalIDs(record).map(imdb => ({imdb}))
+    ])
+    if (disagree(title, body, headline, ...claims)) return {identityConflict:true}
+    if (records.length !== 1) return fields
     const info = records[0]
-    const result = properties({imdb:externalID(info), year:info.datePublished, genres:info.genre,
-      runtime:seconds(info.duration || info.timeRequired) / 60, languages:info.audioLanguage || info.inLanguage,
-      edition:info.version})
+    // inLanguage can refer to the original film or a page translation. Only
+    // an explicit audio track is evidence for a hard playback-language filter.
+    const result = {...properties({imdb:externalIDs(info)[0], year:info.datePublished, genres:info.genre,
+      runtime:seconds(info.duration || info.timeRequired) / 60, languages:info.audioLanguage,
+      edition:info.version}),...fields}
     const trailers = []
     for (const entry of list(info.trailer).slice(0, 8)) {
       if (!isType(entry, 'VideoObject')) continue
@@ -129,5 +167,5 @@
     return result
   }
 
-  window.KinoMetadata = {listing, detail, properties, language}
+  window.KinoMetadata = {listing, detail, properties, language, disagree}
 })()

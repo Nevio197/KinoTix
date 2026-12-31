@@ -214,7 +214,11 @@
       const address = F.safeAddress(node.getAttribute('href'), base, catalogHosts(source))
       if (!address) continue
       const item = catalogTitle(source, address.href, title, listingPoster(node, title, base, source))
-      if (item) results.set(item.url, Object.assign(item, window.KinoMetadata?.listing(node)))
+      if (item) {
+        Object.assign(item,window.KinoMetadata?.listing(node))
+        if (window.KinoMetadata?.disagree(results.get(item.url),item)) item.identityConflict = true
+        results.set(item.url,item)
+      }
     }
     return [...results.values()]
   }
@@ -616,7 +620,22 @@
     if (row.sources.length < 6 && !row.sources.includes(url.href)) row.sources.push(url.href)
   }
 
-  async function detail(item, {background = false, signal} = {}) {
+  function forSelection(item, entry) {
+    // Keep details independent from profile hints and reject contradictory
+    // evidence even when the URL is cached from a previous selection.
+    const disputed = window.KinoMetadata?.disagree(item,entry) || window.KinoTVGuide?.enrich(item).identityConflict
+    const matches = !disputed && (item.imdb && entry.imdb ? item.imdb === entry.imdb :
+      identity(item)?.name === identity(entry)?.name)
+    const extra = matches && window.KinoMetadata ? KinoMetadata.properties(item) : {}
+    const result = {...extra,...entry, isSeries:entry.isSeries || item.isSeries === true,
+      poster:entry.poster || F.safeAddress(item.poster)?.href || ''}
+    if (!result.imdb && extra.imdb) result.imdb=extra.imdb
+    if (!result.year && extra.year) result.year=extra.year
+    if (disputed) result.identityConflict = true
+    return result
+  }
+
+  async function detail(item, {background = false, signal, refresh = false} = {}) {
     const id = item?.url
     if (F.isMediaID(id)) {
       const entry = media.get(id)
@@ -625,20 +644,10 @@
       episodeSources.set(episode, {direct: entry.address})
       return {...entry, episodes: [episode], description: ''}
     }
+    if (window.KinoTVGuide) await KinoTVGuide.ready
     const {source, url: requested} = titleSource(id)
-    // Profile-specific hints must not survive a profile switch via titleCache.
-    const forSelection = entry => {
-      const matches = item.imdb && entry.imdb ? item.imdb===entry.imdb :
-        identity(item)?.name===identity(entry)?.name && (!item.year || !entry.year || item.year===entry.year)
-      const extra = matches && window.KinoMetadata ? KinoMetadata.properties(item) : {}
-      const result = {...extra,...entry, isSeries: entry.isSeries || item.isSeries === true,
-        poster: entry.poster || F.safeAddress(item.poster)?.href || ''}
-      if (!result.imdb && extra.imdb) result.imdb=extra.imdb
-      if (!result.year && extra.year) result.year=extra.year
-      return result
-    }
     const cached = titleCache.get(id)
-    if (cached && cached.until > Date.now()) return forSelection(cached.item)
+    if (!refresh && cached && cached.until > Date.now()) return forSelection(item,cached.item)
     const ticket = epoch
     // Keep the original ID for progress, but resolve relative links against the final URL.
     const {body, url} = await readPage(requested.href, catalogHosts(source), textLimit,
@@ -647,7 +656,8 @@
     const rules = source.detail
     const title = value(pick(page, rules.title)).slice(0, 180)
     if (!title) throw Error('Der Katalog hat keine Details für diesen Titel geliefert.')
-    const imdb = pick(page, rules.imdb)?.getAttribute('href')?.match(/\btt\d{7,12}\b/)?.[0]
+    const imdb = pick(page, rules.imdb)?.getAttribute('href')?.trim()
+      .match(/^https?:\/\/(?:www\.)?imdb\.com\/title\/(tt\d{7,12})(?:[/?#]|$)/i)?.[1]
     const year = Number(title.match(/\b(?:19|20)\d{2}\b(?=[)\s]*$)/)?.[0]) || null
     const records = new Map()
     const groups = find(page, rules.groups).slice(0, 24)
@@ -701,9 +711,9 @@
       episodes,
     }
     if (ticket !== epoch || catalogs.get(source.id) !== source) throw Error('Der Katalog hat sich geändert. Öffne den Titel erneut.')
-    if (window.KinoMetadata) Object.assign(result, KinoMetadata.detail(page, result, url, resourceHosts(source)))
+    if (window.KinoMetadata) Object.assign(result, KinoMetadata.detail(page, result, url, resourceHosts(source), pick(page, rules.title)))
     boundedCache(titleCache, id, {until: Date.now() + 600000, item: result}, 120)
-    return forSelection(result)
+    return forSelection(item,result)
   }
 
   function addVariant(result, seen, source, base, raw, height, attributes = {}) {
@@ -829,13 +839,21 @@
       }
       const order = links.map((_, index) => index)
       const preferred = order.includes(preferredSource) ? preferredSource : null
+      // Two providers may resolve to the very same media URL. While waiting
+      // for a saved choice, keep its attribution if it arrives during the
+      // grace period. Once published, never relabel the playing source.
+      const priority = (height,index) => Number(Boolean(preferredHeight) && height === preferredHeight) * 2 +
+        Number(index === preferred)
       if (preferred !== null) order.unshift(...order.splice(preferred, 1))
       const pending = new Set(order)
       order.forEach(async index => {
         try {
           const variants = await playerVariants(source, links[index], signal)
           for (const variant of variants) {
-            if (!result.has(variant.url)) result.set(variant.url, {...variant, source:index, sourceName:'Quelle ' + (index + 1)})
+            const existing = result.get(variant.url)
+            if (!existing || !started && priority(variant.height,index) > priority(existing.height,existing.source)) {
+              result.set(variant.url, {...variant, source:index, sourceName:'Quelle ' + (index + 1)})
+            }
           }
         } catch (error) {
           if (current()) onFailure?.(index,[404,410,451].includes(error.status) || error.status >= 500)
@@ -857,7 +875,7 @@
   // Match a different configured catalog only after validating the title page.
   // Never replace a progress ID with the name or URL from a second catalog.
   function identity(item) {
-    if (!item || typeof item.title !== 'string' || typeof item.isSeries !== 'boolean') return null
+    if (!item || item.identityConflict || typeof item.title !== 'string' || typeof item.isSeries !== 'boolean') return null
     const raw = item.title.trim().slice(0, 180)
     const suffix = raw.match(/(?:\s*[\[(]|\s+[-–—]\s+)((?:18|19|20)\d{2})[\])]?\s*$/u)
     let name = suffix ? raw.slice(0, suffix.index) : raw
@@ -895,7 +913,7 @@
       if (!active()) return null
       try {
         const candidate = await detail(row, {signal})
-        if (sameTitle(wanted, identity(candidate))) matches.push(candidate)
+        if (!window.KinoTVGuide?.enrich(candidate).identityConflict && sameTitle(wanted, identity(candidate))) matches.push(candidate)
       } catch { incomplete = true }
     }
     if (!active() || matches.length !== 1) return null
@@ -904,6 +922,7 @@
   }
 
   async function alternate(item, requested, excluded = [], signal) {
+    if (item && window.KinoTVGuide?.enrich(item).identityConflict) return null
     const original = catalogs.get(F.decodeTitle(item?.url)?.id)
     const wanted = identity(item)
     const ticket = epoch
@@ -933,10 +952,10 @@
     return null
   }
 
-  async function playableDetail(item, requested, signal) {
+  async function playableDetail(item, requested, signal, {refresh = false} = {}) {
     let primary, failure
     try {
-      primary = await detail(item, {signal})
+      primary = await detail(item, {signal,refresh})
       if (!requested || primary.episodes.some(e => e.season === requested.season && e.episode === requested.episode)) return primary
     } catch (error) { failure = error }
     if (!signal?.aborted) {
@@ -1068,7 +1087,7 @@
     }
     return [...items.values()].map(item => {
       const cached = titleCache.get(item.url)
-      return cached && cached.until > Date.now() ? cached.item : item
+      return cached && cached.until > Date.now() ? forSelection(item,cached.item) : item
     })
   }
 

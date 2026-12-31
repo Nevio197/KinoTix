@@ -67,6 +67,13 @@ class TransportPaths(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             validate({WASM: HEADER + MEMORY + MEMORY, WORKER: worker(b'')})
 
+    def test_test_fixtures_and_private_credentials_are_rejected(self):
+        samples = [b'catalog.example.org', b'sb_' + b'secret_' + b'x' * 40,
+                   b'"refresh_token":"' + b'x' * 50 + b'"', b'-----BEGIN ' + b'PRIVATE KEY-----']
+        for value in samples:
+            with self.assertRaisesRegex(ValueError, 'Private configuration'):
+                validate({WASM: module(b'example'), WORKER: worker(b''), 'config': value})
+
 
 if __name__ == '__main__':
     unittest.main()

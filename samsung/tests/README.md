@@ -20,17 +20,19 @@ Für einen gezielten Durchlauf des geänderten Falls genügt der folgende Befehl
 node --test --test-name-pattern=stalledManual samsung/tests/player-regression.test.cjs
 ```
 
+`identity.test.cjs` prüft die TV-Oberfläche mit einander widersprechenden Kennungen aus Katalogliste, Detailseite und strukturierten Angaben. Ein falscher Titel darf weder eine Vorschau starten noch als Gruppentreffer erscheinen. Ein englischer Alternativtitel bleibt zulässig. Die Suche vergleicht bestätigte Tonspuren mit Angaben zu Originalsprache, Untertiteln, Ausschlüssen und kombinierten Laufzeitgrenzen. Der Kontowechsel während einer ausstehenden Raumabfrage darf keine Einladung übernehmen.
+
 `account.test.cjs` lädt zusätzlich die unveränderten Konten- und Transportmodule des Widgets. Ein nachgebildeter Tizen-Schlüsselspeicher und Worker prüfen, ob der Raumdienst bei blockiertem Profilabgleich weiterläuft, die Sitzung einmal erneuert wird, eine Weiterleitung scheitert und verspätete Antworten nach der Abmeldung verworfen werden.
 
 `transport-worker.test.cjs` lädt die echte Worker-Datei, die CA-Daten und das WebAssembly-Modul. Chromium startet den Worker und übergibt eine unzulässige HTTP-Adresse und eine unvollständige HTTPS-Adresse. Die eingebundene curl-Bibliothek muss beide vor dem Netzwerkzugriff ablehnen und über die Binär- und Textschnittstellen antworten. Ohne `WIDGET_DIR` lädt der Test das kompilierte Verzeichnis `samsung/build/transport` oder wird bei fehlendem Build übersprungen. Für einen Release-Lauf ist `WIDGET_DIR` zu setzen. Die nativen Samsung-Sockets erfordern ein zugelassenes Gerät.
 
-Die folgenden Tests prüfen mit synthetischen Modulen die Pfadbereinigung, die Ablehnung unbekannter Pfade und beschädigter WebAssembly-Dateien.
+Die folgenden Tests prüfen die Pfadbereinigung und die Ablehnung unbekannter Pfade, beschädigter WebAssembly-Dateien, privater Schlüssel, Testkataloge und Zugangsdaten.
 
 ```sh
 python3 samsung/tests/test_transport_paths.py
 ```
 
-Für eine Prüfung der gepackten Version die eigenen vertrauenswürdigen WGT-Dateien jeweils in einen leeren Ordner entpacken. `WIDGET_DIR` und `KT_PRIOR_WIDGET_DIR` benötigen absolute Pfade. Der zusätzliche Upgradetest lädt zunächst die bisherige App, richtet zwei Profile mit Merklisten und einem Wiedergabestand ein und ersetzt anschließend nur die Widget-Dateien im selben Browserspeicher.
+Für eine Prüfung der gepackten Version die eigenen vertrauenswürdigen WGT-Dateien jeweils in einen leeren Ordner entpacken. `WIDGET_DIR` und `KT_PRIOR_WIDGET_DIR` benötigen absolute Pfade. Der zusätzliche Upgradetest lädt zunächst die bisherige App, richtet zwei Profile mit Merklisten und einem Wiedergabestand ein und ersetzt anschließend nur die Widget-Dateien im selben Browserspeicher. Die Prüfung lässt sich mit den Ausgangsversionen 0.3.0 und 0.4.0 wiederholen.
 
 ```sh
 export WIDGET_DIR="$PWD/dist/samsung/qa/widget"
@@ -49,7 +51,9 @@ KT_TEST_LIVE=1 KT_TEST_A='/geschützter/Pfad/a.json' KT_TEST_B='/geschützter/Pf
   node samsung/tests/live.cjs
 ```
 
-Als letztes Argument ist ein einzelner Test möglich. Verfügbar sind `profile`, `watch`, `episode`, `buffer`, `version`, `missing`, `match`, `no-overlap` und `later`. Der Test erfasst zwölf Positionspaare nach dem Countdown sowie Unterschiede nach Verbindungsverlust, simuliertem Nachladen und spätem Einstieg. Die Differenz muss jeweils unter einer Sekunde bleiben. Das verifiziert Raumdienst und Verhalten der TV-Oberfläche auf einem Rechner. Für Aussagen zu WAN-Verbindungen, AVPlay und dem Tizen-Schlüsselspeicher ist ein weiterer Durchlauf auf autorisierten Geräten in getrennten Netzwerken erforderlich.
+Als letztes Argument ist ein einzelner Test möglich. Verfügbar sind `profile`, `watch`, `rejoin`, `episode`, `buffer`, `version`, `missing`, `match`, `no-overlap` und `later`. Der Test erfasst zwölf Positionspaare nach dem Countdown sowie Unterschiede nach Verbindungsverlust, simuliertem Nachladen und spätem Einstieg. Die Differenz muss jeweils unter einer Sekunde bleiben. Das verifiziert Raumdienst und Verhalten der TV-Oberfläche auf einem Rechner. Für Aussagen zu WAN-Verbindungen, AVPlay und dem Tizen-Schlüsselspeicher ist ein weiterer Durchlauf auf autorisierten Geräten in getrennten Netzwerken erforderlich.
+
+Der Fall `rejoin` prüft den Wiedereinstieg aus der Raumliste, den erneuten Beitritt mit demselben Code, 16,5 Sekunden ohne Kontakt und eine inzwischen fehlende Quelle. Nur die Rückkehr aus der Raumliste setzt `rejoin` ein einziges Mal. Der Test wartet auf die erneute Medienprüfung und prüft, dass der Raum bis zur ausdrücklichen Bestätigung gesperrt bleibt.
 
 ## Pakete und Signatur
 
@@ -59,7 +63,7 @@ Der Vergleich benötigt Python mit `lxml` und `cryptography` ab 42. Nur eigene v
 python3 samsung/tests/verify-widget.py \
   '/privat/Bisheriges-Paket.wgt' \
   '/privat/Neues-signiertes-Paket.wgt' \
-  dist/samsung/KinoTix-0.4.0-Samsung-unsigned.wgt
+  dist/samsung/KinoTix-0.4.1-Samsung-unsigned.wgt
 ```
 
 Mit `node samsung/tests/build-preview.cjs` lässt sich die gebündelte MP4Box.js-Datei samt Lizenz aus den festgelegten npm-Versionen neu erzeugen. Das ändert die Widget-Quelldateien. Danach das Paket neu bauen und alle Prüfungen wiederholen.

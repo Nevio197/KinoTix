@@ -41,6 +41,38 @@ async function wait(page, speed=1){
   },speed)
 }
 
+test('Equivalent URLs have one stable source and honor a preferred alias within the initial grace period',async t=>{
+  const {page,close}=await setup(browser,{settings:{autoTrailer:false}})
+  t.after(close)
+  const results=await page.evaluate(async()=>{
+    const base='https://media.example.org/stream/'
+    const episode={catalogId:'neutral',sources:[base+'0',base+'1']}
+    const logs=[]
+    for (const slow of [0,1]) for (const saved of [false,true]) {
+      const trace=[]
+      KinoTransport.request=async address=>{
+        if(address.endsWith('/'+slow))await new Promise(resolve=>setTimeout(resolve,30))
+        return {url:address,status:200,body:'<video src="https://media.example.org/feature.mp4" height="720"></video>'}
+      }
+      let finish
+      const done=new Promise(resolve=>{finish=resolve})
+      const rows=await KinoProvider.sources(episode,{preferredSource:saved?slow:undefined,preferredHeight:720,
+        onUpdate:(list,more)=>{
+          trace.push(list.map(r=>r.source))
+          if(!more)finish()
+        }})
+      await done
+      logs.push({slow,saved,trace,rows:rows.map(r=>[r.url,r.height,r.source])})
+    }
+    return logs
+  })
+  for (const {slow,saved,trace,rows} of results) {
+    const selected=saved?slow:1-slow
+    assert.deepEqual(rows,[['https://media.example.org/feature.mp4',720,selected]])
+    assert.deepEqual(trace,saved?[[selected]]:[[selected],[selected]])
+  }
+})
+
 test('The real player switches down after a stall and up one step after stable playback',async()=>{
   const {page,tap,key,requests,close}=await start()
   await tap('quality')

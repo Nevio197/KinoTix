@@ -214,7 +214,7 @@ test('An in-place widget upgrade from the previous package preserves progress, p
   {skip:!process.env.KT_PRIOR_WIDGET_DIR},async()=>{
     const {tap,card,page,key,close,upgrade}=await setup(browser,{prior:process.env.KT_PRIOR_WIDGET_DIR})
     await tap('nav-settings')
-    await page.getByText('KinoTix 0.3.0 · Samsung TV').waitFor()
+    await page.getByText(/^KinoTix 0\.(?:3|4)\.0 · Samsung TV$/).waitFor()
     await tap('nav-home')
     await card(0).click()
     await tap('bookmark')
@@ -239,7 +239,7 @@ test('An in-place widget upgrade from the previous package preserves progress, p
     await upgrade()
     await key('edit-home').waitFor()
     await tap('nav-settings')
-    await page.getByText('KinoTix 0.4.0 · Samsung TV').waitFor()
+    await page.getByText('KinoTix 0.4.1 · Samsung TV').waitFor()
     const after=await rows(page)
     assert.deepEqual(after.bookmarks,before.bookmarks)
     assert.deepEqual(after.profileData,before.profileData)

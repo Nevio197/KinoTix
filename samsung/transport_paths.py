@@ -14,6 +14,11 @@ PRIVATE = re.compile(
     rb'[/\\]+(?:(?:Users|Volumes|Documents|Desktop|Downloads|private|var/folders|tmp|'
     rb'\.kinoger-ports|\.emscripten_ports)[/\\]+|home[/\\]+(?!web_user(?:["/\\\0]|$)))',
     re.IGNORECASE)
+SENSITIVE = re.compile(
+    rb'-----BEGIN (?:RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----|'
+    rb'sb_secret_|service_role|eyJ[\w-]{25,}\.eyJ[\w-]{25,}\.[\w-]{20,}|'
+    rb'(?:catalog|media|widget)\.example\.org|\.kinotix-qa(?:[/\\]|$)|'
+    rb'"(?:refresh_token|access_token)"\s*:\s*"[A-Za-z0-9._-]{32,}"')
 # The Samsung fastcomp ports include __FILE__ values in error messages. Match
 # only absolute build prefixes followed by the expected curl or OpenSSL tree.
 SOURCE = re.compile(
@@ -109,6 +114,8 @@ def neutral_wasm(data):
 def validate(files):
     for name, data in files.items():
         check_paths(name, data)
+        if SENSITIVE.search(data):
+            raise ValueError(f'Private configuration or test data in {name}. Refusing to package it.')
     if relative_worker(files[WORKER]) != files[WORKER]:
         raise ValueError('Worker package identifier must be relative.')
     if neutral_wasm(files[WASM]) != files[WASM]:

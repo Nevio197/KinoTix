@@ -48,17 +48,21 @@ async function run(transport, actors, selection = 'all') {
     let signal
     try {
       for (let actor=0;actor<2;actor++) {
+        const calls=[]
         const env = await setup(browser, {
           actor:actors[actor],width:actor?1280:1920,height:actor?720:1080,
           settings:{autoTrailer:false},...(options[actor]||{}),
           transport:async (type,p)=>{
             if(interrupted.has(actor)) throw Error('offline')
             const reply = await transport(actor,type,p)
-            if(type==='room' && reply.room) latest.set(actor,reply)
+            if(type==='room' && reply.room) {
+              latest.set(actor,reply)
+              calls.push({op:p.op,rejoin:p.rejoin,ready:p.ready})
+            }
             return reply
           }
         })
-        contexts.push(env)
+        contexts.push({...env,calls})
       }
       await callback(contexts[0],contexts[1],interrupted,latest)
       record('PASS',name)
@@ -186,6 +190,62 @@ async function run(transport, actors, selection = 'all') {
       await action(b,'room-menu')
       await enabled(b,'room-lock')
       await action(b,'room-leave')
+    })
+    await scenario('rejoin',[],async(a,b,offline,latest)=>{
+      const membership=()=>latest.get(1)?.members.find(person=>person.me)
+      const checked=async()=>{
+        await enabled(b,'room-ready')
+        await visible(b,'Bitte bestätige deine Bereitschaft erneut.')
+        assert.equal(membership().ready,false)
+        assert.equal(membership().reason,'recheck')
+        await a.page.waitForFunction(()=>document.querySelector('[data-focus="room-start"]')?.disabled)
+        await paused(b)
+      }
+      const approve=async()=>{
+        await action(b,'room-ready')
+        await enabled(a,'room-start')
+        assert.equal(membership().ready,true)
+      }
+      await start(a)
+      await action(a,'room-ready')
+      await join(a,b)
+      await approve()
+      await b.page.reload()
+      await b.tap('nav-together')
+      await action(b,'room-resume')
+      await checked()
+      await sleep(1600)
+      assert.equal(b.calls.filter(p=>p.rejoin===true).length,1)
+      assert.equal(b.calls.filter(p=>p.op==='ready' && p.ready).length,1)
+      assert.equal(b.calls.at(-1).op,'state')
+      assert.equal(b.calls.at(-1).rejoin,undefined)
+      await approve()
+      await b.page.reload()
+      await join(a,b)
+      await checked()
+      assert.equal(b.calls.filter(p=>p.op==='ready' && p.ready).length,2)
+      await approve()
+      const loads=b.requests.filter(file=>file==='main-0.webm').length
+      offline.add(1)
+      await sleep(16500)
+      offline.delete(1)
+      await checked()
+      assert.ok(b.requests.filter(file=>file==='main-0.webm').length>loads)
+      assert.equal(b.calls.filter(p=>p.op==='ready' && p.ready).length,3)
+      assert.equal(b.calls.filter(p=>p.rejoin!==undefined).length,1)
+      await approve()
+      // The room ID survives a restart. A source may have disappeared while
+      // this TV was away. It must not advertise its previous confirmation.
+      await b.page.reload()
+      await b.page.evaluate(()=>{KinoProvider.playableDetail=async()=>{throw Error('missing')}})
+      await b.tap('nav-together')
+      await action(b,'room-resume')
+      await visible(a,'Quelle fehlt')
+      assert.equal(membership().ready,false)
+      assert.equal(membership().reason,'missing')
+      assert.equal(b.calls.filter(p=>p.op==='ready' && p.ready).length,4)
+      assert.equal(b.calls.filter(p=>p.rejoin===true).length,2)
+      assert.equal(await a.key('room-start').isDisabled(),true)
     })
     await scenario('episode',[],async(a,b)=>{
       await start(a,3)

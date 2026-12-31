@@ -59,22 +59,25 @@ function pageHTML(url, films) {
   if (url.pathname === '/') return '<main id="catalog">' + films.map((row,i) =>
     '<a href="/'+(row.series?'series':'films')+'/'+i+'" data-imdb="'+(row.imdb||'')+'" data-year="'+row.year+
     '" data-runtime="'+(row.runtime||'')+'" data-audio-languages="'+(row.language||'')+'" data-genres="'+row.genres.join(',')+
-    '"><img src="https://widget.example.org/cover.svg">'+row.name+'</a>').join('')+'</main>'
+    '"><img src="https://widget.example.org/cover.svg">'+(row.listingName ?? row.name)+'</a>').join('')+'</main>'
   const index = Number(url.pathname.split('/').pop())
   const row = films[index]
   if (!row) return ''
   const feature = 'https://media.example.org/main-'+index+'.webm'
   const trailers = ['en','de'].map(language => ({'@type':'VideoObject', name:row.name+' Trailer', inLanguage:language,
     contentUrl:'https://media.example.org/trailer-'+language+'.webm', duration:'PT6S'}))
-  const schema = {'@type':row.series?'TVSeries':'Movie', name:row.name, datePublished:row.year, genre:row.genres,
-    inLanguage:row.language, sameAs:'https://www.imdb.com/title/'+row.imdb, duration:row.runtime?'PT'+row.runtime+'M':undefined}
-  if (index===0) schema.trailer = trailers
+  const runtime = row.detailRuntime ?? row.runtime
+  const imdb = row.detailImdb ?? row.imdb
+  const schema = {'@type':row.series?'TVSeries':'Movie', name:row.schemaName ?? row.name, datePublished:row.schemaYear ?? row.year, genre:row.genres,
+    audioLanguage:row.detailAudio ?? row.language, inLanguage:row.originalLanguage,
+    sameAs:[row.schemaImdb ?? imdb,...row.otherIds || []].filter(Boolean).map(id=>'https://www.imdb.com/title/'+id),
+    duration:runtime?'PT'+runtime+'M':undefined}
+  if (index===0 || row.explicitTrailer) schema.trailer = trailers
   if (index===1) schema.video = trailers[0]
   if (index===2) schema.trailer = {...trailers[0],contentUrl:feature}
-  if (index===3) { schema.trailer = trailers; schema.sameAs = 'https://www.imdb.com/title/tt99999999' }
   const urls = (row.episodes || (row.series ? ['1-1','1-2','1-3','2-1'] : ['1-1'])).map(id=>[id,feature])
-  return '<h1>'+row.name+' ('+row.year+')</h1><img src="https://widget.example.org/cover.svg">'+
-    '<a class="imdb" href="https://imdb.com/title/'+row.imdb+'">ID</a><p class="synopsis">'+(row.description||'')+'</p>'+
+  return '<h1>'+row.name+(row.year?' ('+row.year+')':'')+'</h1><img src="https://widget.example.org/cover.svg">'+
+    '<a class="imdb" href="https://imdb.com/title/'+(imdb||'')+'">ID</a><p class="synopsis">'+(row.description||'')+'</p>'+
     '<script type="application/ld+json">'+JSON.stringify(schema)+'</script><div class="video">'+urls.map(([n,src]) =>
     '<button data-source="'+src+'" data-episode="'+n+'">Abspielen</button>').join('')+'</div>'
 }
@@ -159,7 +162,7 @@ async function setup(browser, options={}) {
       'return catalogRequest(address)},text:'+(options.publicPreview?'address=>publicTrailerPage(address)':
         'async function(){throw Error("offline")}')+'}'})
     if (actor && file === 'account.js') return route.fulfill({contentType:'text/javascript',body:
-      'window.KinoAccount={create(options){return {start:()=>options.onAccount({id:"'+actor+'"}),status:()=>({connected:true}),'+
+      'window.KinoAccount={create(options){window.testAccountChange=options.onAccount;return {start:()=>options.onAccount({id:"'+actor+'"}),status:()=>({connected:true}),'+
       'exchange:async()=>{},features:(name,p)=>accountRequest(name,p)}}}'})
     if (file === 'cover.svg') return route.fulfill({contentType:'image/svg+xml',body:
       '<svg xmlns="http://www.w3.org/2000/svg" width="180" height="270"><rect width="100%" height="100%" fill="#cf4128"/></svg>'})

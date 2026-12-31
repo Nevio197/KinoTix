@@ -130,7 +130,7 @@
       if (!active()) return
       const pool=new Map()
       for (const row of [...library.bookmarks,...source]) {
-        if (!KinoFormats.decodeTitle(row.url)) continue
+        if (!KinoFormats.decodeTitle(row.url) || KinoTVGuide.enrich(row).identityConflict) continue
         const id=row.imdb || KinoCore.norm(name(row))+'|'+Boolean(row.isSeries)
         if (!pool.has(id)) pool.set(id,row)
       }
@@ -146,7 +146,7 @@
     async function rowsFor(row) {
       if (detail.has(row.url)) return detail.get(row.url)
       const item=KinoTVGuide.enrich(await KinoProvider.playableDetail(row,null,signal))
-      if (row.imdb && item.imdb && row.imdb!==item.imdb) return []
+      if (KinoMetadata.disagree(row,item)) return []
       const ref=await KinoTVGuide.identity(item)
       if (!ref) return []
       const watched=historyFor(item)?.positions || {}

@@ -4,6 +4,7 @@
   let logic
   let metadata = []
   const references = new Map()
+  let aliases
   const basic = row => row?.url && row?.title && !KinoFormats.isMediaID(row.url)
   const normal = label => String(label || '').toLowerCase().replace(/ß/g, 'ss').normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '')
@@ -33,17 +34,20 @@
   }).catch(() => null)
 
   function enrich(value) {
-    const item = value.year ? value : {...value, year:Number(value.title.match(/(?:\s|[([])((?:18|19|20)\d{2})[)\]]?\s*$/)?.[1]) || undefined}
-    return logic?.enrich(item) || item
+    const item = value.year ? value : {...value, year:Number(String(value.title || '').match(/(?:\s|[([])((?:18|19|20)\d{2})[)\]]?\s*$/)?.[1]) || undefined}
+    const row = window.KinoMetadata?.disagree(item) ? {...item,identityConflict:true} : item
+    return logic?.enrich(row) || row
   }
 
   async function identity(row) {
     if (!basic(row) || invalidName.test(row.title) || !normal(row.title)) return null
+    if (!logic && !await ready) return null
     const item = enrich(row)
+    if (item.identityConflict || !KinoCore.norm(KinoCore.titleOf(item)) && !item.imdb) return null
     const key = JSON.stringify([item.title, item.year, item.imdb])
     if (!references.has(key)) {
       if (references.size >= 2500) references.delete(references.keys().next().value)
-      references.set(key, KinoCore.identity(item, KinoFormats.sha256))
+      references.set(key, KinoCore.identity(item, KinoFormats.sha256).catch(() => null))
     }
     return references.get(key)
   }
@@ -57,7 +61,7 @@
   async function available(limit = 450) {
     await ready
     const found = await (KinoProvider.inventory?.(limit) || KinoProvider.home())
-    return (found || []).filter(basic).slice(0, limit).map(enrich)
+    return (found || []).filter(basic).slice(0, limit).map(enrich).filter(row => !row.identityConflict)
   }
 
   async function matching() {
@@ -85,13 +89,37 @@
     return ref.alias === remote.alias || ref.id === remote.id
   }
 
+  async function contradictoryAlias(remote, local) {
+    if (remote.season || !remote.id.startsWith('tt') || !remote.alias ||
+        remote.alias === remote.id || remote.alias === local.alias) return false
+    if (remote.alias.startsWith('tt')) return true
+    if (!/^n[a-f0-9]{64}$/.test(remote.alias)) return false
+    // Alternate-language titles can legitimately have different hashes.
+    // Reject a disagreement only if the alias itself unambiguously maps to
+    // another known movie, never by approximate spelling or title alone.
+    aliases ||= (async () => {
+      const known = new Map()
+      await Promise.all(metadata.flatMap(item => [item.title,...(item.names || [])].map(async title => {
+        const {alias} = await KinoCore.identity({title,year:item.year},KinoFormats.sha256)
+        const previous = known.get(alias)
+        known.set(alias,previous === undefined || previous === item.imdb ? item.imdb : null)
+      })))
+      return known
+    })()
+    const expected = (await aliases).get(remote.alias)
+    return !!expected && expected !== remote.id
+  }
+
   async function verify(candidate, remote, signal) {
-    if (signal.aborted || !basic(candidate)) return null
+    await ready
+    if (signal.aborted || !basic(candidate) || enrich(candidate).identityConflict) return null
     const wanted = {season:remote.season || 1,episode:remote.episode || 1}
-    const item = enrich(await KinoProvider.playableDetail(candidate, wanted, signal))
-    if (signal.aborted || Boolean(item.isSeries) !== Boolean(remote.season)) return null
+    // A previous lobby visit may have cached a now unavailable source.
+    const item = enrich(await KinoProvider.playableDetail(candidate, wanted, signal, {refresh:true}))
+    if (signal.aborted || KinoMetadata.disagree(candidate,item) || Boolean(item.isSeries) !== Boolean(remote.season)) return null
     const episode = item.episodes?.find(row => row.season === wanted.season && row.episode === wanted.episode)
-    if (!episode || !agrees(await identity(item), remote)) return null
+    const ref = await identity(item)
+    if (!episode || !agrees(ref, remote) || await contradictoryAlias(remote,ref) || signal.aborted) return null
     return {title:item, episode}
   }
 
@@ -136,48 +164,62 @@
   function matchingIMDb(title, remote) { return title.imdb && title.imdb === remote.id }
 
   async function related(title, signal) {
-    const data = await available(1200)
+    await ready
     if (!logic || signal.aborted) return null
     const selected = enrich(title)
+    if (selected.identityConflict) return null
+    const data = await available(1200)
+    if (signal.aborted) return null
     const actual = new Map(data.filter(item => !item.isSeries).map(row => [row.url, row]))
     const collection = metadata.filter(item => !item.isSeries && selected.collection && item.collection === selected.collection)
     const hints = new Set(collection.flatMap(item => [item.title, ...(item.names || [])]).map(normal))
     if (collection.length) {
       const query = selected.collection.replace(/\s*[-–:]?\s*(?:filmreihe|collection|reihe)\s*$/i, '')
       const matches = query.length > 1 ? await KinoProvider.search(query).catch(() => []) : []
-      for (const item of matches) if (!item.isSeries) actual.set(item.url, enrich(item))
+      for (const item of matches) if (!item.isSeries) {
+        const row = enrich(item)
+        const known = actual.get(item.url)
+        if (row.identityConflict || KinoMetadata.disagree(known,row)) actual.delete(item.url)
+        else if (!known) actual.set(item.url,row)
+      }
       // Only resolve a small, plausible list on the TV. This step confirms
       // IMDb or exact title and release year instead of trusting a URL label.
-      const pending = [...actual.values()].filter(row => !row.collection && row.url !== title.url &&
-        hints.has(normal(row.title).replace(/(?:19|20)\d{2}$/, ''))).slice(0, 18)
+      const candidates = [...actual.values()].filter(row => row.url !== title.url &&
+        (row.collection === selected.collection || hints.has(normal(row.title).replace(/(?:19|20)\d{2}$/, ''))))
+      candidates.sort((a,b) => Number(!!b.collection) - Number(!!a.collection))
+      const pending = candidates.slice(0,18)
+      // Do not surface a part that could not be checked in this pass.
+      for (const row of candidates) actual.delete(row.url)
       const worker = async () => {
         while (pending.length && !signal.aborted) {
           const row = pending.shift()
           try {
             const detail = enrich(await KinoProvider.detail(row, {signal}))
-            if (!detail.isSeries) actual.set(row.url, detail)
+            if (!detail.isSeries && !KinoMetadata.disagree(row,detail)) actual.set(row.url, detail)
           } catch { actual.delete(row.url) }
         }
       }
       await Promise.all([worker(), worker()])
     }
     if (signal.aborted) return null
-    return logic.related(selected, [...actual.values()])
+    return logic.related(selected, [...actual.values()].filter(row => !row.identityConflict))
   }
 
   function verifiedMeta(title) {
     const item = enrich(title)
-    if (item.isSeries || !item.imdb) return null
+    if (item.identityConflict || item.isSeries || !item.imdb) return null
     return metadata.find(record => record.imdb === item.imdb && (!item.year || Number(item.year) === record.year))
   }
 
   function hasTrailer(title) {
+    if (enrich(title).identityConflict) return false
     const data = verifiedMeta(title)
     return Boolean(title.trailers?.length || data?.trailer || data?.trailerPage)
   }
 
   async function trailers(title, signal) {
     await ready
+    if (signal.aborted || enrich(title).identityConflict) return []
     const list = [...(title.trailers || [])]
     const data = verifiedMeta(title)
     const add = trailer => {
@@ -207,7 +249,7 @@
     const availableRows = (await available(4500)).filter(item => !item.isSeries)
     if (signal.aborted) return []
     const intent = KinoCore.intent(query)
-    const languageRequested = Boolean(intent.lang)
+    const languageRequested = Boolean(intent.lang || intent.excludedLang)
     const runtimeRequested = Boolean(intent.min || intent.max)
     const rows = new Map(availableRows.map(item=>[item.url,item]))
     if (languageRequested || runtimeRequested) {
@@ -215,8 +257,8 @@
         languageRequested && !item.language || runtimeRequested && !item.runtime)
       // Rank plausible matches before spending time loading missing details.
       // The unmodified query is applied again only after facts are available.
-      const possible = query.replace(/\b(?:auf )?(deutsch|englisch|französisch|spanisch|italienisch|german|english|french)\b/ig,'')
-        .replace(/\b(?:\d+|zwei|drei|eine?|anderthalb)\s*(stunden?|std|h|minuten?|min|m)\b/ig,'')
+      const possible = intent.q.replace(/\b(?:(?:auf|kein(?:e|en|er|es)?|ohne|nicht(?: auf)?) )?(deutsch|englisch|franzosisch|spanisch|italienisch|german|english|french|spanish|italian)\b/g,'')
+        .replace(/\b\d+(?:\.\d+)?\s*(?:(?:stunden?|std|h)(?:\s*(?:und\s+)?\d{1,2}\s*(?:minuten?|min|m)?)?|minuten?|min|m)\b/g,'')
       const pending = logic.search(possible,candidates).slice(0,12).map(match=>match.item)
       const resolving = new Set(pending.map(item=>item.url))
       for (const item of candidates) {
@@ -228,7 +270,7 @@
           const row = pending.shift()
           try {
             const detail = enrich(await KinoProvider.detail(row, {signal}))
-            if (!detail.isSeries) rows.set(row.url,detail)
+            if (!detail.isSeries && !KinoMetadata.disagree(row,detail)) rows.set(row.url,detail)
             else rows.delete(row.url)
           } catch { rows.delete(row.url) }
         }

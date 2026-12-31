@@ -35,7 +35,8 @@
 
   function enrich(value) {
     const item = value.year ? value : {...value, year:Number(String(value.title || '').match(/(?:\s|[([])((?:18|19|20)\d{2})[)\]]?\s*$/)?.[1]) || undefined}
-    const row = window.KinoMetadata?.disagree(item) ? {...item,identityConflict:true} : item
+    const row = window.KinoMetadata?.disagree(item) || window.KinoProvider?.disputed?.(item.url)
+      ? {...item,identityConflict:true} : item
     return logic?.enrich(row) || row
   }
 
@@ -58,9 +59,9 @@
     return {...ref, season:title.isSeries ? episode.season : 0, episode:title.isSeries ? episode.episode : 0}
   }
 
-  async function available(limit = 450) {
+  async function available(limit = 450, options) {
     await ready
-    const found = await (KinoProvider.inventory?.(limit) || KinoProvider.home())
+    const found = await (KinoProvider.inventory?.(limit,options) || KinoProvider.home(options))
     return (found || []).filter(basic).slice(0, limit).map(enrich).filter(row => !row.identityConflict)
   }
 
@@ -112,11 +113,16 @@
 
   async function verify(candidate, remote, signal) {
     await ready
-    if (signal.aborted || !basic(candidate) || enrich(candidate).identityConflict) return null
+    if (signal.aborted || !basic(candidate)) return null
+    // Let a fresh authoritative pair clear a previous catalog dispute.
+    // A user-supplied conflict on its own is still rejected.
+    const recheck = KinoProvider.disputed?.(candidate.url)
+    if (!recheck && enrich(candidate).identityConflict) return null
     const wanted = {season:remote.season || 1,episode:remote.episode || 1}
     // A previous lobby visit may have cached a now unavailable source.
     const item = enrich(await KinoProvider.playableDetail(candidate, wanted, signal, {refresh:true}))
-    if (signal.aborted || KinoMetadata.disagree(candidate,item) || Boolean(item.isSeries) !== Boolean(remote.season)) return null
+    if (signal.aborted || item.identityConflict || Boolean(item.isSeries) !== Boolean(remote.season) ||
+        (!recheck || !candidate.identityConflict) && KinoMetadata.disagree(candidate,item)) return null
     const episode = item.episodes?.find(row => row.season === wanted.season && row.episode === wanted.episode)
     const ref = await identity(item)
     if (!episode || !agrees(ref, remote) || await contradictoryAlias(remote,ref) || signal.aborted) return null
@@ -246,20 +252,25 @@
   async function search(query, signal) {
     const active = await ready
     if (!active?.model || !logic?.search) throw Error('Das lokale Modell fehlt.')
-    const availableRows = (await available(4500)).filter(item => !item.isSeries)
-    if (signal.aborted) return []
     const intent = KinoCore.intent(query)
     const languageRequested = Boolean(intent.lang || intent.excludedLang)
     const runtimeRequested = Boolean(intent.min || intent.max)
+    // Refresh the catalog once per search, then check selected details only.
+    const availableRows = (await available(4500,{refresh:languageRequested})).filter(item => !item.isSeries)
+    if (signal.aborted) return []
     const rows = new Map(availableRows.map(item=>[item.url,item]))
     if (languageRequested || runtimeRequested) {
-      const candidates = availableRows.filter(item =>
-        languageRequested && !item.language || runtimeRequested && !item.runtime)
+      // Reconfirm the strongest candidates against their actual detail page,
+      // including entries that already advertise a language on the card.
+      const candidates = availableRows.filter(item => languageRequested || runtimeRequested && !item.runtime)
+      if (languageRequested) rows.clear()
       // Rank plausible matches before spending time loading missing details.
       // The unmodified query is applied again only after facts are available.
       const possible = intent.q.replace(/\b(?:(?:auf|kein(?:e|en|er|es)?|ohne|nicht(?: auf)?) )?(deutsch|englisch|franzosisch|spanisch|italienisch|german|english|french|spanish|italian)\b/g,'')
         .replace(/\b\d+(?:\.\d+)?\s*(?:(?:stunden?|std|h)(?:\s*(?:und\s+)?\d{1,2}\s*(?:minuten?|min|m)?)?|minuten?|min|m)\b/g,'')
-      const pending = logic.search(possible,candidates).slice(0,12).map(match=>match.item)
+      const preferred = languageRequested ? logic.search(query,candidates) : []
+      const ranked = [...preferred, ...logic.search(possible,candidates)]
+      const pending = [...new Map(ranked.map(match=>[match.item.url,match.item])).values()].slice(0,12)
       const resolving = new Set(pending.map(item=>item.url))
       for (const item of candidates) {
         if (pending.length >= 12) break
@@ -269,7 +280,7 @@
         while (pending.length && !signal.aborted) {
           const row = pending.shift()
           try {
-            const detail = enrich(await KinoProvider.detail(row, {signal}))
+            const detail = enrich(await KinoProvider.detail(row, {signal,refresh:languageRequested,fromInventory:true}))
             if (!detail.isSeries && !KinoMetadata.disagree(row,detail)) rows.set(row.url,detail)
             else rows.delete(row.url)
           } catch { rows.delete(row.url) }

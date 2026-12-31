@@ -1084,7 +1084,7 @@
     }
     updateStats()
     playbackOptions.append(analytics)
-    root.append(playbackOptions, el('p', 'caption', 'KinoTix 0.4.1 · Samsung TV'))
+    root.append(playbackOptions, el('p', 'caption', 'KinoTix 0.4.2 · Samsung TV'))
     root.append(el('p', 'caption', 'Zeitmarken von IntroDB · ODbL. Serieninformationen von TVmaze · CC BY-SA.'))
     focusKey(route.focus, row.querySelector('button'))
   }

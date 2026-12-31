@@ -119,7 +119,8 @@ async function setup(browser, options={}) {
   await page.exposeFunction('catalogRequest',async address => {
     const url = new URL(address)
     if (url.hostname !== 'catalog.example.org') return {url:address,body:'{}', status:404}
-    const body = pageHTML(url,films)
+    const body = options.catalogPage ? await options.catalogPage(url,
+      (path=url.pathname)=>pageHTML(new URL(path,url),films)) : pageHTML(url,films)
     return {url:address,body,status:body?200:404}
   })
   if (actor) {
@@ -138,7 +139,7 @@ async function setup(browser, options={}) {
     }
     const id = 'kinotix.samsung.settings.v1'
     if (!localStorage.getItem(id)) localStorage.setItem(id, JSON.stringify({startup:false,autoSkip:false,...settings}))
-  }, {catalog:source(), actor, settings:options.settings||{}})
+  }, {catalog:{...source(),...options.catalog}, actor, settings:options.settings||{}})
   if (before) await page.addInitScript(before)
   await page.route('**/*', async route => {
     const url = new URL(route.request().url())

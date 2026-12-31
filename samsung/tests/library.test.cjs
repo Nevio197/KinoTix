@@ -1,6 +1,8 @@
 'use strict'
 const {test,before,after}=require('node:test')
 const assert=require('node:assert/strict')
+const {readFileSync}=require('node:fs')
+const {join}=require('node:path')
 const {launch,setup,fixture,movie,randomUUID}=require('./harness.cjs')
 const films=require('../widget/film-data.json')
 const item=({title,imdb,genres,year,runtime})=>({name:title,imdb,genres,year,runtime,language:'de'})
@@ -53,7 +55,7 @@ test('Semantic German natural-language search respects unknown duration and lang
   await tap('semantic-example')
   await page.locator('[data-focus^="semantic:"]').first().waitFor()
   assert.equal(await key('search-input').inputValue(),query)
-  assert.deepEqual(await page.locator('.search-results .title-text').allTextContents(),[base.name])
+  assert.deepEqual(await page.locator('.search-results .title-text').allTextContents(),[base.name+' ('+base.year+')'])
   assert.match(await page.locator('.search-results .caption').innerText(),/Interstellar.*Deutsch.*112 Min/)
   await inView(page)
   await view('semantic')
@@ -212,9 +214,12 @@ test('Wrapped counts played intervals, excludes paused and sought time, then hon
 
 test('An in-place widget upgrade from the previous package preserves progress, profiles and bookmarks',
   {skip:!process.env.KT_PRIOR_WIDGET_DIR},async()=>{
+    const config=readFileSync(join(process.env.KT_PRIOR_WIDGET_DIR,'config.xml'),'utf8')
+    const prior=/<widget\b[^>]*\bversion="(\d+\.\d+\.\d+)"/.exec(config)?.[1]
+    assert.ok(prior && prior!==require('./package.json').version)
     const {tap,card,page,key,close,upgrade}=await setup(browser,{prior:process.env.KT_PRIOR_WIDGET_DIR})
     await tap('nav-settings')
-    await page.getByText(/^KinoTix 0\.(?:3|4)\.0 · Samsung TV$/).waitFor()
+    await page.getByText('KinoTix '+prior+' · Samsung TV',{exact:true}).waitFor()
     await tap('nav-home')
     await card(0).click()
     await tap('bookmark')
@@ -239,7 +244,7 @@ test('An in-place widget upgrade from the previous package preserves progress, p
     await upgrade()
     await key('edit-home').waitFor()
     await tap('nav-settings')
-    await page.getByText('KinoTix 0.4.1 · Samsung TV').waitFor()
+    await page.getByText('KinoTix '+require('./package.json').version+' · Samsung TV',{exact:true}).waitFor()
     const after=await rows(page)
     assert.deepEqual(after.bookmarks,before.bookmarks)
     assert.deepEqual(after.profileData,before.profileData)

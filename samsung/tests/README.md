@@ -2,6 +2,8 @@
 
 ## Widget und Fernbedienung
 
+`catalog-proof.test.cjs` prüft mit synthetischen Filmkarten und einem XML-Suchindex die Auswahl über verschiedene Wege, dieselbe URL nach Neuladen und die Wiedervorlage nach einer Korrektur. Es testet außerdem verspätete Antworten, eine widersprüchliche Überschrift und Tonspuren mit ausdrücklichem Ausschluss. Der Browser öffnet dabei keine realen Kataloge.
+
 Die Tests brauchen Node.js mit `node:test`, npm, Playwright und FFmpeg mit libvpx und libx264. Sie erzeugen kurze, neutrale Testbilder als WebM und MP4. Alle Befehle beginnen im Repository-Stamm. Die Umgebung kann über `CHROME_BIN` einen vorhandenen Chromium-Browser verwenden.
 
 ```sh
@@ -32,7 +34,7 @@ Die folgenden Tests prüfen die Pfadbereinigung und die Ablehnung unbekannter Pf
 python3 samsung/tests/test_transport_paths.py
 ```
 
-Für eine Prüfung der gepackten Version die eigenen vertrauenswürdigen WGT-Dateien jeweils in einen leeren Ordner entpacken. `WIDGET_DIR` und `KT_PRIOR_WIDGET_DIR` benötigen absolute Pfade. Der zusätzliche Upgradetest lädt zunächst die bisherige App, richtet zwei Profile mit Merklisten und einem Wiedergabestand ein und ersetzt anschließend nur die Widget-Dateien im selben Browserspeicher. Die Prüfung lässt sich mit den Ausgangsversionen 0.3.0 und 0.4.0 wiederholen.
+Für eine Prüfung der gepackten Version die eigenen vertrauenswürdigen WGT-Dateien jeweils in einen leeren Ordner entpacken. `WIDGET_DIR` und `KT_PRIOR_WIDGET_DIR` benötigen absolute Pfade. Der zusätzliche Upgradetest lädt zunächst die bisherige App, richtet zwei Profile mit Merklisten und einem Wiedergabestand ein und ersetzt anschließend nur die Widget-Dateien im selben Browserspeicher. Die Prüfung lässt sich mit den Ausgangsversionen 0.3.0, 0.4.0 und 0.4.1 wiederholen.
 
 ```sh
 export WIDGET_DIR="$PWD/dist/samsung/qa/widget"
@@ -63,7 +65,7 @@ Der Vergleich benötigt Python mit `lxml` und `cryptography` ab 42. Nur eigene v
 python3 samsung/tests/verify-widget.py \
   '/privat/Bisheriges-Paket.wgt' \
   '/privat/Neues-signiertes-Paket.wgt' \
-  dist/samsung/KinoTix-0.4.1-Samsung-unsigned.wgt
+  dist/samsung/KinoTix-0.4.2-Samsung-unsigned.wgt
 ```
 
 Mit `node samsung/tests/build-preview.cjs` lässt sich die gebündelte MP4Box.js-Datei samt Lizenz aus den festgelegten npm-Versionen neu erzeugen. Das ändert die Widget-Quelldateien. Danach das Paket neu bauen und alle Prüfungen wiederholen.

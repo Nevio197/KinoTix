@@ -56,6 +56,19 @@
   const categoryLinks = new Map()
   const searchNames = new WeakMap()
   const titleCache = new Map()
+  // Only catalog pages and the detail response are evidence. Sitemap labels,
+  // search aliases and a user's old bookmark must never replace a catalog row.
+  const catalogPages = new WeakMap()
+  const requests = new Map()
+  const disputes = new Map()
+  const checked = new Set()
+  const disputeKey = 'kinotix.samsung.catalog-disputes.v1'
+  const savedDisputes = new Map()
+  try {
+    for (const [digest,kind] of JSON.parse(localStorage.getItem(disputeKey) || '[]')) {
+      if (/^[a-f0-9]{64}$/.test(digest) && ['card','detail'].includes(kind)) savedDisputes.set(digest,kind)
+    }
+  } catch { /* Storage may be disabled on this device. */ }
   const episodeSources = new WeakMap()
   const markerIdentities = new Map()
   const markerResponses = new Map()
@@ -88,6 +101,9 @@
     catalogs = next
     epoch++
     titleCache.clear()
+    requests.clear()
+    disputes.clear()
+    checked.clear()
     return true
   }
 
@@ -190,9 +206,9 @@
   function cachedListing(load) {
     // A changed catalog gets a new source object, even when it reuses its old ID.
     const cache = new WeakMap()
-    return (source, urgent = false) => {
+    return (source, urgent = false, reload = false) => {
       const cached = cache.get(source)
-      if (cached && cached.until > Date.now()) return cached.promise
+      if (cached && cached.until > Date.now() && (!reload || cached.until === Infinity)) return cached.promise
       const entry = {until: Infinity}
       entry.promise = load(source, urgent === true).then(items => {
         entry.until = Date.now() + 120000
@@ -206,7 +222,7 @@
     }
   }
 
-  function listingItems(page, base, source) {
+  function listingItems(page, base, source, section = 'home') {
     if (source.listing.root && !pick(page, source.listing.root)) return null
     const results = new Map()
     for (const node of find(page, source.listing.items).slice(0, 200)) {
@@ -219,6 +235,16 @@
         if (window.KinoMetadata?.disagree(results.get(item.url),item)) item.identityConflict = true
         results.set(item.url,item)
       }
+    }
+    if (catalogs.get(source.id) === source) {
+      const pages = catalogPages.get(source) || new Map()
+      // Replace the previous evidence from this page, including removals.
+      // Keep other categories separate so a second page cannot hide a conflict.
+      if (section !== 'home' && !pages.has(section) && pages.size >= 49) {
+        pages.delete([...pages.keys()].find(key => key !== 'home'))
+      }
+      pages.set(section,results)
+      catalogPages.set(source,pages)
     }
     return [...results.values()]
   }
@@ -277,8 +303,8 @@
     return {items: listingItems(page, response.url, source), categories: categoryEntries(page, response.url, source)}
   }
 
-  async function homeOne(source, urgent) {
-    const {items} = await sourceHome(source, urgent === true)
+  async function homeOne(source, urgent, reload = false) {
+    const {items} = await sourceHome(source, urgent === true, reload === true)
     if (!items) throw Error('Die Quelle liefert nicht die erwartete Katalogstruktur.')
     return items
   }
@@ -336,7 +362,7 @@
       const pending = readPage(url, catalogHosts(item.source)).then(response => {
         if (catalogs.get(item.source.id) !== item.source) throw Error('Der Katalog hat sich geändert. Öffne die Kategorien erneut.')
         const page = safeTree(response.body)
-        const items = listingItems(page, response.url, item.source)
+        const items = listingItems(page, response.url, item.source, key)
         if (!items) throw Error('Die Quelle liefert nicht die erwartete Katalogstruktur.')
         const next = nextCategoryPage(page, response.url, item.source, ordinal)
         const nextKey = id + '\n' + next
@@ -354,9 +380,9 @@
     return cached.promise
   }
 
-  async function home() {
+  async function home({refresh=false} = {}) {
     const ticket = epoch
-    const responses = await Promise.allSettled([...catalogs.values()].map(homeOne))
+    const responses = await Promise.allSettled([...catalogs.values()].map(source=>homeOne(source,false,refresh)))
     if (ticket !== epoch) throw Error('Der Katalog hat sich geändert. Öffne die Mediathek erneut.')
     const result = new Map([...media.values()].map(item => [item.url, item]))
     for (const response of responses) {
@@ -365,7 +391,9 @@
     if (!result.size && responses.length && responses.every(item => item.status === 'rejected')) {
       throw Error('Die Kataloge sind gerade nicht erreichbar.')
     }
-    return [...result.values()]
+    const items = [...result.values()]
+    await restoreDisputes(items)
+    return items
   }
 
   async function loadIndex(source, urgent) {
@@ -439,8 +467,10 @@
     if (!matches.size && responses.length && responses.every(row => row.status === 'rejected')) {
       throw Error('Die Katalogsuche ist gerade nicht erreichbar.')
     }
-    return [...matches.values()].sort((a, b) => a.rank - b.rank || a.item.title.length - b.item.title.length ||
+    const items = [...matches.values()].sort((a, b) => a.rank - b.rank || a.item.title.length - b.item.title.length ||
       a.item.title.localeCompare(b.item.title, 'de')).slice(0, 80).map(entry => entry.item)
+    await restoreDisputes(items)
+    return items
   }
 
   function matchPattern(pattern, texts, groups) {
@@ -620,22 +650,93 @@
     if (row.sources.length < 6 && !row.sources.includes(url.href)) row.sources.push(url.href)
   }
 
+  const disputed = id => disputes.has(id)
+
+  function claims(source,id) {
+    const rows = []
+    for (const page of catalogPages.get(source)?.values() || []) {
+      if (page.has(id)) rows.push(page.get(id))
+    }
+    return rows
+  }
+
+  const fingerprint = (source,id) => F.sha256(source.origin + '\n' + id)
+  async function restoreDisputes(items) {
+    if (!savedDisputes.size || disputes.size === savedDisputes.size) return
+    // Hash only while an unresolved conflict from an earlier session remains.
+    // No address, title, source name, identity or access token is persisted.
+    for (let at=0; at<items.length && disputes.size < savedDisputes.size; at+=32) {
+      await Promise.all(items.slice(at,at+32).map(async item => {
+        const id = item.url
+        if (checked.has(id) || disputed(id)) return
+        const source = catalogs.get(F.decodeTitle(id)?.id)
+        if (!source) return
+        const digest = await fingerprint(source,id)
+        if (catalogs.get(source.id) !== source) return
+        if (checked.size < 6400) checked.add(id)
+        const kind = savedDisputes.get(digest)
+        if (kind) disputes.set(id,kind)
+      }))
+    }
+  }
+
+  function consistent(row,detail) {
+    const core = window.KinoTVGuide?.core?.()
+    const left = identity(core?.enrich(row) || row), right = identity(core?.enrich(detail) || detail)
+    if (!left || !right || left.isSeries !== right.isSeries) return false
+    return left.imdb && right.imdb ? left.imdb === right.imdb : left.name === right.name
+  }
+
+  function recordProof(source,entry,digest,homeChecked) {
+    const id = entry.url
+    const cards = claims(source,id)
+    const previous = disputes.get(id)
+    const core = window.KinoTVGuide?.core?.()
+    const conflict = window.KinoMetadata?.disagree(entry,...cards) || core?.enrich(entry).identityConflict
+    let kind = previous
+    if (conflict) kind = cards.length || previous === 'card' ? 'card' : 'detail'
+    else if (previous === 'detail' || homeChecked && cards.length && cards.every(row=>consistent(row,entry))) kind = null
+    if (kind === previous || !kind && !previous) return
+    if (kind) {
+      disputes.set(id,kind)
+      savedDisputes.set(digest,kind)
+    } else {
+      disputes.delete(id)
+      savedDisputes.delete(digest)
+    }
+    try {
+      if (savedDisputes.size) localStorage.setItem(disputeKey,JSON.stringify([...savedDisputes]))
+      else localStorage.removeItem(disputeKey)
+    } catch { /* Continue enforcing this session's conflicts in memory. */ }
+  }
+
   function forSelection(item, entry) {
     // Keep details independent from profile hints and reject contradictory
     // evidence even when the URL is cached from a previous selection.
-    const disputed = window.KinoMetadata?.disagree(item,entry) || window.KinoTVGuide?.enrich(item).identityConflict
-    const matches = !disputed && (item.imdb && entry.imdb ? item.imdb === entry.imdb :
-      identity(item)?.name === identity(entry)?.name)
-    const extra = matches && window.KinoMetadata ? KinoMetadata.properties(item) : {}
+    const source = catalogs.get(F.decodeTitle(entry.url)?.id)
+    const cards = claims(source,entry.url)
+    const card = cards[0]
+    // A previous conflict marker on an old bookmark is not new evidence once
+    // both the real listing and the detail page have been corrected.
+    const selected = item.identityConflict && !disputed(entry.url) && card && consistent(card,entry)
+      ? card : item
+    const conflict = disputed(entry.url) || window.KinoMetadata?.disagree(selected,entry,...cards) ||
+      window.KinoTVGuide?.core?.()?.enrich(selected).identityConflict
+    const matches = !conflict && consistent(card || selected,entry)
+    const extra = matches && window.KinoMetadata ? KinoMetadata.properties(card || selected) : {}
+    if (!card && !entry.languages) {
+      delete extra.language
+      delete extra.languages
+    }
     const result = {...extra,...entry, isSeries:entry.isSeries || item.isSeries === true,
       poster:entry.poster || F.safeAddress(item.poster)?.href || ''}
     if (!result.imdb && extra.imdb) result.imdb=extra.imdb
     if (!result.year && extra.year) result.year=extra.year
-    if (disputed) result.identityConflict = true
+    if (conflict) result.identityConflict = true
     return result
   }
 
-  async function detail(item, {background = false, signal, refresh = false} = {}) {
+  async function detail(item, {background = false, signal, refresh = false, fromInventory = false} = {}) {
     const id = item?.url
     if (F.isMediaID(id)) {
       const entry = media.get(id)
@@ -646,9 +747,17 @@
     }
     if (window.KinoTVGuide) await KinoTVGuide.ready
     const {source, url: requested} = titleSource(id)
-    const cached = titleCache.get(id)
-    if (!refresh && cached && cached.until > Date.now()) return forSelection(item,cached.item)
     const ticket = epoch
+    const digest = await fingerprint(source,id)
+    if (ticket !== epoch || signal?.aborted) throw Error('Öffne den Titel erneut.')
+    if (savedDisputes.has(digest)) disputes.set(id,savedDisputes.get(digest))
+    const recheck = disputed(id) && !background
+    const listing = await sourceHome(source,!background,recheck || refresh && !fromInventory).catch(() => null)
+    if (ticket !== epoch || signal?.aborted) throw Error('Öffne den Titel erneut.')
+    const cached = titleCache.get(id)
+    if (!refresh && !recheck && cached && cached.until > Date.now()) return forSelection(item,cached.item)
+    const current = {}
+    boundedCache(requests,id,current,500)
     // Keep the original ID for progress, but resolve relative links against the final URL.
     const {body, url} = await readPage(requested.href, catalogHosts(source), textLimit,
       background ? {} : {priority: 'playback', signal})
@@ -712,7 +821,15 @@
     }
     if (ticket !== epoch || catalogs.get(source.id) !== source) throw Error('Der Katalog hat sich geändert. Öffne den Titel erneut.')
     if (window.KinoMetadata) Object.assign(result, KinoMetadata.detail(page, result, url, resourceHosts(source), pick(page, rules.title)))
-    boundedCache(titleCache, id, {until: Date.now() + 600000, item: result}, 120)
+    // A late background response must not overwrite a newer explicit refresh.
+    if (signal?.aborted) throw Error('Öffne den Titel erneut.')
+    if (requests.get(id) !== current) {
+      const recent = titleCache.get(id)
+      const active = recent?.request === requests.get(id) && recent?.item
+      return forSelection(item,active || {...result,identityConflict:true})
+    }
+    recordProof(source,result,digest,!!listing?.items)
+    boundedCache(titleCache, id, {until: Date.now() + 600000, item:result, request:current}, 120)
     return forSelection(item,result)
   }
 
@@ -1072,10 +1189,10 @@
 
   // Names from a sitemap are discovery hints. A preview or a room still needs
   // verified details before it can use these entries.
-  async function inventory(limit = 4000) {
+  async function inventory(limit = 4000, {refresh=false} = {}) {
     const ticket = epoch
     const records = await Promise.allSettled([...catalogs.values()].flatMap(source =>
-      source.index ? [homeOne(source), readIndex(source)] : [homeOne(source)]))
+      source.index ? [homeOne(source,false,refresh), readIndex(source)] : [homeOne(source,false,refresh)]))
     if (ticket !== epoch) return []
     const items = new Map([...media.values()].map(title => [title.url, title]))
     for (const row of records) {
@@ -1085,11 +1202,13 @@
         if (!items.has(item.url)) items.set(item.url, item)
       }
     }
-    return [...items.values()].map(item => {
+    const entries = [...items.values()]
+    await restoreDisputes(entries)
+    return entries.map(item => {
       const cached = titleCache.get(item.url)
       return cached && cached.until > Date.now() ? forSelection(item,cached.item) : item
     })
   }
 
-  window.KinoProvider = {setCatalogs, setMedia, home, search, inventory, categories, categoryPage, detail, playableDetail, alternate, sources, markers, diagnostics}
+  window.KinoProvider = {setCatalogs, setMedia, home, search, inventory, categories, categoryPage, detail, playableDetail, alternate, sources, markers, diagnostics, disputed}
 })()

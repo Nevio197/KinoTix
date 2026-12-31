@@ -176,11 +176,11 @@ test('German audio, compact and compound durations and strict lower bounds filte
   await env.tap('nav-search')
   const ask=q=>search(env,'Wie Interstellar, mit deutscher Tonspur und '+q)
   for(const limit of ['höchstens 1h30min','maximal 1 Stunde 30 Minuten']){
-    assert.deepEqual(await ask(limit),['Reise 1','Reise 2'])
+    assert.deepEqual(await ask(limit),['Reise 1 (2024)','Reise 2 (2024)'])
   }
-  assert.deepEqual(await ask('mehr als 90 Minuten'),['Reise 3'])
-  assert.deepEqual(await ask('länger als 90 Minuten'),['Reise 3'])
-  assert.deepEqual(await ask('unter 90 Minuten'),['Reise 1'])
+  assert.deepEqual(await ask('mehr als 90 Minuten'),['Reise 3 (2024)'])
+  assert.deepEqual(await ask('länger als 90 Minuten'),['Reise 3 (2024)'])
+  assert.deepEqual(await ask('unter 90 Minuten'),['Reise 1 (2024)'])
 })
 
 test('Excluded languages trigger a detail lookup and require a verified alternative audio track',async t=>{

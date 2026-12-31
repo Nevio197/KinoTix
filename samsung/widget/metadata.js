@@ -35,6 +35,29 @@
     return total < 86400 ? total : 0
   }
 
+  function spokenTracks(raw) {
+    if (raw == null || raw === '') return {}
+    // An explicit but unrecognised or negative statement must override a
+    // positive card. Absence of the field alone may inherit catalog audio.
+    const included = new Set(), excluded = new Set()
+    for (const track of labels(raw)) {
+      const negative = track.match(/^(?:kein(?:e|en|er|es)?|ohne|nicht(?: auf)?|no|not(?: in)?)\s+(.+)$/i)
+      const code = language(negative ? negative[1] : track)
+      if (code) (negative ? excluded : included).add(code)
+    }
+    const languages = [...included].filter(code => !excluded.has(code))
+    return {languages,language:languages.includes('de') ? 'de' : languages[0] || ''}
+  }
+
+  function combineDetails(...sources) {
+    const result = Object.assign({}, ...sources)
+    const tracks = sources.map(item => item.languages).filter(Array.isArray)
+    // Two explicit statements on the detail page must corroborate each other.
+    if (tracks.length > 1) Object.assign(result,spokenTracks(tracks[0].filter(code =>
+      tracks.every(values => values.includes(code)))))
+    return result
+  }
+
   function properties(raw) {
     if (raw.identityConflict) return {identityConflict:true}
     const result = {}
@@ -44,11 +67,7 @@
     if (Number.isFinite(runtime) && runtime > 0 && runtime < 1440) result.runtime = Math.ceil(runtime)
     const genres = labels(raw.genres)
     if (genres.length) result.genres = [...new Set(genres)]
-    const languages = labels(raw.languages || raw.audioLanguages || raw.language).map(language).filter(Boolean)
-    if (languages.length) {
-      result.languages = [...new Set(languages)]
-      result.language = result.languages.includes('de') ? 'de' : result.languages[0]
-    }
+    Object.assign(result,spokenTracks(raw.languages ?? raw.audioLanguages ?? raw.language))
     const edition = labels(raw.edition)[0]
     if (edition) result.edition = edition
     return result
@@ -137,7 +156,7 @@
   function detail(page, title, base, hosts, heading) {
     const body = listing(page.body)
     const headline = listing(heading)
-    const fields = {...body,...headline}
+    const fields = combineDetails(body,headline)
     const records = schemaItems(page).filter(item => relevant(item, {...title,...fields}))
     if (records.length > 10 || records.some(record => list(record.sameAs).length > 20)) return {identityConflict:true}
     const claims = records.flatMap(record => [
@@ -149,9 +168,9 @@
     const info = records[0]
     // inLanguage can refer to the original film or a page translation. Only
     // an explicit audio track is evidence for a hard playback-language filter.
-    const result = {...properties({imdb:externalIDs(info)[0], year:info.datePublished, genres:info.genre,
+    const result = combineDetails(properties({imdb:externalIDs(info)[0], year:info.datePublished, genres:info.genre,
       runtime:seconds(info.duration || info.timeRequired) / 60, languages:info.audioLanguage,
-      edition:info.version}),...fields}
+      edition:info.version}),fields)
     const trailers = []
     for (const entry of list(info.trailer).slice(0, 8)) {
       if (!isType(entry, 'VideoObject')) continue

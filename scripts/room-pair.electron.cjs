@@ -1,7 +1,7 @@
 // Opt-in live interoperability test. Run in two separate networks, each with a
 // short-lived account and its own copy of a numbered H.264 video (MP4 and HLS). No refresh tokens
 // or privileged keys. Only timing and playback measurements leave the runner.
-// With no QA session, the workflow covers the direct 0.4.11 to 0.5.3
+// With no QA session, the workflow covers the public 0.5.3 to 0.5.4
 // upgrade, data retention and player checks without opening a room.
 const {app,webContents}=require('electron')
 const {setTimeout:pause}=require('node:timers/promises')
@@ -229,11 +229,36 @@ async function test(){
     await ui("document.querySelector('.match-watch').click()")
     await until(()=>ui("party.report.textContent.includes('Keine passende Quelle') && !party.checkingChoice"),'missing source rejected before Together')
     assert(await ui("party.s.mode==='match' && party.s.matches.length===1"))
-    fs.renameSync(drive+'.gone',drive)
+    // The movie was replaced with a file of exactly the same duration that
+    // contains no picture. The existence check alone cannot catch this.
+    fs.copyFileSync(path.join(__dirname,'clock-audio.mp4'),drive,fs.constants.COPYFILE_EXCL)
     await ui("document.querySelector('.match-watch').click()")
   }
   await room("party.s.mode==='watch'",'selected film opened for both')
+  await room("!party.s.started && party.s.members.some(m=>!m.host && !m.ready && m.reason==='missing')",
+    'member without a picture is not ready')
+  if(host) {
+    assert(await ui("document.querySelector('.room-start').disabled"))
+    console.log('PASS audio-only file blocked group start')
+  } else {
+    await until(()=>ui("!!document.querySelector('.room-retry')"),'retry available')
+    assert(await video("video.duration>=659.99 && video.duration<660.1 && video.readyState>=2 && !video.videoWidth && !video.videoHeight"))
+    assert.equal(writes,0)
+    await pause(3250)
+    // Simulate a repaired drive without closing the in-app player. Some
+    // platforms need the decoder's OS file handle released first.
+    try {fs.renameSync(drive,drive+'.audio')} catch(error) {
+      if(!['EBUSY','EACCES','EPERM'].includes(error.code)) throw error
+      await video("video.removeAttribute('src');video.load();true")
+      await pause(500)
+      fs.renameSync(drive,drive+'.audio')
+    }
+    fs.renameSync(drive+'.gone',drive)
+    await ui("document.querySelector('.room-retry').click()")
+  }
   await room('party.s.members.filter(m=>m.online && m.ready).length===2','both sources ready',host?1200000:35000)
+  assert.equal(writes,0)
+  assert(await video('video.videoWidth===640 && video.videoHeight===360'))
   const ticker=record()
   if(host) await ui("document.querySelector('.room-start').click()")
   await room('party.s.started && party.s.playing','started')
@@ -246,6 +271,9 @@ async function test(){
     const started=Date.now()
     await room("party.s.members.some(m=>m.me && m.buffering) && !party.s.playing",'host reported missing segment')
     await until(()=>video('video.paused'),'host paused for missing segment')
+    const gap=Math.abs(await ui("party.s.position")-await video("video.currentTime"))
+    console.log("PASS pause difference in milliseconds",Math.round(gap*1000))
+    assert(gap<.15)
     await until(()=>view() && view()!==before,'replacement player',30000)
     await until(()=>video('video.readyState>=2 && source.value==="1" && video.currentTime>7.2'),'loaded alternate source')
     console.log("PASS fallback in milliseconds",Date.now()-started)

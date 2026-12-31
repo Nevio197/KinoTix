@@ -2,6 +2,8 @@
 
 Die Tabelle enthält die Veröffentlichungen der fünf Kanäle. Für jeden Eintrag wurden die tatsächlich von GitHub geladenen Bytes mit der dort angegebenen Größe und SHA-256-Prüfsumme verglichen. Windows und Mac prüfen zusätzlich signierte Update-Manifeste mit den bisherigen öffentlichen Schlüsseln. Die Systemsignatur eines Installers und die Signatur eines Update-Manifests sind getrennte Prüfungen.
 
+In einer zweiten Prüfung ohne GitHub-Anmeldung beantworteten alle elf hier verlinkten Downloadadressen die Bereichsanfrage mit HTTP 206. Die Gesamtgröße und jeweils die ersten 4.096 Bytes stimmten mit den vollständigen Downloads überein. Bei kürzeren Dateien wurden alle Bytes verglichen.
+
 [Funktionsmatrix und Grenzen](../AUFTRAG-STATUS.md) · [Anleitung](../ANLEITUNG-0.5.md) · [Together-Messungen](README.md)
 
 ## Windows x64

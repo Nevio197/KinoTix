@@ -183,3 +183,28 @@ node scripts/compare-rooms.cjs docs/qa/mac-9.json docs/qa/windows-9.json
 node scripts/compare-rooms.cjs docs/qa/mac-9.json docs/qa/windows-9.json --pictures
 node scripts/compare-rooms.cjs docs/qa/mac-9.json docs/qa/windows-9.json --pictures --wide
 ```
+
+## Zwei Kopien und Wiedereinstieg mit 0.5.5
+
+Im [elften Durchlauf](https://github.com/Nevio197/KinoTix/actions/runs/53042083134) nutzten beide Player die öffentlichen Updates von 0.5.4 auf 0.5.5. Der [Ablauf](https://github.com/Nevio197/KinoTix/blob/6d0a302deea13e7cf5e9dc0cbbf5614c0ca2188a/scripts/room-pair.electron.cjs) verband zwei getrennte Konten über zwei Netze. Windows stellte den Vorschlag in Film-Match zurück, öffnete die Runde erneut und sah seine eigene Entscheidung. Ohne erreichbare Kopie war ein Ja gesperrt. Als nur der zweite Bibliothekseintrag wieder erreichbar war, erhielten beide ihren Treffer. Beim erneuten Entfernen blieb der Start über diesen Treffer gesperrt.
+
+Nach dem Öffnen durch den Mac verweigerte der Raum die Bereitschaft der Windows-Quelle, die trotz gleicher Laufzeit nur Ton enthielt. Mit der reparierten Datei, erneuter Prüfung und einem weiteren Beitritt ins Wartezimmer wurden beide bereit. Der gemeinsame Countdown startete. Auf dem Mac fehlte danach das fünfte HLS-Segment. Der Server hielt bei 7,896 Sekunden an. Der Windows-Player lief bis mindestens 9,229 Sekunden weiter und wiederholte damit rund 1,33 Sekunden. Vom Überschreiten der Testmarke bei 7,5 Sekunden bis zur geladenen Ersatzquelle am Mac vergingen 12,641 Sekunden. Die MP4 erschien erst an der gemeinsamen Position.
+
+Auf die Pause durch den Gast folgten Sprung auf Sekunde 25, Fortsetzen durch den Gast, Sperren der Steuerung und ein abgewiesener Gastbefehl. Während einer unterbrochenen Raumverbindung am Gast sprang der Gastgeber zurück auf Sekunde drei. Nach der Wiederverbindung liefen die Player noch gut zehn Minuten weiter. Anschließend übernahm der Windows-Gast den Raum. Alle 2.835 Bildnummern am Mac und 2.831 unter Windows waren lesbar. Die 1.883 zeitlich zugeordneten Paare enthalten auch Ausfall und Übergänge.
+
+| Vergleich nach dem Einpendeln | Messpaare | Median | 95. Perzentil | Maximum |
+|---|---:|---:|---:|---:|
+| Playerposition mit Zeitkorrektur | 1.728 | 15 ms | 109 ms | 456 ms |
+| Dekodierte Bilder mit Zeitkorrektur | 1.728 | 15 ms | 62 ms | 523 ms |
+| Dekodierte Bilder ohne Zeitkorrektur | 1.728 | 42 ms | 125 ms | 583 ms |
+| Laufendes Bild mit Zeitkorrektur | 1.633 | 15 ms | 67 ms | 523 ms |
+| Pausen | 95 | 42 ms | 42 ms | 42 ms |
+| Nach Wiederverbindung mit Zeitkorrektur | 1.431 | 13 ms | 37 ms | 53 ms |
+
+Über den absichtlichen Rücksprung während des Ausfalls hinweg betrug die größte ungefilterte Differenz 32,792 Sekunden. Auch unmittelbar beim Wiederverbinden waren es noch bis zu 30,208 Sekunden. Diese Übergänge zählen nicht als eingependelte Wiedergabe. Bei der üblichen zeitlichen Zuordnung mit bis zu 80 ms Abstand entstand eine Zuordnungslücke von 66,206 Sekunden. Mit bis zu 140 ms Abstand ergaben sich 2.662 stabile Bildpaare mit 523 ms Maximum. Davon entfielen 2.366 auf 608,512 Sekunden nach Wiederverbindung. Die größte Zuordnungslücke dieser Phase betrug dann 514 ms und der größte Bildabstand 59 ms.
+
+```sh
+node scripts/compare-rooms.cjs docs/qa/mac-11.json docs/qa/windows-11.json
+node scripts/compare-rooms.cjs docs/qa/mac-11.json docs/qa/windows-11.json --pictures
+node scripts/compare-rooms.cjs docs/qa/mac-11.json docs/qa/windows-11.json --pictures --wide
+```

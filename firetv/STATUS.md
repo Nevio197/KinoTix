@@ -1,5 +1,16 @@
 # KinoTix für Fire TV 0.2.3
 
+## Öffentliches Update auf 0.2.3 vom 31. Dezember 2026
+
+Die [GitHub-Vorabversion firetv-v0.2.3](https://github.com/Nevio197/KinoTix/releases/tag/firetv-v0.2.3) enthält die [signierte Android-APK für Fire TV](https://github.com/Nevio197/KinoTix/releases/download/firetv-v0.2.3/KinoTix-0.2.3-FireTV.apk). Der öffentliche GitHub-Abruf mit den Kopfzeilen der TV-App ergab zwölf geeignete Fire-TV-Pakete unter 29 Veröffentlichungen. 0.2.3 war die höchste geeignete Version. Dateiname, Downloadziel, Größe und SHA-256 stimmten. Der unabhängig heruntergeladene Inhalt entsprach bytegenau der lokalen APK. Die Signaturen v2 und v3 waren gültig.
+
+Zwei getrennte Android-TV-12-Emulatoren prüften nacheinander den eingebauten Updater. In beiden Fällen stand unter **Einstellungen → Software-Updates** ohne manuelle Updatesuche „Version 0.2.3 ist bereit zur Installation.“ Die Bedienung erfolgte per Steuerkreuz über **Update installieren**, die Android-Systemabfrage **Update** und anschließend **Open**.
+
+- **0.2.2 → 0.2.3** lief auf einer Kopie der bisherigen Testinstallation. Ihr Ausgangspaket hatte die unten dokumentierte Prüfsumme der veröffentlichten 0.2.2. Die bestehende Freigabe als Installationsquelle blieb unverändert. Die Bildschirmaufnahmen der Startseite und der Profilliste waren jeweils vor und nach dem Update bytegleich. Das Hauptprofil blieb aktiv, das Reiseprofil blieb vorhanden. Der gemerkte Testfilm „flower“ stand unter **Weiterschauen** weiter bei zwei der fünf Sekunden.
+- **0.1.7 → 0.2.3** lief direkt auf einer neu angelegten Testinstanz. Die Ausgangsdatei entsprach der veröffentlichten 0.1.7 mit Code 1007 und SHA-256 73356c1484aabd411ee0d53ad4fb5afba32e48ceccbb916ad7211fdf8b3d02b0. Im Hauptprofil wurde der Testfilm gemerkt und bei zwei der fünf Sekunden pausiert. Das anschließend erstellte Reiseprofil war während des Updates aktiv. Android verlangte die einmalige Freigabe von KinoTix als Installationsquelle. Nach dem Update blieb das Reiseprofil aktiv und zeigte keinen übernommenen Spielstand. Der Wechsel zurück zum Hauptprofil bestätigte dort die Merkliste und den Spielstand von zwei der fünf Sekunden. Anschließend wurde die Freigabe auf den Ausgangswert zurückgesetzt.
+
+Android meldete bei beiden Wegen Version 0.2.3, Code 2003, den Systeminstaller und die jeweils unveränderte Erstinstallationszeit. Beide installierten APKs hatten die unten angegebene SHA-256-Prüfsumme. Die aktualisierte App zeigte „Version 0.2.3 · KinoTix ist aktuell.“ Beide Emulatoren wurden beendet. Ein physischer Fire TV und dessen herstellerspezifischer Installationsdialog waren nicht Teil dieser Prüfung.
+
 ## Pufferpausen und Quellenwechsel vom 31. Dezember 2026
 
 Das neutrale Paket KinoTix-0.2.3-FireTV.apk hat die App-ID de.kinotix.firetv, Versionscode 2003 und 21.329.100 Byte. SHA-256 1a6bb42dcd79f9ba7753fdb4046ab26a6ac3d198a1ae58dc38d42ba534555d90. Die APK-Signaturen v2 und v3 verwenden dasselbe Zertifikat wie 0.1.7 und 0.2.0 bis 0.2.2. Programmcode, Startfilm und Ressourcen stimmen bytegenau mit der instrumentierten App überein. Das Prüfprogramm, die Testvideos und die Zugangsdaten sind vom Release getrennt.

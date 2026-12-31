@@ -93,7 +93,7 @@ final class KinoPreview: ObservableObject {
             let duration = item.duration.seconds
             guard generation == token, !Task.isCancelled, item.status == .readyToPlay,
                   (3...360).contains(duration), duration < Double((title.facts?.minutes ?? 1440) * 60),
-                  let tracks = try? await item.asset.loadTracks(withMediaType: .video), !tracks.isEmpty else {
+                  await item.kinoHasVideoTrack() else {
                 let code = (item.error as NSError?)?.code
                 fail(token, title: title, reason: "Playerstatus \(item.status.rawValue), Dauer \(duration), Code \(code ?? 0)")
                 return

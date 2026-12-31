@@ -411,7 +411,7 @@ final class KinoPlayerSession: ObservableObject {
         let waiting = isShared ? roomWaiting : player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         if waiting {
             if stalledAt == nil { stalledAt = at }
-            if let stalledAt, at - stalledAt > 1.4, !reportedStall {
+            if let stalledAt, !reportedStall, isShared ? roomProgress.shouldPauseRoom : at - stalledAt > 1.4 {
                 reportedStall = true
                 adaptive.interrupted(at: at)
             }
@@ -462,14 +462,20 @@ final class KinoPlayerSession: ObservableObject {
     }
 
     private func sendBuffer(_ buffering: Bool) {
-        guard isShared, let room = store?.room, room.fresh, !sendingBuffer, room.state?.media == playback.together,
-              sentBuffer != buffering || room.state?.me?.buffering != buffering else { return }
+        guard isShared, let room = store?.room, room.fresh, !sendingBuffer, let state = room.state,
+              state.media == playback.together, sentBuffer != buffering || state.me?.buffering != buffering else { return }
+        // Capture the exact player clock and room revision together, before waiting for a queued command.
+        let measured = player.currentTime().seconds
+        let position = max(0, min(duration, measured.isFinite ? measured : progressSeconds))
+        let request = KinoRoomRequest(op: .buffer, room: state.room, rev: buffering ? state.rev : nil,
+                                      position: position, buffering: buffering)
         sendingBuffer = true
         lastBufferAttempt = Date.now
         Task {
-            await room.control(.buffer, position: progressSeconds, buffering: buffering)
+            await room.send(request)
             sendingBuffer = false
             sentBuffer = room.state?.me?.buffering == true
+            if !buffering && !sentBuffer { lastBufferAttempt = .distantPast }
         }
     }
 
@@ -505,7 +511,8 @@ final class KinoPlayerSession: ObservableObject {
         let changed = lastRevision != state.rev
         let waiting = roomProgress.waiting(at: now, position: current,
                                            expected: state.playing && !hold && !didEnd, changed: changed,
-                                           playerWaiting: player.timeControlStatus == .waitingToPlayAtSpecifiedRate)
+                                           playerWaiting: player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
+                                           bufferEmpty: player.currentItem?.isPlaybackBufferEmpty == true)
         let buffering = sentBuffer || state.me?.buffering == true
         if (abs(delta) > 0.8 || (changed && !state.playing && abs(delta) > 0.12)) &&
             (changed || now - lastSeek > 1.4) && !waiting && !reportedStall && !buffering {

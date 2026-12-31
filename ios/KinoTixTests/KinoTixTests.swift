@@ -75,6 +75,23 @@ final class KinoTixTests: XCTestCase {
         XCTAssertNil(try KinoTrailerResolver.extract(content(clip) + content(clip), page: page))
     }
 
+    func testHLSTrailerCannotReuseAnEpisodeOrBypassIdentityAndHTTPSChecks() async throws {
+        var title = film("Vorspann", 2026)
+        let playlist = try XCTUnwrap(URL(string: "https://media.example.invalid/preview.m3u8"))
+        title.facts?.trailer = playlist
+        let trailer = try await KinoTrailerResolver.verifiedURL(for: title, excluding: [])
+        XCTAssertEqual(trailer, playlist)
+        let episode = try await KinoTrailerResolver.verifiedURL(for: title, excluding: [playlist])
+        XCTAssertNil(episode)
+        title.facts?.identityConflict = true
+        let conflict = try await KinoTrailerResolver.verifiedURL(for: title, excluding: [])
+        XCTAssertNil(conflict)
+        title.facts?.identityConflict = false
+        title.facts?.trailer = URL(string: "http://media.example.invalid/preview.m3u8")
+        let insecure = try await KinoTrailerResolver.verifiedURL(for: title, excluding: [])
+        XCTAssertNil(insecure)
+    }
+
     #if targetEnvironment(simulator)
     @MainActor
     func testLiveTrailerPreview() async throws {
@@ -724,6 +741,38 @@ extension KinoTixTests {
     }
 }
 
+extension KinoTixTests {
+    @MainActor
+    func testTogetherRejectsAudioOnlySource() async throws {
+        let url = URL.temporaryDirectory.appending(path: UUID().uuidString + ".wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        do {
+            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+            let file = try AVAudioFile(forWriting: url, settings: format.settings)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 132_300))
+            buffer.frameLength = buffer.frameCapacity
+            let samples = try XCTUnwrap(buffer.floatChannelData)
+            samples[0].update(repeating: 0, count: Int(buffer.frameLength))
+            try file.write(from: buffer)
+        }
+        let asset = AVURLAsset(url: url)
+        let playable = try await asset.load(.isPlayable)
+        let sound = try await asset.loadTracks(withMediaType: .audio)
+        XCTAssertTrue(playable)
+        XCTAssertEqual(sound.count, 1)
+        let title = film("Vorspann", 2026)
+        let episode = KinoEpisode(id: title.id, season: 1, number: 1, links: [url])
+        let media = try XCTUnwrap(KinoRoomMedia(title, episode))
+        do {
+            _ = try await KinoStagedPlayer.prepare(title: title, episode: episode, media: media,
+                                                   candidates: [KinoVariant(url: url)])
+            XCTFail("Eine reine Tonspur darf keine Bereitschaft für einen Film auslösen.")
+        } catch let error as KinoRoomFailure {
+            XCTAssertEqual(error.code, "missing")
+        }
+    }
+}
+
 #if targetEnvironment(simulator)
 extension KinoTixTests {
     /// Opt in by running ios/tests/verify-media.py with an isolated simulator.
@@ -810,6 +859,8 @@ private actor KinoBufferFixture {
     private var buffering = false
     private var revision = 1
     private(set) var changes: [Bool] = []
+    private(set) var pausePosition: Double?
+    private(set) var pauseRevisionMatches = false
 
     init(media: KinoRoomMedia) { self.media = media }
 
@@ -822,6 +873,10 @@ private actor KinoBufferFixture {
             at = now + 250
             revision += 1
         } else if op == "buffer", let value = request["buffering"] as? Bool {
+            if value {
+                pausePosition = request["position"] as? Double
+                pauseRevisionMatches = (request["rev"] as? Int) == revision
+            }
             changes.append(value)
             if value && playing { position += max(0, now - at) / 1000 }
             buffering = value
@@ -857,9 +912,13 @@ extension KinoTixTests {
         room.configure(owner: UUID().uuidString, lastRoom: wire.room)
         defer { room.forget() }
         await room.refresh()
-        let movie = KinoPlayback(title: title, episode: episode, url: url, resumeTime: 0,
-                                 variants: [KinoVariant(url: url)], together: media)
-        let session = KinoPlayerSession(playback: movie, store: store)
+        // Exercise the same lobby check and AVPlayer hand-off as a real match before testing the stall.
+        let prepared = try await KinoStagedPlayer.prepare(title: title, episode: episode, media: media,
+                                                         candidates: [KinoVariant(url: url)])
+        XCTAssertEqual(prepared.duration, 20, accuracy: 0.2)
+        store.staged = prepared
+        let session = KinoPlayerSession(playback: prepared.playback, store: store)
+        XCTAssertTrue(session.player === prepared.player)
         defer { session.stop() }
         session.start { _,_,_ in }
         session.player.isMuted = true
@@ -898,6 +957,10 @@ extension KinoTixTests {
         sample("Fortsetzung")
         let changes = await wire.changes
         XCTAssertEqual(changes, [true, false])
+        let reported = await wire.pausePosition
+        let currentRevision = await wire.pauseRevisionMatches
+        XCTAssertTrue(currentRevision)
+        XCTAssertEqual(try XCTUnwrap(reported), peak, accuracy: 0.06)
         XCTAssertNil(session.error)
     }
 }
@@ -1657,6 +1720,31 @@ extension KinoTixTests {
 }
 
 extension KinoTixTests {
+    func testSharedBufferRequiresProgressAndFiltersBriefWaitsAndSeeks() {
+        var monitor = KinoRoomProgress()
+        func step(_ at: Double, _ position: Double, empty: Bool = false, change: Bool = false, expected: Bool = true) -> Bool {
+            _ = monitor.waiting(at: at, position: position, expected: expected, changed: change,
+                                playerWaiting: false, bufferEmpty: empty)
+            return monitor.shouldPauseRoom
+        }
+        XCTAssertFalse(step(0, 0, empty: true, change: true))
+        XCTAssertFalse(step(0.9, 0, empty: true))
+        XCTAssertFalse(step(1.0, 0.1))
+        XCTAssertFalse(step(2.0, 1.1))
+        XCTAssertFalse(step(2.16, 1.1, empty: true))
+        XCTAssertFalse(step(2.32, 1.25))
+        XCTAssertTrue(step(2.64, 1.25, empty: true))
+        XCTAssertFalse(step(2.8, 1.25, empty: true, expected: false))
+        XCTAssertFalse(step(3.0, 1.25, change: true))
+        XCTAssertFalse(step(3.1, 23.0))
+        XCTAssertFalse(step(3.65, 23.0, empty: true))
+        XCTAssertTrue(step(4.35, 23.0, empty: true))
+        XCTAssertFalse(step(4.5, 23.15))
+        XCTAssertFalse(step(4.82, 23.15))
+        XCTAssertTrue(step(5.0, 23.15))
+        XCTAssertFalse(step(5.1, 23.15, change: true))
+    }
+
     func testBufferEvidencePrecedesDriftAndResetsOnIntentionalControls() {
         var monitor = KinoRoomProgress()
         XCTAssertFalse(monitor.waiting(at: 0, position: 6, expected: true, changed: true, playerWaiting: false))

@@ -2,6 +2,30 @@ import AVFoundation
 import Foundation
 import SwiftUI
 
+extension AVPlayerItem {
+    /// HLS can expose a real video track on the playing item while the URL asset has no track list.
+    /// Duration, playlist extension and a nonempty audio track are insufficient evidence of video.
+    @MainActor
+    func kinoHasVideoTrack() async -> Bool {
+        guard status == .readyToPlay, !Task.isCancelled else { return false }
+        func activeVideo() -> Bool {
+            tracks.contains { $0.isEnabled && $0.assetTrack?.mediaType == .video }
+        }
+        if activeVideo() { return true }
+        if let video = try? await asset.loadTracks(withMediaType: .video), !video.isEmpty {
+            return status == .readyToPlay && !Task.isCancelled
+        }
+        // Track selection may finish just after readyToPlay. Keep this grace period bounded
+        // so an audio-only source cannot hold up the next candidate indefinitely.
+        for _ in 0..<12 {
+            do { try await Task.sleep(for: .milliseconds(85)) } catch { return false }
+            guard status == .readyToPlay, !Task.isCancelled else { return false }
+            if activeVideo() { return true }
+        }
+        return false
+    }
+}
+
 @MainActor
 final class KinoStagedPlayer {
     let playback: KinoPlayback
@@ -32,7 +56,7 @@ final class KinoStagedPlayer {
                 if item.status == .failed { break }
                 guard item.status == .readyToPlay, item.duration.isNumeric,
                       item.duration.seconds.isFinite, (1...86400).contains(item.duration.seconds) else { continue }
-                guard let tracks = try? await item.asset.loadTracks(withMediaType: .video), !tracks.isEmpty else { break }
+                guard await item.kinoHasVideoTrack() else { break }
                 let remaining = [candidate] + candidates.filter { $0.url != candidate.url }
                 let playback = KinoPlayback(title: title, episode: episode, url: candidate.url, resumeTime: 0,
                                             variants: remaining, together: media)

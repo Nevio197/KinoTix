@@ -1,5 +1,101 @@
 # KinoTix für iPhone · Stand 31. Dezember 2026
 
+## Patch 0.3.3 (10)
+
+### Warum das iPhone im Warteraum blieb
+
+Die Kombination aus iPhone 0.3.2 und Samsung 0.4.3 konnte mit zwei verschiedenen lokalen MP4-Dateien einen Film per Match auswählen und gemeinsam ansehen. In einer zweiten Runde gelang die gleiche Auswahl, doch das iPhone meldete den HLS-Stream vor dem Start als fehlend. Die ersten drei Segmente waren bereits ausgeliefert. Zum Zeitpunkt der fehlgeschlagenen Prüfung hatte der Player noch kein gesperrtes Segment angefordert. Der frühere Test der Pufferpause setzte erst nach der Vorbereitung des Players an und konnte diesen Fehler im Warteraum deshalb nicht erkennen.
+
+Im Gegenversuch am echten AVPlayer meldete das geladene Objekt eine aktive Videospur, 640 × 360 Pixel und 72 Sekunden Dauer. Der separate Abruf der Dateispuren blieb bei HLS leer. Die bisherige Vorbereitung wies daraufhin das Video zurück. Die korrigierte Prüfung akzeptiert die aktive Videospur des geladenen Players und unterstützt weiterhin die Spurliste der Datei. Bei verzögerter Spurauswahl wartet sie bis zu zwölf weitere Prüfungen im Abstand von 85 ms. Die gleiche Prüfung wird erst nach der bisherigen Freigabe einer Vorschau angewendet. Die Auswahl der Trailer und die Prüfung lokaler Reisevideos bleiben unverändert.
+
+Der isolierte Vergleich der ursprünglichen und der geänderten Vorbereitung mit AVPlayer unter macOS zeigte bei MP4 und HLS nun jeweils 72 Sekunden Dauer. Vorher scheiterte HLS. Eine reine Audiodatei im Format M4A wurde von beiden Versionen abgewiesen.
+
+### iPhone und Samsung über den Raumdienst
+
+Für den Vergleich dienten ein iPhone-SE-Simulator der dritten Generation mit iOS 27.0 und die Samsung-App 0.4.3 aus dem geprüften Widget in Chromium auf demselben Mac. Der iPhone-Test startet den nativen Player aus einer Testkopie der unveränderten App-Quellen und steuert die Aktionen über den App-Code. Am Fernseher übernimmt ein Testadapter die Tasten der Fernbedienung. Zwei getrennte Testkonten verwenden den echten Raumdienst im Internet. Jede Seite spielt eigenes synthetisches Material mit 72 Sekunden Laufzeit. Die gemeinsame Filmkennung dient ausschließlich der Auswahl. Dieser Aufbau prüft die beiden Clients, ihre Zeitkorrektur und den Raumdienst. Er misst weder zwei voneinander unabhängige Internetanschlüsse noch die Ausgabe auf physischer Hardware.
+
+Die Messung verwendet die Medienzeit des AVPlayers und des Videoplayers im Browser. Die Ergebnisse sind erst nach der Auswertung auf ganze Millisekunden gerundet. Pro TV-Probe zählt die nach lokaler Systemuhr nächstliegende iPhone-Probe, höchstens 65 ms entfernt. Die Positionen werden weder interpoliert noch auf die Servervorgabe korrigiert. Null ist das geplante Ende des ersten Countdowns. Alle Angaben zum Abstand beschreiben den absoluten Unterschied der Filmpositionen in Millisekunden. P95 bezeichnet den Wert, den mindestens 95 Prozent der Paare einhalten.
+
+Für den Test mit Fernbedienung lagen die vorab festgelegten Zeitfenster für laufende Wiedergabe bei 1,0 bis 3,8 und 14,0 bis 18,75 Sekunden. Die Pausenfenster lagen bei 5,5 bis 6,9 und 8,5 bis 9,8 Sekunden. Die übrigen Messpunkte schließen Start, Pause, Zeitsprung und Wiederanlauf ein.
+
+| iPhone 0.3.2 mit Samsung 0.4.3, MP4 | Paare | Median | P95 | Maximum |
+|---|---:|---:|---:|---:|
+| Laufende Wiedergabe | 83 | 273 | 414 | 427 |
+| Pausen | 30 | 0 | 0 | 0 |
+| Übergänge | 96 | 184 | 566 | 19.068 |
+| Gesamt ab Start | 209 | 181 | 516 | 19.068 |
+
+209 von 210 möglichen Paaren waren auswertbar. Der größte Abstand der Abfragezeitpunkte betrug 51 ms. Während der Ersteinrichtung des Simulators war der Rechner stark ausgelastet. Alle vier Positionsunterschiede über einer Sekunde entfielen auf den bewusst ausgelösten Sprung von 3,932 auf 23,000 Sekunden. Das iPhone zeigte das Ziel 354 ms vor der ersten entsprechenden TV-Probe. Die zwischenzeitlichen 19,068 Sekunden beschreiben die Sprungweite. Beide Seiten hielten danach die Zielposition bis zur Fortsetzung.
+
+### Erste Gegenprobe mit iPhone 0.3.3 und Samsung 0.4.4
+
+Beide Filmauswahlen führten über den echten Raumdienst zu einem Treffer und zur gemeinsamen Wiedergabe. Die erste Runde verwendete lokale MP4-Dateien. Die zweite verwendete eine eigene lokale HLS-Testquelle am iPhone und eine davon unabhängige MP4-Datei am TV. HLS-Segmente ab Filmsekunde sechs blieben gesperrt, bis der Raum die Pufferpause bestätigte und anschließend mindestens drei Sekunden verstrichen waren.
+
+| Messbereich im ersten Durchlauf von 0.3.3 | Paare | Median | P95 | Maximum |
+|---|---:|---:|---:|---:|
+| MP4, laufende Wiedergabe | 84 | 148 | 249 | 264 |
+| MP4, Pausen | 30 | 1 | 1 | 1 |
+| MP4, Übergänge | 96 | 145 | 19.063 | 19.063 |
+| MP4, gesamt ab Start | 210 | 131 | 387 | 19.063 |
+| HLS, laufende Wiedergabe | 147 | 54 | 226 | 286 |
+| HLS, Pufferpause | 11 | 2.258 | 2.258 | 2.258 |
+| HLS, Übergänge | 119 | 211 | 2.334 | 2.785 |
+| HLS, gesamt ab Start | 277 | 70 | 2.258 | 2.785 |
+
+Bei MP4 lagen 210 von 211 Probenpaaren innerhalb der Toleranz, der größte Zeitversatz der Abfragen betrug 64 ms. Die TV-Fernbedienung löste Pause und Fortsetzen aus. Beide Player zeigten in der Pause 3,937 Sekunden. Alle fünf Positionsunterschiede über einer Sekunde entfielen auf den bewusst ausgelösten Sprung auf Sekunde 23, den der Fernseher 408 ms nach dem iPhone erreichte.
+
+Bei HLS lagen alle 277 Paare innerhalb der Toleranz, der größte Zeitversatz der Abfragen betrug 51 ms. Die Zeitfenster für laufende Wiedergabe waren 1,0 bis 5,5 und 16,0 bis 24,75 Sekunden. Die Pufferpause wurde zunächst bei 9,5 bis 10,5 Sekunden verglichen. Das iPhone stand nach 6,112 Sekunden bei 5,876 Sekunden Filmzeit. Die Raumantwort bestätigte die Pufferpause nach 8,240 Sekunden. Der Fernseher pausierte nach 8,759 Sekunden bei 8,134 Sekunden Filmzeit. Nach Freigabe der Segmente bei 11,344 Sekunden übersprang der Player am iPhone 2,258 Sekunden bis zum gemeinsamen Zeitanker. Die Player liefen nach 12,478 und 12,538 Sekunden wieder. Im letzten stabilen Zeitfenster betrug der höchste gemessene Unterschied 76 ms.
+
+Die Lücke beim Wiederanlauf gab den Anlass, die Pufferpause bei einem bestätigten Stillstand früher zu melden und die genaue Filmzeit zusammen mit dem Stand der Raumsteuerung zu übermitteln. Die nachfolgenden Prüfungen beziehen sich auf diese Anpassung.
+
+### Gegenproben mit früherer Meldung und gemeinsamer Filmposition
+
+Bei laufender Wiedergabe meldet das iPhone einen bestätigten Stillstand frühestens nach 300 ms, falls der Player wartet oder der Puffer leer ist. Ohne diese Zusatzinformation wartet es mindestens 480 ms. Beim Anlaufen sowie nach einem Sprung lässt es bis zur Meldung mindestens 1,2 Sekunden Zeit. Jede tatsächliche Bewegung der Filmzeit setzt die Prüfung zurück. Die App erfasst die Position des Players und die Versionsnummer des Raumzustands im selben Moment.
+
+Der Test mit der frühen Meldung lief zunächst am bisherigen Raumdienst und dem ersten Samsung-Paket 0.4.4. Anschließend wurde derselbe Test mit dem aktualisierten Raumdienst und dem endgültigen Samsung-Paket 0.4.4 wiederholt. Beide verwendeten die gleiche iPhone-Wiedergabelogik und einen neuen Film-Match. Für den Vergleich lagen die stabilen Zeitfenster weiterhin bei 1,0 bis 5,5 und 16,0 bis 24,75 Sekunden. Die Pause wurde wegen der früheren Erkennung vor beiden Versuchen auf 8,0 bis 9,0 Sekunden festgelegt. Die übrigen Messpaare ab dem geplanten Start bis zum Ende der gemeinsamen Messzeit zählen zu den Übergängen.
+
+| HLS mit iPhone 0.3.3 und Samsung 0.4.4 | Paare | Median | P95 | Maximum |
+|---|---:|---:|---:|---:|
+| Bisheriger Dienst, laufende Wiedergabe | 143 | 109 | 260 | 284 |
+| Bisheriger Dienst, Pufferpause | 11 | 676 | 676 | 676 |
+| Bisheriger Dienst, Übergänge | 117 | 170 | 769 | 1.218 |
+| Bisheriger Dienst, gesamt ab Start | 271 | 119 | 676 | 1.218 |
+| Aktualisierter Dienst, laufende Wiedergabe | 142 | 57 | 127 | 133 |
+| Aktualisierter Dienst, Pufferpause | 11 | 0 | 0 | 0 |
+| Aktualisierter Dienst, Übergänge | 117 | 38 | 708 | 1.158 |
+| Aktualisierter Dienst, gesamt ab Start | 270 | 49 | 147 | 1.158 |
+
+Im ersten Vergleich blieben von der vorherigen Lücke von 2,258 Sekunden noch 676 ms. Das iPhone stand bei 5,880 Sekunden, der Raum bei 6,556 Sekunden. Alle 271 TV-Proben innerhalb der gemeinsamen Messzeit ließen sich zuordnen. Der höchste Zeitversatz der Abfragen betrug 52 ms.
+
+Im letzten Vergleich übernahm der Raum die tatsächlich erreichte Position von 5,827 Sekunden. Alle 270 TV-Proben innerhalb der gemeinsamen Messzeit ließen sich zuordnen. Der höchste Zeitversatz der Abfragen betrug 57 ms. Bei den stabil laufenden Videos lag der Unterschied durchgehend unter einer Sekunde. Zwei Messpaare während der Störung lagen darüber. Der Fernseher hatte noch bis 6,985 Sekunden weitergespielt und korrigierte die Wiedergabe beim Eintreffen der Pause um 1,158 Sekunden zurück. Dieser kurze Rücksprung am TV war sichtbar an den Bildzeitstempeln. Beide Player hielten danach die gleiche Position.
+
+| Ablauf im letzten Versuch | Zeit seit dem vorgesehenen Start |
+|---|---:|
+| Filmzeit am iPhone steht | 6,137 s |
+| iPhone sendet die Pufferpause | 6,388 s |
+| iPhone sieht die bestätigte Pause | 6,465 s |
+| TV hält am gemeinsamen Zeitpunkt | 7,209 s |
+| Testserver gibt die Segmente frei | 9,514 s |
+| Erstes zurückgehaltenes Segment ausgeliefert | 9,600 s |
+| iPhone meldet Ende der Pufferpause | 9,813 s |
+| Geplanter gemeinsamer Wiederanlauf | 10,536 s |
+| Erste fortgeschrittene Filmposition am TV | 10,718 s |
+| Erste weitergelaufene Bildzeit am iPhone | 10,785 s |
+
+Am iPhone wurden mit AVPlayerItemVideoOutput insgesamt 233 Zeitstempel neu gelieferter Videobilder erfasst. Das letzte erfasste Bild vor dem Stillstand lag am iPhone bei 5,792 Sekunden und das während der Pause angezeigte Bild des TV-Testclients bei 5,750 Sekunden. Der Unterschied der Bildzeitstempel betrug damit 42 ms, obwohl die Player dieselbe Filmposition meldeten. Die ersten vier danach lagen bei 5,917, 6,000, 6,083 und 6,167 Sekunden. Es gab in den erfassten Bildzeiten keinen Rücksprung. Die erste weitergelaufene Probe am iPhone lag 249 ms nach dem geplanten gemeinsamen Wiederanlauf und 67 ms nach der entsprechenden TV-Probe. Erfasst wurden Stichproben der dekodierten Bilder und der Browser-Wiedergabe. Aussagen zur Verzögerung von Displays oder Lautsprechern lassen sich daraus nicht ableiten.
+
+### Lokale Regression
+
+38 lokale Swift-Tests und die separat aktivierte Medienprüfung mit dem echten AVPlayer bestanden. Die neue Prüfung bestätigt, dass eine tatsächlich abspielbare, reine Tondatei keinen Filmstart erlaubt. Weitere Fälle decken Anlauf, Sprung, kurze Verzögerung, bestätigten Stillstand, die aktuelle Raumversion und den Ausschluss einer Episode als Vorschau ab. Der HLS-Test durchläuft jetzt die Prüfung im Warteraum und übergibt denselben vorbereiteten AVPlayer an die Wiedergabe. Erst danach überprüft er die Pufferpause beim Ausbleiben des vierten Segments. Der frühere reine iPhone-Paartest und der Abruf von Internettrailern wurden für diesen Patch nicht wiederholt.
+
+### Pakete und Aktualisierung
+
+Die freigegebene Simulator-App 0.3.2 (9) und die neue 0.3.3 (10) wurden direkt aus den beiden ZIPs entpackt. Die Prüfroutine verglich alle entpackten Dateien mit den jeweiligen Paketen. Nach dem ersten Start mit synthetischen Testdaten wurde 0.3.3 ohne Deinstallation installiert. Beide Startansichten zeigten den Testfilm und die Fortsetzung. Alle 14 lokalen Videoeinträge waren weiterhin erreichbar. Die Dateiprüfsummen, die Filmkennung, 12,5 Sekunden Fortschritt, die Merkliste mit einem Eintrag, ein Zusatzprofil, die Startseitenreihenfolge, der Reiseplan und drei Wrapped-Ereignisse stimmten überein.
+
+Nach der ZIP-Prüfung bestanden neun lokale Oberflächentests im Debug-Build aus demselben Quellstand. Sie deckten unter anderem Profile, Einladungen, Suche, Filmreihen, Reiseplanung, Wiedergabe und Wrapped ab. Der Player setzte bei 12,5 Sekunden fort und speicherte 20,195 Sekunden. Ein viertes Wrapped-Ereignis kam hinzu. Dateien, Zusatzprofil und Reiseplan blieben dabei unverändert.
+
+Die neutrale ARM64-IPA für das iPhone und das universelle Simulator-ZIP für ARM64 und x86_64 wurden getrennt von der privaten Entwicklungs-IPA geprüft. Das private Paket wurde mit demselben Apple-Team, derselben App-Kennung und denselben registrierten Geräten wie die vorherige Version signiert. Es bleibt lokal. Die neun früheren Pakete der Versionen 0.3.0 bis 0.3.2 blieben unverändert. Eine Installation auf echter Hardware oder über TestFlight erfolgte nicht.
+
 ## Patch 0.3.2 (9)
 
 Zehn neue Regressionstests prüfen die Filmzuordnung und das Verhalten bei wechselnden HTML-Listen, XML-Suchindizes und Detailseiten. Alle Katalogantworten kommen aus den Testdaten. Die Testprofile haben eigene temporäre Verzeichnisse. Die Tests verändern keine persönlichen Konten und keine eingerichteten Mediatheken.

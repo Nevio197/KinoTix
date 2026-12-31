@@ -144,15 +144,35 @@ struct KinoRoomClock {
 /// before considering a drift seek, which would otherwise mask a stalled segment.
 struct KinoRoomProgress {
     private var anchor: (wall: Double, position: Double)?
+    private var started = 0.0
+    private var advanced = false
+    private(set) var shouldPauseRoom = false
 
-    mutating func waiting(at wall: Double, position: Double, expected: Bool, changed: Bool, playerWaiting: Bool) -> Bool {
-        guard expected, wall.isFinite, position.isFinite else { anchor = nil; return false }
-        guard !changed, let previous = anchor, wall >= previous.wall,
-              abs(position - previous.position) < 0.035 else {
+    mutating func waiting(at wall: Double, position: Double, expected: Bool, changed: Bool,
+                          playerWaiting: Bool, bufferEmpty: Bool = false) -> Bool {
+        shouldPauseRoom = false
+        guard expected, wall.isFinite, position.isFinite else { self = Self(); return false }
+        guard !changed, let previous = anchor, wall >= previous.wall else {
+            started = wall
+            advanced = false
             anchor = (wall, position)
             return false
         }
-        return playerWaiting || wall - previous.wall >= 0.32
+        let elapsed = wall - previous.wall
+        let movement = position - previous.position
+        if abs(movement) >= 0.035 {
+            // A seek is not proof of sustained playback.
+            advanced = movement > 0 && movement <= elapsed * 1.1 + 0.12
+            if !advanced { started = wall }
+            anchor = (wall, position)
+            return false
+        }
+        // Require two stationary samples and an empty buffer, or three without that evidence.
+        // Allow extra time for the first frame after a countdown, resume or seek.
+        let running = advanced && wall - started >= 0.65
+        let threshold = running ? (playerWaiting || bufferEmpty ? 0.30 : 0.48) : 1.2
+        shouldPauseRoom = elapsed >= threshold
+        return playerWaiting || bufferEmpty || elapsed >= 0.32
     }
 }
 
@@ -273,7 +293,7 @@ final class KinoTogether: ObservableObject {
     func control(_ op: KinoRoomRequest.Operation, position: Double? = nil, media: KinoRoomMedia? = nil,
                  locked: Bool? = nil, buffering: Bool? = nil) async {
         guard let state else { return }
-        let ordered = op != .buffer
+        let ordered = op != .buffer || buffering == true
         await send(KinoRoomRequest(op: op, room: state.room, rev: ordered ? state.rev : nil,
                                    media: media, position: position, locked: locked, buffering: buffering))
     }

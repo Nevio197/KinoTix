@@ -3,6 +3,10 @@
 const fs=require('node:fs')
 const assert=require('node:assert/strict')
 const pictures=process.argv.includes('--pictures')
+// The long runs sample each client every ~255 ms. Two sampling schedules
+// can drift out of the 80 ms window even while playback stays in sync.
+// Keep the original metric, optionally compare the nearest half-period too.
+const maxSeparationMs=process.argv.includes('--wide')?140:80
 const read=file=>{
   const {platform,samples}=JSON.parse(fs.readFileSync(file,'utf8'))
   if(pictures) assert(samples.filter(s=>Number.isInteger(s.pic)).length>=.95*samples.length,
@@ -22,7 +26,7 @@ let cursor=0
 for(const x of a.rows){
   while(cursor+1<b.rows.length && Math.abs(x.time-b.rows[cursor+1].time)<Math.abs(x.time-b.rows[cursor].time)) cursor++
   const y=b.rows[cursor]
-  if(!y || Math.abs(x.time-y.time)>80)continue
+  if(!y || Math.abs(x.time-y.time)>maxSeparationMs)continue
   if (x.pos===null || y.pos===null) continue
   const diff=x.time-y.time
   const raw=Math.abs(x.pos-y.pos)
@@ -41,7 +45,15 @@ const stats=(rows,key='projected')=>{
 const settled=pairs.filter(r=>r.stable)
 const gapRows=pairs.filter(r=>r.loss)
 const restored=pairs.filter(r=>r.time>gapRows.at(-1)?.time)
+const resumed=restored.filter(r=>r.stable)
+const span=rows=>+((rows.at(-1).time-rows[0].time)/1000).toFixed(3)
+function longestGap(rows){
+  let max=0
+  for(let i=1;i<rows.length;i++)max=Math.max(max,rows[i].time-rows[i-1].time)
+  return +(max/1000).toFixed(3)
+}
 const report={
+  maxSeparationMs,
   clients:[a,b].map(({platform,rows})=>({platform,samples:rows.length,frames:rows.at(-1).frames})),
   ...(pictures && {measurement:'decoded picture labels at 24 fps',
     unreadable:[a,b].map(({rows})=>rows.filter(r=>r.pos===null).length)}),
@@ -49,8 +61,9 @@ const report={
   onlineIncludingJumps:stats(pairs.filter(r=>!r.loss),'raw'),
   matchedMs:stats(settled,'delay'),settled:stats(settled),rawSettled:stats(settled,'raw'),
   playing:stats(settled.filter(r=>r.playing)),paused:stats(settled.filter(r=>!r.playing)),
-  afterRecovery:stats(restored.filter(r=>r.stable)),
-  ...(restored.length && {recoverySpanSeconds:+((restored.at(-1).time-restored[0].time)/1000).toFixed(3)}),
+  afterRecovery:stats(resumed),
+  ...(restored.length && {recoverySpanSeconds:span(restored)}),
+  ...(resumed.length && {stableRecoverySpanSeconds:span(resumed),maxStableRecoveryGapSeconds:longestGap(resumed)}),
   revisions:[...new Set(pairs.map(r=>r.rev))].map(rev=>({rev,stats:stats(settled.filter(r=>r.rev===rev))}))
 }
 console.log(JSON.stringify(report,null,2))

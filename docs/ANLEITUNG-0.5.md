@@ -1,6 +1,6 @@
-# KinoTix 0.5.2 für Windows und Mac
+# KinoTix 0.5.3 für Windows und Mac
 
-[Windows x64](https://github.com/Nevio197/KinoTix/releases/tag/v0.5.2) · [Mac mit Apple Silicon oder Intel](https://github.com/Nevio197/KinoTix/releases/tag/mac-v0.5.2) · [Prüfstand aller Plattformen](AUFTRAG-STATUS.md)
+[Windows x64](https://github.com/Nevio197/KinoTix/releases/tag/v0.5.3) · [Mac mit Apple Silicon oder Intel](https://github.com/Nevio197/KinoTix/releases/tag/mac-v0.5.3) · [Prüfstand aller Plattformen](AUFTRAG-STATUS.md)
 
 Eine vorhandene Installation mit Updatekanal aktualisierst du über **Einstellungen → Software-Updates → Jetzt prüfen → Installieren und beenden**. Öffne KinoTix anschließend wieder. Lass vorhandene Profile, Downloads und App-Daten auf dem Gerät. Der Mac-Kanal erscheint auf GitHub als Vorabversion. Die Mac-App ist ad hoc signiert und ohne Apple-Notarisierung. Auch beim Windows-Installer kann eine Warnung zum Herausgeber erscheinen. Beide Apps prüfen die signierten Updateinformationen mit ihren bisherigen Schlüsseln.
 
@@ -21,6 +21,8 @@ Jeder Player lädt sein Video selbst. Die Gruppe erhält Sitzplätze, Bereitscha
 2. Bewertet unabhängig. Am Rechner stehen **← Nein**, **↓ Später** und **Ja →** zur Verfügung. Am iPhone kannst du wischen, am TV die Pfeiltasten verwenden. Unter **Zurückgestellte Filme ansehen** kommen die aufgeschobenen Vorschläge wieder.
 3. Ein gemeinsames Ja macht einen Treffer sichtbar. Mit **Together** am Treffer startet ihr die Quellenprüfung. Ihr könnt auch weiter abstimmen.
 4. Im leeren Fall prüft die Filmkennungen und fügt bei Bedarf denselben Titel hinzu. Dann **Auswahl aktualisieren** wählen. Der Abgleich vergleicht pro Person bis zu 200 eindeutige Filmkennungen, keine kompletten Kataloge. Die tatsächliche Wiedergabe wird vor dem Countdown geprüft.
+
+Am Rechner prüft KinoTix vor deinem Ja und vor dem Start des Treffers noch einmal die Datei oder den Katalogeintrag. Wird eine Festplatte getrennt, schließe sie wieder an und wiederhole die Auswahl. Direkte Videolinks spielen während der Abstimmung noch nicht. Ob sich das Video wirklich öffnen lässt, prüft der Player vor dem Countdown.
 
 Öffne zum Unterbrechen eine andere Seite. **Letzten Raum öffnen** stellt die bisherige Runde wieder her. **Raum verlassen** beendet eine private Auswahlrunde. Die andere Person erhält keine einzelnen Nein- oder Später-Stimmen.
 

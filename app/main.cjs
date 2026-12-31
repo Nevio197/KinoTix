@@ -22,7 +22,7 @@ const { checkSource, blockedHost, browserCheck, isDnsError } = require('./source
 const { openNetworkSettings } = require('./network-settings.cjs')
 const { createUpdater } = require('./public-updater.cjs')
 const { autoSkip, destination, markerService, readSegments, segmentKey, timelineSegments } = require('./segments.js')
-const {watchLink,sameLength,compatible,remainingOption,isPlaylist,fixedHeight,fitsHeight}=require('./playback-plan.cjs')
+const {watchLink,sameLength,roomPicture,compatible,remainingOption,isPlaylist,fixedHeight,fitsHeight}=require('./playback-plan.cjs')
 const {playbackNetwork}=require('./playback-network.cjs')
 const { controller, keyAction } = require('./playback-controls.cjs')
 const { createFullscreen } = require('./fullscreen.cjs')
@@ -183,7 +183,8 @@ function stop(leaveFullscreen = true) {
 const readVideo = `(() => {
   const video = ${playerScript}
   return video ? {time:video.currentTime, duration:video.duration, ended:video.ended, paused:video.paused, seeking:video.seeking,
-    readyState:video.readyState, error:video.error?.code ?? null, rate:video.playbackRate,
+    readyState:video.readyState, videoWidth:video.videoWidth, videoHeight:video.videoHeight,
+    error:video.error?.code ?? null, rate:video.playbackRate,
     buffer:(()=>{for(let i=0;i<video.buffered.length;i++) if(video.buffered.start(i)<=video.currentTime && video.buffered.end(i)>=video.currentTime) return video.buffered.end(i)-video.currentTime;return 0})(),
     decodedBytes:(video.webkitVideoDecodedByteCount||0)+(video.webkitAudioDecodedByteCount||0),
     audioTrack:(()=>{const tracks=Array.from(video.audioTracks||[]),i=tracks.findIndex(t=>t.enabled)
@@ -515,7 +516,9 @@ function recoverVariant(info, mediaFailed = false) {
     if (catalog.list().some(source=>!excluded.has(source.id))) return recoverCatalog(info,excluded)
   }
   if (info.request.together) void community.act('missing',{key:info.request.together}).catch(()=>{})
-  fullscreen.update({ready:false,notice:null,error:'Dieses Video konnte nicht abgespielt werden. Prüfe die Datei oder den Link und öffne es erneut.'})
+  const error=info.noPicture?'Kein Videobild verfügbar. Wähle eine Quelle mit Bild und passender Fassung.':
+    'Dieses Video konnte nicht abgespielt werden. Prüfe die Datei oder den Link und öffne es erneut.'
+  fullscreen.update({ready:false,notice:null,error})
   return false
 }
 async function recoverCatalog(info,excluded) {
@@ -565,6 +568,16 @@ async function poll(info, view, token) {
     const now=Date.now()
     if (!value || !Number.isFinite(value.duration) || value.duration<=0) {
       if (now-(info.stalledAt ??= now)>mediaTimeout) return recoverVariant(info)
+      return
+    }
+    const picture=roomPicture(info,value,now,mediaTimeout)
+    if (picture==='missing') {
+      info.noPicture=true
+      return recoverVariant(info)
+    }
+    if (picture==='waiting') {
+      info.stalledAt??=now
+      if (value.readyState>=2 && !value.seeking) info.picturePendingSince??=now
       return
     }
     if(!info.resumed && !sameLength(info.request.expectedDuration,value.duration)) {
@@ -683,6 +696,7 @@ function mountVariant(title,episode,profile,selection,details,requestID) {
   const variant = episode?.sources[selection.source]?.variants[selection.quality]
   if (!variant) throw Error('Diese Quelle oder Qualitätsstufe ist nicht verfügbar.')
   community.check(details,title,episode)
+  community.preparingSource(details)
   stop(false)
   player = new WebContentsView({webPreferences:{...webOptions,enableBlinkFeatures:'AudioVideoTracks',
     partition:'kino-public-player',preload:path.join(__dirname,'preload.cjs'),

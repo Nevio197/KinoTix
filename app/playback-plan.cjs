@@ -21,6 +21,19 @@ function sameLength(previous,current) {
   if (!Number.isFinite(previous) || previous<=0) return true
   return Number.isFinite(current) && Math.abs(current-previous)<=Math.max(.75,Math.min(3,previous*.002))
 }
+// An audio-only MP4 can report HAVE_ENOUGH_DATA and the exact film duration.
+// In a room wait for evidence of an actual picture. HLS may expose its audio
+// before the first video segment. Keep the existing load timeout for that case.
+function roomPicture(info,value,now,timeout) {
+  if (!info.request.together || info.resumed) return 'unchecked'
+  if (value.videoWidth>0 && value.videoHeight>0) return 'picture'
+  if (now-info.stalledAt>timeout) return 'missing'
+  // Only a local file with a complete track table gets a short grace period.
+  // Never apply the local deadline while data is missing or during a seek.
+  if (info.mediaURL.startsWith('file:') && value.readyState>=2 && !value.seeking &&
+      now-info.picturePendingSince>=1000) return 'missing'
+  return 'waiting'
+}
 function isPlaylist(variant) {
   if(variant?.hls===true) return true
   try {return /\.m3u8$/i.test(new URL(variant.url).pathname)} catch {return false}
@@ -96,4 +109,4 @@ function watchLink(info,v,now) {
   if(height>selected.height && now<(info.request.retryHigherAt||0)) return
   if(height!==selected.height) return source.variants.findIndex(v=>v.height===height && options.includes(v))
 }
-module.exports={normalizedLanguage,compatible,sameLength,track,remainingOption,watchLink,isPlaylist,fixedHeight,fitsHeight}
+module.exports={normalizedLanguage,compatible,sameLength,roomPicture,track,remainingOption,watchLink,isPlaylist,fixedHeight,fitsHeight}

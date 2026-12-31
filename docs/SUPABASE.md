@@ -38,11 +38,14 @@ Die Desktop-App verwendet denselben PKCE-Kopplungsdienst wie die TV-App. Das kon
 
 ## Zusammen schauen und zusätzliche Profildaten ab Desktop 0.5.0
 
-Die drei Migrationen für KinoTix Together werden nach den vorhandenen Migrationen in der Reihenfolge ihrer Zeitstempel eingespielt.
+Die vier Migrationen für KinoTix Together werden nach den vorhandenen Migrationen in der Reihenfolge ihrer Zeitstempel eingespielt.
 
 1. [Tabellen, Rollen und zwei RPCs](../supabase/migrations/20261231161816_kinotix_together_v1.sql)
 2. [Pufferzustand und Countdown beim Springen](../supabase/migrations/20261231180104_kinotix_together_buffering.sql)
 3. [Erneute Quellenprüfung im Wartezimmer](../supabase/migrations/20261231183406_kinotix_together_lobby_reentry.sql)
+4. [Gemeinsame Pause am letzten abspielbaren Bild](../supabase/migrations/20261231204631_kinotix_together_stall_position.sql)
+
+Bei einer Pufferpause kann ein steuerberechtigter Player die zuletzt abgespielte Position `position` in Sekunden mit der bei der Messung gültigen Revision `rev` melden. Die Gruppe wartet dort, wenn die Revision noch aktuell ist und die Position höchstens drei Sekunden zurückliegt. Sie darf weder vor dem letzten gesetzten Zeitpunkt noch in der Zukunft liegen. Für ältere Player ohne Revision, veraltete Messungen und Gäste bei gesperrter Steuerung friert der Dienst die aktuelle Raumzeit ein. Fehlen Daten weiterhin, kann beim Wiederanlaufen in diesen Fällen ein Abschnitt fehlen. Ein manueller Sprung während der Pause bleibt maßgeblich.
 
 Die bisherigen Tabellen für Konten, Kataloge und Positionen bleiben unverändert. Das private Schema `kinotix_social` enthält Räume, Teilnehmer, Anfragelimits, Profildaten und Zeitintervalle. Alle fünf Tabellen haben RLS, ohne direkten Tabellenzugriff für App-Rollen. Das Schema gehört weder in die Liste der exportierten REST-Schemas noch in eine Realtime-Publikation. Die öffentlichen Funktionen `kinotix_room` und `kinotix_profile` laufen mit den Rechten des Aufrufers. Nur angemeldete Konten können sie aufrufen. Die internen Funktionen prüfen `auth.uid()`, Mitgliedschaft und Aktion, bevor sie Daten lesen oder ändern. Einzelne Befehle nutzen eine Sperre auf dem Raum und eine Revisionsnummer. [Nachrichten und Messung der Serverzeit](TOGETHER-API.md)
 

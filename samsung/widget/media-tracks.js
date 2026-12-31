@@ -122,13 +122,23 @@
       }
       try {
         api.open(this.src)
+        if (this.adaptive) {
+          try {
+            const low = navigator.connection?.saveData || Number(navigator.connection?.downlink) < 3
+            api.setStreamingProperty('ADAPTIVE_INFO','STARTBITRATE=' + (low ? 'LOWEST' : 'AVERAGE'))
+          } catch { /* AVPlay keeps its native adaptive policy if unsupported. */ }
+        }
         api.setDisplayRect(0,0,1920,1080)
         api.setDisplayMethod('PLAYER_DISPLAY_MODE_LETTER_BOX')
         try { api.setSilentSubtitle(true) } catch {}
         api.setListener({
           onbufferingstart: () => { if (valid() && !this.paused) this.emit('waiting') },
           onbufferingprogress: () => {},
-          onbufferingcomplete: () => { if (valid() && !this.paused) this.emit('playing') },
+          onbufferingcomplete: () => {
+            if (!valid()) return
+            this.emit('canplay')
+            if (!this.paused) this.emit('playing')
+          },
           oncurrentplaytime: ms => {
             if (!valid() || failed || this.seeking || this.ended) return
             this.position = Math.max(0, Number(ms) / 1000)
@@ -155,6 +165,10 @@
       } catch { fail() }
     }
     get currentTime() { return this.position }
+    bandwidth() {
+      try { return Number(this.api.getStreamingProperty('CURRENT_BANDWIDTH')) }
+      catch { return NaN }
+    }
     set currentTime(value) {
       if (!Number.isFinite(value)) return
       const previous = this.position
@@ -162,6 +176,7 @@
       this.ended = false
       if (this.seeking) { this.seeking.next = value; return }
       const action = this.seeking = {previous}
+      this.emit('seeking')
       try {
         const time = this.api.getCurrentTime?.()
         if (time >= 0 && Number.isFinite(time)) action.previous = time / 1000
@@ -180,6 +195,7 @@
           }
           this.position = Math.max(0, action.previous)
         }
+        this.emit('seeked')
         this.emit('timeupdate')
         if (!this.paused && this.state() === 'READY') this.play().catch(() => this.emit('error'))
       }

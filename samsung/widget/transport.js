@@ -10,6 +10,7 @@
   // must not hold up an interactive request in the same worker.
   const queue = () => ({tail: Promise.resolve(), worker: null, depth: 0})
   const background = queue()
+  const together = queue()
   const playback = [queue(), queue()]
   let nextId = 0
 
@@ -181,7 +182,10 @@
         throw Error('Ungültige HTTPS-Anfrage.')
       }
       const urgent = method === 'GET' && settings.priority === 'playback'
-      const lane = urgent ? (playback[0].depth <= playback[1].depth ? playback[0] : playback[1]) : background
+      const room = method === 'POST' && settings.priority === 'together' && redirect === 'error' &&
+        new URL(value).pathname === '/rest/v1/rpc/kinotix_room'
+      const lane = room ? together :
+        urgent ? (playback[0].depth <= playback[1].depth ? playback[0] : playback[1]) : background
       options = { method, body, maxBytes, dns, redirect, responseType, lane,
         signal: urgent ? settings.signal : undefined,
         hosts: hostSet(settings.allowedHosts), headers: headersOf(settings.headers) }

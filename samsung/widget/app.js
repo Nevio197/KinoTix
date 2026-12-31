@@ -28,6 +28,8 @@
   let store
   let library = { bookmarks: [], views: [] }
   let account
+  let party
+  let features
   let accountPoll
   let syncState = {}
   let activeEpisodeID = null
@@ -36,8 +38,20 @@
   let sleepAfterEpisode = false
   let preferences
   try { preferences = JSON.parse(localStorage.getItem('kinotix.samsung.settings.v1')) } catch {}
-  preferences = { autoNext: true, autoSkip: true, startup: true, rememberQuality: true, ...preferences }
+  preferences = { autoNext: true, autoSkip: true, startup: true, rememberQuality: true, autoTrailer: true, ...preferences }
   let detailRequest
+  const design = KinoTVDesign.create({
+    nativePoster,
+    allowPreviews: explicit => !intro && !playing && !document.hidden && route.name !== 'player' &&
+      (explicit || preferences.autoTrailer),
+    trailers: async (item, signal) => {
+      const title = item.episodes ? item : await KinoProvider.detail(item, {signal})
+      if (signal.aborted || title.url !== item.url || title.imdb && item.imdb && title.imdb !== item.imdb ||
+          title.year && item.year && title.year !== item.year) return []
+      return KinoTVGuide.trailers(title,signal)
+    }
+  })
+
 
   function savePreferences() {
     try { localStorage.setItem('kinotix.samsung.settings.v1', JSON.stringify(preferences)) } catch {}
@@ -52,7 +66,7 @@
 
   function storedTitle(title) {
     return { title: title.title, url: title.url, poster: title.poster || '', isSeries: Boolean(title.isSeries),
-      year: title.year || undefined, imdb: title.imdb || undefined }
+      ...KinoMetadata.properties(title) }
   }
 
   function episodeKey(episode) {
@@ -150,14 +164,17 @@
 
   function navigate(next, options = {}) {
     if (options.reset) stack = []
-    else if (!options.replace && route.name !== 'player') stack.push(memory())
+    else if (!options.replace && !['player','room'].includes(route.name)) stack.push(memory())
     if (playing) releasePlayer()
+    party?.routeChanged(next)
     route = next
     show()
   }
 
   function back() {
     if (playing?.closeMenu()) return
+    if (playing?.room) { playing.room.show(); return }
+    if (route.name === 'room') { party.dismiss(); return }
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {})
       return
@@ -172,6 +189,7 @@
 
   function show() {
     if (intro) return
+    design.stop()
     detailRequest?.abort()
     detailRequest = null
     const id = ++generation
@@ -179,7 +197,7 @@
     refreshSyncSettings = null
     refreshSearch = null
     document.body.classList.toggle('playing', route.name === 'player')
-    const activeNav = route.name === 'category' ? 'categories' : route.name
+    const activeNav = route.name === 'category' ? 'categories' : route.name === 'room' ? 'together' : route.name
     nav.querySelectorAll('button').forEach(node => {
       if (node.dataset.action === activeNav) node.setAttribute('aria-current', 'page')
       else node.removeAttribute('aria-current')
@@ -193,6 +211,14 @@
     else if (route.name === 'player') void renderPlayer(id)
     else if (route.name === 'library') renderLibrary()
     else if (route.name === 'settings') renderSettings()
+    else if (route.name === 'together') party.hub()
+    else if (route.name === 'layout') renderLayout()
+    else if (route.name === 'wrapped') void KinoTVWrapped.render({root,features,el,button,focus:focusElement,
+      navigate,current:() => generation === id})
+    else if (route.name === 'trip') {
+      detailRequest = new AbortController()
+      void KinoTrip.render({root,features,el,button,focus:focusElement,library,store,historyFor,signal:detailRequest.signal})
+    }
     else if (route.name === 'sync') renderSyncSettings()
     else if (route.name === 'profiles') renderProfiles()
     else if (route.name === 'sources') renderSources()
@@ -229,6 +255,7 @@
   }
 
   function clearPosters() {
+    design.clear()
     posterGeneration++
     posterLookups.clear()
     for (const pending of posterImages.values()) void pending.then(blob => { if (blob) URL.revokeObjectURL(blob) })
@@ -289,6 +316,15 @@
       })
       const meta = el('span', 'card-meta')
       meta.append(el('span', 'title-text', title.title))
+      if (['parts','related'].includes(context)) {
+        const entry = historyFor(title)
+        const progress = entry?.positions[entry.lastEpisode]
+        const labels = [context === 'parts' && title.part && 'Teil ' + title.part, title.year,
+          progress?.finished ? 'Gesehen' : progress?.duration > 0 ?
+            Math.min(100, Math.round(progress.seconds / progress.duration * 100)) + ' %' : ''].filter(Boolean)
+        if (labels.length) meta.append(el('span','caption',labels.join(' · ')))
+      }
+      if (context === 'semantic' && title.reason) meta.append(el('span','caption', title.reason))
       if (history) {
         const latest = value.positions[value.lastEpisode]
         const next = latest?.finished && value.successor?.after === value.lastEpisode && value.successor.episode ?
@@ -307,6 +343,7 @@
         }
       }
       node.append(poster(title), meta)
+      design.bind(node, title)
       list.append(node)
     })
     return list
@@ -350,28 +387,101 @@
     }
   }
 
+  function rail(items, context, history = false) {
+    const list = grid(items,context,history)
+    list.classList.add('rail')
+    return list
+  }
+
+  function renderLayout() {
+    const settings = features.home()
+    root.append(el('h1','page-title','Startseite anpassen'))
+    const hint = store.primary() ? 'Reihen werden mit deinem Hauptprofil abgeglichen.' :
+      'Die Auswahl wird für dieses Profil auf dem Fernseher gespeichert.'
+    root.append(el('p','status',store.profile() + ' · ' + hint))
+    const list = el('section','row-editor')
+    const controls = el('div','action-row')
+    const save = (focus) => {
+      features.home(settings)
+      route.focus = focus
+      show()
+    }
+    for (const [index, name] of settings.order.entries()) {
+      const row = el('div','row-setting')
+      const hide = settings.hidden.includes(name)
+      const toggle = button(hide ? 'Einblenden' : 'Ausblenden', () => {
+        settings.hidden = hide ? settings.hidden.filter(id => id !== name) : [...settings.hidden,name]
+        save('show-' + name)
+      }, {focus:'show-' + name, aria:KinoTVProfile.labels[name] + (hide ? ' einblenden' : ' ausblenden')})
+      toggle.setAttribute('aria-pressed',String(!hide))
+      row.classList.toggle('row-off',hide)
+      row.append(el('strong','',KinoTVProfile.labels[name]), toggle)
+      for (const [step, label] of [[-1,'↑'],[1,'↓']]) {
+        const move = button(label, () => {
+          const target = index+step
+          settings.order.splice(target,0,...settings.order.splice(index,1))
+          save(target+step < 0 || target+step >= settings.order.length ? 'show-' + name : 'move-' + name + step)
+        }, {focus:'move-' + name + step,aria:KinoTVProfile.labels[name] + (step < 0 ? ' nach oben' : ' nach unten')})
+        move.disabled = index+step < 0 || index+step >= settings.order.length
+        row.append(move)
+      }
+      list.append(row)
+    }
+    controls.append(button('Zur Mediathek', () => navigate({name:'home'},{reset:true}), {className:'action primary',focus:'apply-layout'}),
+      button('Standard wiederherstellen', () => {
+        features.home({order:KinoTVProfile.order,hidden:[]})
+        route.focus='reset-layout'
+        show()
+      }, {focus:'reset-layout'}))
+    root.append(list,controls)
+    if (features.warning()) root.append(status(features.warning(),'status'))
+    focusKey(route.focus,list.querySelector('button'))
+  }
+
   async function renderHome(id) {
-    let section
-    const feed = el('section')
-    root.append(feed)
+    const settings = features.home()
+    const bar = el('div','home-toolbar')
+    bar.append(el('span','profile-tag', store.profile()))
+    const tools = el('div','action-row')
+    tools.append(button('Startseite anpassen',() => navigate({name:'layout'}), {focus:'edit-home'}),
+      button('Film-Match',()=>void party.match(),{focus:'home-match'}),
+      button('Reisemodus',()=>navigate({name:'trip'}),{focus:'trip'}),
+      button('Wrapped',()=>navigate({name:'wrapped'}),{focus:'wrapped'}))
+    bar.append(tools)
+    const rows = el('div','home-rows')
+    const information = el('div','home-info')
+    root.append(bar,rows,information)
+    const groups = {}
+    for (const name of settings.order) {
+      if (settings.hidden.includes(name)) continue
+      const area = groups[name] = el('section')
+      area.hidden = true
+      area.dataset.row = name
+      rows.append(area)
+    }
+    function replace(name, list) {
+      if (!groups[name]) return
+      const area = groups[name]
+      area.replaceChildren()
+      area.hidden = !list?.children.length
+      if (!area.hidden) area.append(el('h2','section-title',KinoTVProfile.labels[name]), list)
+    }
     function renderHistory() {
       const active = document.activeElement
-      const focus = section?.contains(active) && active.dataset.focus
-      const history = library.views.filter(entry => !entry.hidden && canContinue(entry))
-        .sort((a, b) => b.updated - a.updated).slice(0, 8)
-      section?.remove()
-      section = null
-      if (history.length) {
-        section = headingSection('Weiterschauen', grid(history, 'history', true))
-        root.insertBefore(section, feed)
-      }
-      if (focus) focusKey(focus, root.querySelector('button'))
-      else if (feed.contains(active)) active.scrollIntoView({block:'nearest',inline:'nearest'})
+      const restore = [groups.continue,groups.new].some(node=>node?.contains(active)) && active.dataset.focus
+      const history = library.views.filter(entry => !entry.hidden && canContinue(entry)).sort((a,b)=>b.updated-a.updated)
+      const ongoing = history.filter(entry => !entry.positions[entry.lastEpisode].finished)
+      const released = history.filter(entry => entry.positions[entry.lastEpisode].finished)
+      if (groups.continue) replace('continue',rail(ongoing.slice(0,16),'history',true))
+      if (groups.new) replace('new',rail(released.slice(0,16),'next',true))
+      if (restore) focusKey(restore,rows.querySelector('button') || tools.querySelector('button'))
+      else if (rows.contains(active)) active.scrollIntoView({block:'nearest',inline:'nearest'})
     }
     renderHistory()
+    if (groups.lists) replace('lists',rail(library.bookmarks.slice(0,32),'my-list'))
     if (!catalog) {
-      feed.append(status('Katalog wird geladen …'))
-      focusKey(route.focus, document.querySelector('nav [data-action="home"]'))
+      information.append(status('Katalog wird geladen …'))
+      focusKey(route.focus,document.querySelector('[data-focus="nav-home"]'))
     }
     try {
       if (!catalog) {
@@ -379,17 +489,30 @@
         if (id !== generation) return
         catalog = Array.isArray(result) ? result : []
       }
-      feed.replaceChildren(catalog.length ? headingSection('Neu im Katalog', grid(catalog, 'home')) :
-        message('Deine Mediathek ist leer', 'Melde dich mit deinem Google-Konto an, um deine Quellen zu übernehmen.', () => navigate({ name: 'sync' })))
+      information.replaceChildren()
+      if (groups.catalog) replace('catalog',grid(catalog,'home'))
+      if (groups.taste && library.views.some(entry=>!entry.hidden)) {
+        await KinoTVGuide.ready
+        if (id !== generation) return
+        const known = library.views.filter(entry=>!entry.hidden).sort((a,b)=>b.updated-a.updated).map(entry=>entry.title)
+        const suggestions = KinoTVGuide.core()?.taste(known,catalog) || []
+        replace('taste',rail(suggestions.slice(0,12),'taste'))
+      }
+      if (!rows.querySelector('.card')) {
+        if (catalog.length) information.append(message('Alle verfügbaren Reihen sind ausgeblendet',
+          'Blende eine Reihe ein oder stelle die Standardansicht wieder her.',() => navigate({name:'layout'})))
+        else information.append(message('Deine Mediathek ist leer',
+          'Füge eine eigene Quelle hinzu oder melde dich mit deinem Google-Konto an.',() => navigate({name:'sources'})))
+      }
     } catch (error) {
       if (id !== generation) return
-      feed.replaceChildren(message('Katalog gerade nicht erreichbar', errorText(error, 'Prüfe die Internetverbindung des Fernsehers.'), reloadCatalog))
+      information.replaceChildren(message('Katalog gerade nicht erreichbar',errorText(error,'Prüfe die Internetverbindung des Fernsehers.'),reloadCatalog))
     }
     const current = document.activeElement
     if (!current || current === document.body || !current.closest('#view') && current.dataset.action === 'home') {
-      focusKey(route.focus, root.querySelector('button'))
+      focusKey(route.focus,rows.querySelector('button') || tools.querySelector('button'))
     }
-    void checkNewEpisodes(id, renderHistory)
+    void checkNewEpisodes(id,renderHistory)
   }
 
   function reloadCatalog() {
@@ -585,7 +708,8 @@
     const submit = el('button', 'action primary', 'Suchen')
     submit.type = 'submit'
     submit.dataset.focus = 'submit-search'
-    form.append(field, submit)
+    const semantic = button('KI-Suche',()=>void ask(),{focus:'semantic-search'})
+    form.append(field, submit, semantic)
     const layout = el('section', 'search-layout')
     const keys = el('div', 'search-keys')
     keys.setAttribute('role', 'group')
@@ -610,7 +734,11 @@
       button('← Löschen', () => set(field.value.slice(0, -1)), { className: 'wide-key', focus: 'delete' }),
       button('Leeren', () => set(''), { className: 'wide-key', focus: 'clear' })
     )
-    keys.append(actions)
+    const example = button('Beispiel · Wie Interstellar, einfacher, auf Deutsch, maximal zwei Stunden', () => {
+      set('Sowas wie Interstellar, aber weniger kompliziert, auf Deutsch und höchstens zwei Stunden')
+      void ask()
+    }, {focus:'semantic-example',className:'semantic-example'})
+    keys.append(actions, example)
     keys.addEventListener('focusin', event => { lastKey = event.target })
     layout.addEventListener('keydown', event => {
       const key = keyNames[event.keyCode] || event.key
@@ -632,6 +760,8 @@
       void refresh(true, true)
     })
     function set(text) {
+      route.ask = false
+      detailRequest?.abort()
       field.value = text.slice(0, field.maxLength)
       route.query = field.value
       route.fullResults = false
@@ -642,7 +772,7 @@
       else timer = setTimeout(() => { if (form.isConnected) void refresh(false) }, 250)
     }
     function hint() {
-      output.replaceChildren(status('Ab zwei Zeichen erscheinen Titelvorschläge.', 'status'))
+      output.replaceChildren(status('Ab zwei Zeichen erscheinen Titelvorschläge. Nutze die KI-Suche für Wünsche in eigenen Worten.', 'status'))
     }
     function replaceResults(content) {
       const selected = output.contains(document.activeElement) && document.activeElement.dataset.focus
@@ -664,7 +794,36 @@
         replaceResults(headingSection('Vorschläge', list))
       }
     }
+    async function ask() {
+      clearTimeout(timer)
+      detailRequest?.abort()
+      const request = detailRequest = new AbortController()
+      const ticket = ++revision
+      route.ask = true
+      route.query = field.value
+      const query = field.value.trim()
+      if (query.length < 2) { hint(); focusElement(field); return }
+      const active = () => ticket === revision && form.isConnected && !request.signal.aborted
+      const origin = document.activeElement
+      output.replaceChildren(status('Deine Kataloge werden lokal verglichen …'))
+      try {
+        const matches = await KinoTVGuide.search(query, request.signal)
+        if (!active()) return
+        if (!matches.length) replaceResults(message('Kein bestätigter Treffer',
+          'Prüfe die Filter. Ohne bestätigte Sprach- oder Laufzeitangaben wird ein verlangter Filter nicht erfüllt.'))
+        else {
+          const list = grid(matches.slice(0,24).map(({item,reason})=>({...item,reason})), 'semantic')
+          replaceResults(headingSection('Passend zu deinem Wunsch',list))
+        }
+      } catch {
+        if (!active()) return
+        replaceResults(message('KI-Suche gerade nicht verfügbar','Mit „Suchen“ findest du Titel weiterhin über ihren Namen.'))
+      }
+      if (document.activeElement === origin) focusElement(output.querySelector('button') || submit)
+    }
     async function refresh(full, focusResults = false, background = false) {
+      route.ask = false
+      detailRequest?.abort()
       clearTimeout(timer)
       const ticket = ++revision
       const query = field.value.trim()
@@ -696,9 +855,11 @@
     }
     refreshSearch = () => {
       pending = null
-      void refresh(Boolean(route.fullResults), false, true)
+      if (route.ask) void ask()
+      else void refresh(Boolean(route.fullResults), false, true)
     }
-    void refresh(Boolean(route.fullResults))
+    if (route.ask) void ask()
+    else void refresh(Boolean(route.fullResults))
     focusKey(route.focus, keys.querySelector('button'))
   }
 
@@ -751,7 +912,9 @@
       const last = prior?.positions[prior.lastEpisode]
       const hint = prior ? {...selected, ...prior.title, isSeries: prior.title.isSeries || selected.isSeries} : selected
       detailRequest = new AbortController()
-      const title = route.detail || await (KinoProvider.playableDetail || KinoProvider.detail)(hint, last, detailRequest.signal)
+      const raw = route.detail || await (KinoProvider.playableDetail || KinoProvider.detail)(hint, last, detailRequest.signal)
+      await KinoTVGuide.ready
+      const title = raw && KinoTVGuide.enrich(raw)
       if (id !== generation) return
       if (!title || typeof title.title !== 'string') throw new Error('Es sind keine Titelangaben verfügbar.')
       route.detail = title
@@ -767,7 +930,10 @@
       }
       root.replaceChildren(tools)
       const description = el('div', 'hero-content')
-      description.append(el('div', 'badge', title.isSeries ? 'Serie' : 'Film'), el('h1', '', title.title))
+      description.append(el('div', 'badge', title.isSeries ? 'Serie' : 'Film'), el('h1', '',
+        title.year ? KinoCore.titleOf(title) || title.title : title.title))
+      const facts = [title.year, title.runtime && title.runtime + ' Min.', title.genres?.slice(0, 3).join(' · ')].filter(Boolean)
+      if (facts.length) description.append(el('p', 'caption', facts.join('   ·   ')))
       if (title.playbackProvider) description.append(el('p', 'caption', 'Wiedergabe über ' + title.playbackProvider))
       if (!suggested && latest) description.append(el('p', 'caption', 'Deine zuletzt gesehene Folge ist gerade nicht verfügbar.'))
       if (title.description) description.append(el('p', '', title.description))
@@ -781,6 +947,9 @@
         })
         if (title.isSeries) play.setAttribute('aria-label', label + ', Staffel ' + suggested.season + ' Folge ' + suggested.episode)
         actions.append(play)
+        if (KinoFormats.decodeTitle(title.url)) {
+          actions.append(button('Together starten', () => void party.start(title, suggested), {focus:'together'}))
+        }
       }
       const marked = () => library.bookmarks.some(item => item.url === title.url)
       const bookmark = button(marked() ? '✓ Gemerkt' : '+ Merken', () => {
@@ -797,11 +966,18 @@
       const hero = el('section', 'hero')
       hero.append(poster(title), description)
       root.append(hero)
+      void design.tint(hero, title)
+      if (KinoTVGuide.hasTrailer(title)) {
+        const preview = button('Trailer ansehen', () => design.schedule(preview, title, true, hero.querySelector('.poster')), {focus:'preview'})
+        preview.setAttribute('aria-pressed', 'false')
+        actions.append(preview)
+      }
       if (!episodes.length) root.append(message('Derzeit keine Quelle', 'Versuche es später erneut.', () => {
         route.detail = null
         show()
       }))
       else if (title.isSeries) renderEpisodes(title, episodes, (suggested || episodes[0]).season)
+      if (!title.isSeries) void renderRelated(title, detailRequest.signal)
       focusKey(route.focus, root.querySelector('[data-focus="play"]') || bookmark)
     } catch (error) {
       if (id !== generation) return
@@ -812,12 +988,38 @@
     }
   }
 
+  async function renderRelated(title, signal) {
+    const box = el('section','related-rows')
+    root.append(box)
+    try {
+      const rows = await KinoTVGuide.related(title, signal)
+      if (!rows || signal.aborted || !box.isConnected) return
+      if (rows.parts.length) box.append(headingSection(title.collection || 'Weitere Teile', rail(rows.parts, 'parts')))
+      if (rows.suggestions.length) {
+        box.append(headingSection('Das könnte dir auch gefallen', rail(rows.suggestions.slice(0, 16),'related')))
+      }
+    } catch { /* A missing recommendation must never block the player. */ }
+  }
+
   function renderEpisodes(title, episodes, initialSeason) {
     const section = el('section')
     const choices = el('div', 'seasons')
     const episodeGrid = el('div', 'grid episodes')
     const seasons = Array.from(new Set(episodes.map(episode => episode.season)))
-    section.append(el('h2', 'section-title', 'Folgen'))
+    const toolbar = el('div','action-row episodes-header')
+    toolbar.append(el('h2', 'section-title', 'Folgen'))
+    let together = false
+    if (KinoFormats.decodeTitle(title.url)) {
+      const mode = button('Folge für Together auswählen', () => {
+        together = !together
+        mode.setAttribute('aria-pressed',String(together))
+        mode.textContent = together ? 'Together aktiv · Zur Einzelwiedergabe' : 'Folge für Together auswählen'
+        episodeGrid.classList.toggle('room-selection', together)
+      }, {focus:'episode-mode'})
+      mode.setAttribute('aria-pressed','false')
+      toolbar.append(mode)
+    }
+    section.append(toolbar)
     if (seasons.length > 1) section.append(choices)
     section.append(episodeGrid)
     root.append(section)
@@ -827,7 +1029,7 @@
       episodeGrid.replaceChildren()
       episodes.filter(episode => episode.season === season).forEach(episode => {
         const saved = lastViewed(title, episode)
-        const node = button('Folge ' + episode.episode, () => navigate({ name: 'player', title, episode }), {
+        const node = button('Folge ' + episode.episode, () => together ? party.start(title, episode) : navigate({ name: 'player', title, episode }), {
           className: 'episode', focus: 'episode:' + episodeKey(episode),
         })
         if (saved) node.append(el('span', 'caption', saved.finished ? 'Gesehen' : 'Bei ' + timeLabel(saved.seconds)))
@@ -849,6 +1051,7 @@
     row.append(button('Google-Konto', () => navigate({ name: 'sync' }), { focus: 'sync' }))
     row.append(button('Quellen und Kataloge', () => navigate({ name: 'sources' }), { focus: 'sources' }))
     row.append(button('Netzwerkdiagnose', () => navigate({ name: 'diagnostics' }), { focus: 'diagnose' }))
+    row.append(button('Startseite anpassen', () => navigate({name:'layout'}), {focus:'edit-home'}))
     root.append(row)
     const playbackOptions = el('div', 'action-row')
     function preferenceButton(key, label, focus) {
@@ -867,8 +1070,16 @@
     playbackOptions.append(preferenceButton('autoNext', 'Nächste Folge automatisch', 'auto-next'),
       preferenceButton('autoSkip', 'Intro und Abspann automatisch', 'auto-skip'),
       preferenceButton('rememberQuality', 'Qualität pro Serie merken', 'remember-quality'),
-      preferenceButton('startup', 'KinoTix-Startfilm', 'startup'))
-    root.append(playbackOptions, el('p', 'caption', 'KinoTix 0.3.0 · Samsung TV'))
+      preferenceButton('startup', 'KinoTix-Startfilm', 'startup'),
+      preferenceButton('autoTrailer', 'Trailer automatisch abspielen', 'auto-trailer'))
+    const analytics = button('', () => { features.stats(!features.stats()); updateStats() }, {focus:'collect'})
+    function updateStats() {
+      analytics.textContent = 'Wrapped-Statistik · ' + (features.stats() ? 'An' : 'Aus')
+      analytics.setAttribute('aria-pressed',String(features.stats()))
+    }
+    updateStats()
+    playbackOptions.append(analytics)
+    root.append(playbackOptions, el('p', 'caption', 'KinoTix 0.4.0 · Samsung TV'))
     root.append(el('p', 'caption', 'Zeitmarken von IntroDB · ODbL. Serieninformationen von TVmaze · CC BY-SA.'))
     focusKey(route.focus, row.querySelector('button'))
   }
@@ -1054,6 +1265,7 @@
   }
 
   function savePosition(session, finished = session.finished, allowStart = false) {
+    if (session.room && !session.room.canSave()) return
     const { video, title, episode } = session
     const duration = Number(video.duration)
     const seconds = Number(video.currentTime)
@@ -1082,10 +1294,12 @@
     if (!playing) return
     const session = playing
     playing = null
+    session.tracker?.stop()
     session.requests.abort()
     session.cancelSeek(false)
     activeEpisodeID = null
     savePosition(session)
+    session.room?.close()
     sync?.flush()
     clearTimeout(session.deadline)
     clearTimeout(session.controlsTimer)
@@ -1189,7 +1403,7 @@
       button('−10 s', () => seekBy(-10), { focus: 'rewind' }),
       button('+10 s', () => seekBy(10), { focus: 'ahead' }),
       qualityButton, trackButton, skip, sleep)
-    if (following) tools.append(button('Nächste Folge', () => navigate({
+    if (following) tools.append(button('Nächste Folge', () => session.room ? session.room.next(following) : navigate({
       name: 'player', title, episode: following
     }, { replace: true }), { focus: 'next-episode' }))
     if (typeof panel.requestFullscreen === 'function') {
@@ -1208,6 +1422,7 @@
       video, panel, title, episode, variants: [], tried: [], selected: null, qualityMode: 'best', ready: false, finished: false,
       lastSave: -5, position: 0, deadline: null, countdownId: null, controlsTimer: null, playing: false,
       showControls, handleMediaKey, setPlayback, seekTo, beginSeek, finishSeek, cancelSeek, closeMenu,
+      seeking: () => Boolean(seekGesture), clearLoading: () => { clearDeadline(); overlay.hidden = true },
       requests: new AbortController(), more:false, waitingForSource:false, recovering:false,
       markers: {}, usedMarkers: new Set(), activeMarker: null, undo: null, manualSeekTarget: null,
     }
@@ -1218,6 +1433,16 @@
     const saved = lastViewed(title, episode)
     session.position = route.position ?? (saved && !saved.finished ? saved.seconds : 0)
     session.playing = route.startPlaying !== false
+    if (route.together) {
+      session.playing = false
+      session.room = party.attach(session, tools)
+      if (!session.room) { party.dismiss(); return }
+    }
+    session.tracker = features.track(session)
+    const adaptive = KinoAdaptive.create({session,features,swap:(variant,shouldPlay) => {
+      session.tried = []
+      load(variant,shouldPlay)
+    }})
     let reopenTracks = route.openTracks
     for (const list of [video.audioTracks, video.textTracks]) {
       for (const event of ['addtrack','removetrack']) list?.addEventListener?.(event, () => {
@@ -1247,18 +1472,27 @@
     }
     video.addEventListener('loadedmetadata', () => {
       if (playing !== session || !session.selected) return
+      if (!adaptive.validate()) return
+      if (session.expectedLength && (!Number.isFinite(video.duration) ||
+          Math.abs(session.expectedLength - video.duration) > Math.min(2, Math.max(.5, session.expectedLength*.001)))) {
+        useFallback()
+        return
+      }
+      session.expectedLength = 0
       if (session.position > 0 && Number.isFinite(video.duration)) {
         video.currentTime = Math.min(session.position, Math.max(0, video.duration - .25))
       }
       session.ready = true
       window.KinoTracks?.restore(video, pref)
       refreshTrackButton()
-      setPlayback(session.playing)
+      setPlayback(session.room ? false : session.playing, true)
+      if (session.room && (native || video.readyState >= 3)) session.room.playable()
       if (reopenTracks) {
         reopenTracks = false
         if (!trackButton.hidden) toggleTracks()
       }
     })
+    video.addEventListener('canplay', () => { if (playing === session) session.room?.playable() })
     video.addEventListener('timeupdate', () => {
       if (playing !== session || seekGesture) return
       displayPosition(video.currentTime)
@@ -1269,6 +1503,7 @@
       if (playing !== session || !session.selected) return
       clearDeadline()
       overlay.hidden = true
+      session.room?.playable()
       refreshTrackButton()
       play.textContent = 'Pause'
       scheduleHide()
@@ -1286,6 +1521,7 @@
       if (playing !== session || !session.playing || seekGesture?.pausedForPreview) return
       overlay.hidden = false
       overlay.textContent = 'Wird geladen …'
+      session.room?.wait()
       armDeadline(9500)
     })
     video.addEventListener('error', () => {
@@ -1306,7 +1542,7 @@
       const index = episodes.findIndex(value => episodeKey(value) === episodeKey(episode))
       const next = title.isSeries && episodes[index + 1]
       if (sleepAfterEpisode) { sleepAfterEpisode = false; refreshSleepTimer(); return }
-      if (next && preferences.autoNext) nextEpisode(next)
+      if (next && preferences.autoNext && (!session.room || session.room.isHost())) nextEpisode(next)
     })
 
     function requestMarkers() {
@@ -1347,7 +1583,7 @@
           session.manualSeekTarget >= segment[0] && session.manualSeekTarget < end
         if (!manualLanding && session.usedMarkers.has(key)) continue
         session.activeMarker = { name, key, range: segment }
-        if (preferences.autoSkip && !manualLanding && name !== 'recap' && !video.paused) {
+        if (preferences.autoSkip && !session.room && !manualLanding && name !== 'recap' && !video.paused) {
           session.usedMarkers.add(key)
           session.undo = { position: now, until: Date.now() + 7000 }
           seekTo(end)
@@ -1366,10 +1602,12 @@
       session.more = more
       session.variants = (Array.isArray(received) ? received : []).map((item, index) => ({
         url: safeURL(item.url), height: Number(item.height) || 0,
-        source: Number.isInteger(item.source) ? item.source : index,
+        source: Number.isInteger(item.source) ? item.source : 0,
+        group:item.group || 'default', language:item.language || title.language || '',
+        edition:item.edition || title.edition || '', bitrate:Number(item.bitrate) || 0, adaptive:item.adaptive === true,
         sourceName: item.sourceName || 'Quelle ' + (index + 1)
       })).filter(item => item.url).sort((a,b) => b.height - a.height || a.source - b.source)
-      qualityButton.hidden = session.variants.length < 2
+      qualityButton.hidden = session.variants.length < 2 && !session.variants.some(KinoAdaptive.adaptive)
       if (session.selected) updateQualityLabel(session.selected)
       if (!quality.hidden && session.variants.length) {
         const selected = quality.contains(document.activeElement) && document.activeElement.dataset.focus
@@ -1380,35 +1618,50 @@
     }
 
     function autoVariant() {
-      const measured = session.variants.filter(variant => variant.height > 0)
-      const downlink = Number(navigator.connection?.downlink)
-      const target = navigator.connection?.saveData ? 480 : !downlink || downlink >= 25 ? Infinity : downlink >= 10 ? 1080 : downlink >= 5 ? 720 : 480
-      return measured.find(variant => variant.height <= target) || measured[measured.length - 1] || session.variants[0]
+      return adaptive.initial(session.variants,session.selected || adaptive.first(session.variants))
     }
 
     try {
-      const manual = rememberQuality && pref.mode === 'manual'
-      const preferredHeight = manual ? pref.height : 0
+      const suggested = await adaptive.prepare()
+      if (id !== generation || playing !== session) return
+      const manual = route.manualHeight != null || rememberQuality && pref.mode === 'manual'
+      const preferredHeight = manual ? route.manualHeight ?? pref.height : 0
       const received = await window.KinoProvider.sources(episode, {
-        signal:session.requests.signal, preferredHeight, preferredSource:manual ? pref.source : undefined,
-        onUpdate:updateVariants,
+        signal:session.requests.signal, preferredHeight, preferredSource:manual ? pref.source : suggested,
+        onUpdate:updateVariants, onFailure:adaptive.noteFailure,
       })
       if (id !== generation || playing !== session) return
       if (!session.variants.length) updateVariants(received, false)
       if (!session.variants.length) throw new Error('Für diese Auswahl ist gerade keine abspielbare Quelle verfügbar.')
-      let first = session.variants[0]
-      if (rememberQuality && pref.mode === 'auto') {
-        first = autoVariant()
+      let first = adaptive.first(session.variants,suggested)
+      if (manual) {
+        const available = session.variants.filter(row => row.height === preferredHeight)
+        const exact = adaptive.first(available,pref.source)
+        if (!exact && preferredHeight != null) {
+          session.qualityMode = 'manual'
+          session.manualHeight = preferredHeight
+          if (session.more) {
+            session.waitingForSource = true
+            overlay.textContent = 'Gewählte Auflösung wird gesucht …'
+            requestMarkers()
+            return
+          }
+          void tryCatalog('Die manuelle Qualität ist nicht verfügbar. Wähle eine andere Stufe oder versuche es erneut.')
+          return
+        }
+        if (exact) {
+          first = exact
+          session.manualHeight = preferredHeight
+          session.qualityMode = 'manual'
+        }
+      } else if (rememberQuality && pref.mode === 'auto' || KinoAdaptive.adaptive(first)) {
+        first = adaptive.initial(session.variants,first)
         session.qualityMode = 'auto'
-      } else if (rememberQuality && pref.mode === 'manual') {
-        first = session.variants.find(row => row.height === pref.height && row.source === pref.source) ||
-          session.variants.find(row => row.height === pref.height) ||
-          session.variants.find(row => row.height > 0 && row.height < pref.height) ||
-          session.variants[session.variants.length - 1]
-        session.qualityMode = first.height === pref.height ? 'manual' : 'auto'
       }
       const previous = session.variants.find(row => row.url === route.selectedURL)
       if (previous) { first = previous; session.qualityMode = route.mode || 'best' }
+      if (session.qualityMode === 'manual') session.manualHeight = first.height
+      session.expectedLength = route.expectedLength
       load(first, session.playing)
       requestMarkers()
     } catch (error) {
@@ -1417,12 +1670,15 @@
     }
 
     function load(variant, shouldPlay) {
+      session.tracker?.stop()
       cancelSeek(false)
       clearDeadline()
       session.waitingForSource = false
       if (session.ready && Number.isFinite(video.currentTime) && video.currentTime > 0) session.position = video.currentTime
       session.ready = false
       session.selected = variant
+      adaptive.use(variant)
+      session.room?.loadingMedia()
       trackMenu.hidden = true
       trackButton.hidden = true
       session.playing = shouldPlay
@@ -1432,6 +1688,7 @@
       overlay.textContent = 'Quelle wird geladen …'
       showControls()
       updateQualityLabel(variant)
+      if (native) video.adaptive = KinoAdaptive.adaptive(variant)
       video.src = variant.url
       video.load()
       armDeadline(18000)
@@ -1440,15 +1697,22 @@
     function useFallback() {
       if (playing !== session || session.recovering) return
       clearDeadline()
-      const candidate = session.variants.find(variant => !session.tried.includes(variant.url))
+      if (!session.waitingForSource) adaptive.failure()
+      if (session.ready && Number.isFinite(video.duration)) session.expectedLength = video.duration
+      const compatible = session.variants.filter(variant => !session.tried.includes(variant.url) && !adaptive.rejected(variant) &&
+        KinoAdaptive.compatible(session.selected || title,variant) &&
+        (session.qualityMode !== 'manual' || variant.height === session.manualHeight))
+      const candidate = adaptive.first(compatible)
       if (candidate) {
-        session.qualityMode = 'auto'
+        if (session.qualityMode !== 'manual') session.qualityMode = 'auto'
         load(candidate, session.playing)
       } else if (session.more) {
         session.waitingForSource = true
         overlay.hidden = false
         overlay.textContent = 'Weitere Quellen werden geladen …'
-      } else void tryCatalog('Die verfügbaren Quellen konnten nicht abgespielt werden.')
+      } else void tryCatalog(session.qualityMode === 'manual' ?
+        'Die manuelle Qualität ist gerade nicht verfügbar. Wähle eine andere Qualität oder versuche es erneut.' :
+        'Die verfügbaren Quellen konnten nicht abgespielt werden.')
     }
 
     async function tryCatalog(reason) {
@@ -1476,7 +1740,8 @@
         showPlaybackError(reason)
         return
       }
-      navigate({name:'player', title:alternative, episode:match, position:session.position,
+      navigate({name:'player', title:alternative, episode:match, position:session.position, together:route.together,
+        manualHeight:session.qualityMode === 'manual' ? session.manualHeight : undefined, expectedLength:session.expectedLength,
         startPlaying:session.playing, excluded:[...excluded]}, {replace:true})
     }
 
@@ -1490,13 +1755,7 @@
       session.deadline = setTimeout(() => {
         if (playing !== session) return
         if (native) { switchRenderer(false, true); return }
-        const lower = session.qualityMode !== 'manual' && session.variants.find(variant =>
-          variant.height < session.selected.height && !session.tried.includes(variant.url))
-        if (lower) {
-          session.qualityMode = 'auto'
-          load(lower, session.playing)
-        }
-        else useFallback()
+        useFallback()
       }, delay)
     }
 
@@ -1510,14 +1769,18 @@
       session.selected = null
       video.pause()
       play.disabled = true
+      // A single replacement resolution still needs a reachable manual choice.
+      if (session.variants.length) qualityButton.hidden = false
       overlay.hidden = false
       overlay.replaceChildren(el('p', '', text), button('Erneut versuchen', showPlayer, { className: 'action primary', focus: 'retry' }))
       showControls()
       focusElement(overlay.querySelector('button'))
+      session.room?.failed()
     }
 
     function showPlayer() {
-      navigate({ name: 'player', title, episode }, { replace: true })
+      navigate({ name: 'player', title, episode, together:route.together, position:session.position,
+        manualHeight:session.qualityMode === 'manual' ? session.manualHeight : undefined }, { replace: true })
     }
 
     function scheduleHide() {
@@ -1556,7 +1819,8 @@
       setPlayback(session.ready ? video.paused : !session.playing)
     }
 
-    function setPlayback(shouldPlay) {
+    function setPlayback(shouldPlay, fromRoom = false) {
+      if (session.room && !fromRoom) { session.room.direct(shouldPlay ? 'play' : 'pause', video.currentTime); return }
       cancelSeek(false)
       session.playing = shouldPlay
       if (!session.ready) return
@@ -1609,6 +1873,7 @@
     }
 
     function pauseForPreview(gesture) {
+      if (session.room) return
       if (!video.paused) {
         gesture.pausedForPreview = true
         clearDeadline()
@@ -1708,12 +1973,15 @@
       seekTo(video.currentTime + offset, true)
     }
 
-    function seekTo(seconds, manual = false) {
+    function seekTo(seconds, manual = false, fromRoom = false) {
+      if (session.room && !fromRoom) { session.room.direct('seek', seconds); return }
       session.position = Math.max(0, seconds)
       if (!session.ready || !Number.isFinite(video.duration)) return
       session.position = clampPosition(session.position)
       session.manualSeekTarget = manual ? session.position : null
       if (manual) session.undo = null
+      session.tracker?.flush()
+      adaptive.seek()
       if (session.finished) {
         session.finished = false
         play.textContent = '▶ Abspielen'
@@ -1739,8 +2007,10 @@
       if (playing !== session || !session.selected) return
       const position = session.ready && video.currentTime > 0 ? video.currentTime : session.position
       rememberTracks({samsung:useSamsung})
-      navigate({name:'player', title, episode, position, selectedURL:session.selected.url,
+      navigate({name:'player', title, episode, position, selectedURL:session.selected.url, together:route.together,
         mode:session.qualityMode, startPlaying:session.playing, excluded:[...excluded],
+        manualHeight:session.qualityMode === 'manual' ? session.manualHeight : undefined,
+        expectedLength:session.ready && Number.isFinite(video.duration) ? video.duration : session.expectedLength,
         native:useSamsung, nativeFailed:failed, openTracks:!failed}, {replace:true})
     }
 
@@ -1821,6 +2091,9 @@
         const option = button(label, () => {
           quality.hidden = true
           session.qualityMode = mode
+          session.manualHeight = mode === 'manual' ? variant.height : undefined
+          session.expectedLength = 0
+          adaptive.clear()
           if (rememberQuality) {
             try { store.rememberPlayback(title.url, {mode, height:variant.height, source:variant.source}) }
             catch { /* Keep this selection for the current video. */ }
@@ -1837,9 +2110,12 @@
           (mode !== 'manual' || session.selected?.url === variant.url)))
         quality.append(option)
       }
-      choice('Beste Qualität', 'best', session.variants[0])
+      if (!session.variants.every(KinoAdaptive.adaptive)) choice('Beste Qualität', 'best', session.variants[0])
       choice('Automatisch', 'auto', autoVariant())
-      for (const variant of session.variants) choice(qualityLabel(variant), 'manual', variant)
+      for (const variant of session.variants) {
+        if (KinoAdaptive.adaptive(variant) && session.variants.length === 1) continue
+        choice(qualityLabel(variant), 'manual', variant)
+      }
     }
 
     function updateQualityLabel(variant) {
@@ -1860,7 +2136,11 @@
       let seconds = 8
       const heading = el('h2', '')
       const tick = () => { heading.textContent = 'Nächste Folge in ' + seconds + ' s' }
-      const open = () => navigate({ name: 'player', title, episode: next }, { replace: true })
+      const open = () => {
+        clearInterval(session.countdownId)
+        if (session.room) { countdown.hidden = true; void session.room.next(next) }
+        else navigate({ name: 'player', title, episode: next }, { replace: true })
+      }
       const actions = el('div', 'action-row')
       actions.append(button('Jetzt abspielen', open, { className: 'action primary', focus: 'play-next' }),
         button('Abbrechen', () => {
@@ -1884,7 +2164,11 @@
     const directionVector = arrows[direction]
     const active = document.activeElement
     const grid = active?.parentElement
-    if (!includeOffscreen && directionVector[1] && grid?.classList.contains('grid')) {
+    if (directionVector[0] && grid?.classList.contains('rail')) {
+      focusElement(directionVector[0] > 0 ? active.nextElementSibling : active.previousElementSibling)
+      return
+    }
+    if (!includeOffscreen && directionVector[1] && grid?.classList.contains('grid') && !grid.classList.contains('rail')) {
       const cells = Array.from(grid.children)
       const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length
       const index = cells.indexOf(active)
@@ -1895,7 +2179,8 @@
       }
     }
     const candidates = Array.from(document.querySelectorAll('button:enabled, input:enabled, textarea:enabled')).filter(node => {
-      return node !== active && node.getClientRects().length && !node.closest('[hidden]')
+      return node !== active && node.getClientRects().length && !node.closest('[hidden],[inert]')
+        && (!playing?.room?.visible() || node.closest('.room-overlay'))
         && (!document.fullscreenElement || document.fullscreenElement.contains(node))
     })
     if (!active || active === document.body) {
@@ -1922,7 +2207,8 @@
     const key = keyNames[event.keyCode] || event.key
     const session = playing
     const backKey = ['Escape', 'Back', 'GoBack', 'BrowserBack'].includes(key)
-    if (session?.beginSeek(key, event)) {
+    if (session?.room?.key(event, key)) { event.preventDefault(); return }
+    if (!session?.room?.visible() && session?.beginSeek(key, event)) {
       event.preventDefault()
       return
     }
@@ -1930,7 +2216,7 @@
       event.preventDefault()
       return
     }
-    if (session && (key === 'Enter' || arrows[key])) {
+    if (session && !session.room?.visible() && (key === 'Enter' || arrows[key])) {
       if (key === 'Enter' && event.repeat) {
         event.preventDefault()
         return
@@ -1971,15 +2257,20 @@
     if (target) navigate({ name: target.dataset.action }, { reset: true })
   })
   function hidePlayer() {
-    if (playing) { playing.cancelSeek(); savePosition(playing) }
+    if (playing) { playing.cancelSeek(); playing.tracker?.stop(); savePosition(playing) }
   }
   window.addEventListener('blur', () => playing?.cancelSeek())
   window.addEventListener('pagehide', hidePlayer)
-  document.addEventListener('visibilitychange', () => { if (document.hidden) hidePlayer() })
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) hidePlayer()
+    else features?.schedule(300)
+  })
+  window.addEventListener('online', () => features?.schedule(300))
   store = KinoLibrary.create({
     getActive: () => activeEpisodeID,
     onChange: () => {
       library = store.view()
+      features?.activate()
       catalog = null
       searchResults = null
       if (bindingAccount) return
@@ -2005,6 +2296,8 @@
       bindingAccount = true
       try {
         if (playing) releasePlayer()
+        party?.reset()
+        KinoTVGuide.clear()
         stack = []
         if (route.name !== 'sync') {
           generation++
@@ -2024,11 +2317,17 @@
     getPending: () => store.pending(),
     acknowledge: rows => store.acknowledge(rows),
     onChange(state) {
+      if (state.connected && !syncState.connected) features?.schedule(700)
       if (refreshSyncSettings) refreshSyncSettings()
       else syncState = state
     }
   })
   sync = { flush: () => account.exchange() }
+  features = KinoTVProfile.create({store, account, notify:kind => {
+    if (kind === 'home' && route.name === 'home') { route.focus = document.activeElement?.dataset.focus; show() }
+  }})
+  party = KinoTVParty.create({root, el, button, focus:focusElement, navigate, route:() => route, store,
+    account, historyFor, poster, timeLabel})
   accountPoll = setInterval(() => {
     if (!document.hidden && account.status().qrUrl) {
       void account.pollSignIn().catch(error => {
@@ -2036,7 +2335,7 @@
       })
     }
   }, 2500)
-  window.addEventListener('pagehide', () => { clearInterval(accountPoll); account.close?.() })
+  window.addEventListener('pagehide', () => { clearInterval(accountPoll); features.close(); party.reset(); account.close?.() })
   function playStartupIntro() {
     if (!intro) { show(); return }
     if (!preferences.startup) {

@@ -200,7 +200,8 @@
       var reply;
       try {
         reply = await global.KinoTransport.request(target.href, {method: body === undefined ? 'GET' : 'POST',
-          headers: headers, body: payload, allowedHosts: [config.host], maxBytes: MAX_BYTES, dns: 'system', redirect: 'error'});
+          headers: headers, body: payload, allowedHosts: [config.host], maxBytes: MAX_BYTES, dns: 'system', redirect: 'error',
+          priority: path === '/rest/v1/rpc/kinotix_room' ? 'together' : undefined});
       } catch (_) { throw failure('Der KinoTix-Kontodienst ist gerade nicht erreichbar.'); }
       if (!reply || reply.url !== target.href) throw failure('Der KinoTix-Kontodienst hat unerwartet weitergeleitet.');
       if (reply.status < 200 || reply.status >= 300) {
@@ -416,6 +417,14 @@
       ensureCurrent(attempt);
       return result;
     }
+    // Only these two RPCs are exposed. Tokens never leave this account closure.
+    async function features(name, value) {
+      if (!owner || state.signingOut || !['room', 'profile'].includes(name) ||
+          !value || typeof value !== 'object' || Array.isArray(value)) {
+        throw failure('Melde dich mit deinem Hauptprofil an.');
+      }
+      return authenticated('/rest/v1/rpc/kinotix_' + name, {p: value}, generation);
+    }
     async function readRows(kind, count, maximum, attempt) {
       var rows = [];
       for (var offset = 0; offset < maximum; offset += count) {
@@ -506,7 +515,7 @@
     }
 
     return {start: start, beginSignIn: beginSignIn, pollSignIn: pollSignIn, confirmSignIn: confirmSignIn,
-      cancelSignIn: cancelSignIn, signOut: signOut, exchange: exchange, status: status};
+      cancelSignIn: cancelSignIn, signOut: signOut, exchange: exchange, status: status, features: features};
   }
 
   global.KinoAccount = {create: create};

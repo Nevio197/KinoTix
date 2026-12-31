@@ -15,11 +15,15 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parent
 WIDGET_FILES = ('config.xml', 'index.html', 'style.css', 'app.js', 'icon.png',
                 'provider.js', 'formats.js', 'account.js', 'library.js', 'transport.js', 'media-tracks.js',
-                'qrcode.js', 'supabase.json', 'font.woff2')
+                'qrcode.js', 'supabase.json', 'font.woff2', 'metadata.js', 'design.js',
+                'kino-core.js', 'kino-room.js', 'film-data.json', 'film-model.json', 'guide.js', 'together.js',
+                'profile.js', 'wrapped.js', 'trip.js', 'adaptive.js', 'FILM-NOTICES.txt',
+                'mp4box.js', 'trailer-stream.js')
 TRANSPORT_FILES = ('tizen-fetch.js', 'tizen-fetch.wasm', 'tizen-fetch.data')
 SIGNATURE_FILES = ('author-signature.xml', 'signature1.xml')
 LICENSE_FILES = ('emscripten.txt', 'curl.txt', 'openssl.txt', 'zlib.txt', 'musl.txt',
-                 'libcxx.txt', 'libcxxabi.txt', 'mozilla-ca.txt', 'qrcode.txt', 'components.txt', 'inter.txt')
+                 'libcxx.txt', 'libcxxabi.txt', 'mozilla-ca.txt', 'qrcode.txt', 'components.txt', 'inter.txt',
+                 'mp4box.txt')
 
 
 def account_configuration():

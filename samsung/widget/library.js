@@ -249,6 +249,8 @@
       playback,
       rememberPlayback,
       profile: () => activeProfile,
+      primary: () => Boolean(owner && activeProfile === primaryProfile),
+      scope: () => storageKey + '.features.' + encodeURIComponent(activeProfile),
       profiles: () => [primaryProfile, ...data.profileData.map(item => item.name)],
       setProfile,
       addProfile,

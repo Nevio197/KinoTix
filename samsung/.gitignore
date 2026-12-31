@@ -10,3 +10,4 @@ tizen-fetch.js
 .DS_Store
 __pycache__/
 *.pyc
+/tests/node_modules/

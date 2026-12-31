@@ -11,7 +11,7 @@
         const expression = new RegExp(data.pattern, 'g')
         const result = []
         let remaining = 500000
-        for (const input of data.texts) {
+        for (const [script, input] of data.texts.entries()) {
           if (typeof input !== 'string' || remaining <= 0) break
           const value = input.slice(0, Math.min(100000, remaining))
           remaining -= value.length
@@ -24,7 +24,7 @@
           for (let match; (match = expression.exec(value)) !== null;) {
             if (match[1] && (data.groups === 1 || match[2])) {
               result.push(data.groups === 1 ? match[1].slice(0, 2048) :
-                {height: Number(match[1]), url: match[2].slice(0, 2048)})
+                {height: Number(match[1]), url: match[2].slice(0, 2048), script})
             }
             if (result.length >= 20) break
             if (!match[0].length) expression.lastIndex++
@@ -42,7 +42,7 @@
   const sourceLimit = 30
   const textLimit = 2 * 1024 * 1024
   const indexLimit = 14 * 1024 * 1024
-  const mediaPath = /\.(?:mp4|m4v|webm|mov|ogv|m3u8|mkv|ts)$/i
+  const mediaPath = /\.(?:mp4|m4v|webm|mov|ogv|m3u8|mpd|mkv|ts)$/i
   const decorative = /(?:^|[_.-])(?:logo|icon|placeholder|spacer|blank|spinner|no[-_]?image)(?=[_.-]|$)/i
   let catalogs = new Map()
   let media = new Map()
@@ -135,7 +135,9 @@
     const target = F.https(url, allowedHosts)
     try {
       const response = await window.KinoTransport.request(target.href, {...request, allowedHosts, maxBytes: limit})
-      if (response.status < 200 || response.status >= 300) throw Error(`Die Quelle antwortet mit HTTP ${response.status}.`)
+      if (response.status < 200 || response.status >= 300) {
+        throw Object.assign(Error(`Die Quelle antwortet mit HTTP ${response.status}.`), {status:response.status})
+      }
       if (typeof response.body !== 'string' || !response.body.length || new TextEncoder().encode(response.body).length > limit) {
         throw Error('Die Quelle liefert ungültige oder zu große Daten.')
       }
@@ -212,7 +214,7 @@
       const address = F.safeAddress(node.getAttribute('href'), base, catalogHosts(source))
       if (!address) continue
       const item = catalogTitle(source, address.href, title, listingPoster(node, title, base, source))
-      if (item) results.set(item.url, item)
+      if (item) results.set(item.url, Object.assign(item, window.KinoMetadata?.listing(node)))
     }
     return [...results.values()]
   }
@@ -625,8 +627,16 @@
     }
     const {source, url: requested} = titleSource(id)
     // Profile-specific hints must not survive a profile switch via titleCache.
-    const forSelection = entry => ({...entry, isSeries: entry.isSeries || item.isSeries === true,
-      poster: entry.poster || F.safeAddress(item.poster)?.href || ''})
+    const forSelection = entry => {
+      const matches = item.imdb && entry.imdb ? item.imdb===entry.imdb :
+        identity(item)?.name===identity(entry)?.name && (!item.year || !entry.year || item.year===entry.year)
+      const extra = matches && window.KinoMetadata ? KinoMetadata.properties(item) : {}
+      const result = {...extra,...entry, isSeries: entry.isSeries || item.isSeries === true,
+        poster: entry.poster || F.safeAddress(item.poster)?.href || ''}
+      if (!result.imdb && extra.imdb) result.imdb=extra.imdb
+      if (!result.year && extra.year) result.year=extra.year
+      return result
+    }
     const cached = titleCache.get(id)
     if (cached && cached.until > Date.now()) return forSelection(cached.item)
     const ticket = epoch
@@ -691,15 +701,16 @@
       episodes,
     }
     if (ticket !== epoch || catalogs.get(source.id) !== source) throw Error('Der Katalog hat sich geändert. Öffne den Titel erneut.')
-    titleCache.set(id, {until: Date.now() + 600000, item: result})
+    if (window.KinoMetadata) Object.assign(result, KinoMetadata.detail(page, result, url, resourceHosts(source)))
+    boundedCache(titleCache, id, {until: Date.now() + 600000, item: result}, 120)
     return forSelection(result)
   }
 
-  function addVariant(result, seen, source, base, raw, height) {
+  function addVariant(result, seen, source, base, raw, height, attributes = {}) {
     const url = F.safeAddress(raw, base, source.mediaHosts)
     if (!url || seen.has(url.href) || result.length >= 10) return
     seen.add(url.href)
-    result.push({url: url.href, height: Number.isInteger(height) && height >= 0 && height <= 4320 ? height : 0})
+    result.push({...attributes, url: url.href, height: Number.isInteger(height) && height >= 0 && height <= 4320 ? height : 0})
   }
 
   // Read a single literal file from a Playerjs options object. Nested options
@@ -751,20 +762,26 @@
     const response = await readPage(address.href, hosts, textLimit, {priority:'playback', signal})
     const base = response.url
     if (source.mediaHosts.includes(base.hostname) && /^#EXTM3U(?:\r?\n|$)/.test(response.body.trimStart())) {
-      return [{url: base.href, height: 0}]
+      return [{url: base.href, height: 0, adaptive:true}]
     }
     const page = safeTree(response.body)
     const variants = [], seen = new Set()
     const scripts = find(page, 'script:not([src])').slice(0, 100).map(script => script.textContent || '')
     if (source.player.variants) {
       for (const match of await matchPattern(source.player.variants, scripts, 2)) {
-        addVariant(variants, seen, source, base, literalSource(match.url), match.height)
+        addVariant(variants, seen, source, base, literalSource(match.url), match.height, {group:'script-'+match.script})
       }
     }
+    const containers = find(page, 'video')
     for (const video of find(page, 'video[src],video source[src]').slice(0, 10)) {
       const height = Number((video.getAttribute('data-height') || video.getAttribute('height') ||
         video.getAttribute('label') || '0').replace(/[pP]$/, ''))
-      addVariant(variants, seen, source, base, video.getAttribute('src'), height)
+      const parent = video.closest('video')
+      const field = name => video.getAttribute(name) || parent?.getAttribute(name)
+      addVariant(variants, seen, source, base, video.getAttribute('src'), height, {
+        group:'video-' + containers.indexOf(parent), language:window.KinoMetadata?.language(field('data-language') || field('srclang')),
+        bitrate:Number(field('data-bitrate')) || 0, edition:field('data-edition')?.slice(0,64) || ''
+      })
     }
     if (!variants.length) {
       for (const raw of playerFiles(scripts)) addVariant(variants, seen, source, base, raw, 0)
@@ -772,7 +789,7 @@
     return variants.sort((a, b) => b.height - a.height)
   }
 
-  async function sources(episode, {signal, onUpdate, preferredHeight, preferredSource} = {}) {
+  async function sources(episode, {signal, onUpdate, onFailure, preferredHeight, preferredSource} = {}) {
     let entry = episodeSources.get(episode)
     if (!entry && F.isMediaID(episode?.titleURL)) {
       const item = media.get(episode.titleURL)
@@ -820,7 +837,11 @@
           for (const variant of variants) {
             if (!result.has(variant.url)) result.set(variant.url, {...variant, source:index, sourceName:'Quelle ' + (index + 1)})
           }
-        } catch (error) { failures++; firstError ||= error }
+        } catch (error) {
+          if (current()) onFailure?.(index,[404,410,451].includes(error.status) || error.status >= 500)
+          failures++
+          firstError ||= error
+        }
         pending.delete(index)
         remaining--
         if (!current() || !remaining || started) publish()
@@ -897,6 +918,8 @@
       seen.add(source.origin)
       const title = await matchCatalog(source, wanted, active, signal)
       if (!title || !active()) continue
+      if (item.edition && item.edition !== title.edition || item.language && title.language &&
+          ![title.language,...(title.languages || [])].includes(item.language)) continue
       if (coordinate && !title.episodes.some(e => e.season === coordinate.season && e.episode === coordinate.episode)) continue
       const episodes = await Promise.all(title.episodes.map(async e => {
         const episode = {...e, titleURL:item.url, id:await F.episodeID(item.url, e.season, e.episode)}
@@ -1028,5 +1051,26 @@
     ]
   }
 
-  window.KinoProvider = {setCatalogs, setMedia, home, search, categories, categoryPage, detail, playableDetail, alternate, sources, markers, diagnostics}
+  // Names from a sitemap are discovery hints. A preview or a room still needs
+  // verified details before it can use these entries.
+  async function inventory(limit = 4000) {
+    const ticket = epoch
+    const records = await Promise.allSettled([...catalogs.values()].flatMap(source =>
+      source.index ? [homeOne(source), readIndex(source)] : [homeOne(source)]))
+    if (ticket !== epoch) return []
+    const items = new Map([...media.values()].map(title => [title.url, title]))
+    for (const row of records) {
+      if (row.status !== 'fulfilled') continue
+      for (const item of row.value) {
+        if (items.size >= limit) break
+        if (!items.has(item.url)) items.set(item.url, item)
+      }
+    }
+    return [...items.values()].map(item => {
+      const cached = titleCache.get(item.url)
+      return cached && cached.until > Date.now() ? cached.item : item
+    })
+  }
+
+  window.KinoProvider = {setCatalogs, setMedia, home, search, inventory, categories, categoryPage, detail, playableDetail, alternate, sources, markers, diagnostics}
 })()

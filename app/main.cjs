@@ -595,7 +595,7 @@ async function poll(info, view, token) {
     if (!info.resumed) {
       const resume = Math.min(info.resumePosition,Math.max(0,value.duration-.1))
       if (value.readyState<2 || value.seeking) return
-      if (resume>0 && !info.resumeRequested) {
+      if (resume>0 && !info.resumeRequested && Math.abs(value.time-resume)>.03) {
         info.resumeRequested=true
         if (!await control(frame,'seek',resume) && token===playToken) recoverVariant(info)
         return
@@ -695,8 +695,9 @@ function mountVariant(title,episode,profile,selection,details,requestID) {
   const local={...episode.segments,...variant.segments}
   const saved=profile.history[title.url]
   const previous=sharesHistory(saved,title)?saved?.episodes[episode.season+':'+episode.episode]:null
-  const resumePosition=Number.isFinite(details.position) && details.position>=0?details.position:
-    previous && !previous.finished?previous.time:0
+  const resumePosition=community.initialPosition(details) ??
+    (Number.isFinite(details.position) && details.position>=0?details.position:
+    previous && !previous.finished?previous.time:0)
   const info = playback = {mounted:Date.now(),contents:view,audioReady:false,title,episode,profile,selection,
     excludedCatalogs:details.excludedCatalogs instanceof Set ? details.excludedCatalogs : new Set(),
     skipped:details.skipped instanceof Set ? details.skipped : new Set(),request:details,requestID,resumePosition,
@@ -720,7 +721,8 @@ function mountVariant(title,episode,profile,selection,details,requestID) {
     notice:details.notice ?? (title.offline ? 'Offline · Auf diesem Gerät' : title.playbackProvider ? 'Wiedergabe über '+title.playbackProvider : null),
     captions:episode.captions?.map(({label,language})=>({label,language})),audioChoice:info.audioChoice,subtitleChoice:info.subtitleChoice,audioLanguage:deviceLibrary.audioLanguage(),
     macOS:process.platform==='darwin'})
-  const address=isPlaylist(variant)?JSON.stringify({url:variant.url,hls:true,height:fixedHeight(info)}):variant.url
+  const hls=isPlaylist(variant)
+  const address=hls || resumePosition>0 ? JSON.stringify({url:variant.url,hls,height:fixedHeight(info),resumePosition}):variant.url
   void view.loadFile(path.join(__dirname,'media.html'),{hash:encodeURIComponent(address)})
     .catch(()=>{if (token===playToken) recoverVariant(info)})
   timer=setInterval(()=>void poll(info,view,token).catch(()=>{}),details.together ? 150 : 450)

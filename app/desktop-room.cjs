@@ -1,6 +1,6 @@
 const {Client,code}=require('./kino-room.js')
 const {ids,sha,matchesMedia}=require('./discovery.cjs')
-const {norm,correction}=require('./kino-core.js')
+const {norm,correction,target}=require('./kino-core.js')
 const {track}=require('./playback-plan.cjs')
 const qrCode=require('./vendor/qr.cjs')
 
@@ -54,6 +54,12 @@ function desktopRoom({cloud,discover,notify,remember,player,control,update,comma
     return true
   }
   const rejected=info=>isCurrent(info) && !me(state())?.ready && me(state())?.reason==='version'
+  function initialPosition(details) {
+    if (!isCurrent({request:details}) || !state().started || !client.online || Date.now()-clock>=5000) return null
+    // On a replacement source start directly at the room clock. This is a
+    // local decoder hint only. The new source still needs a successful ready.
+    return target(state(),client.now())
+  }
   const report=message=>{if(live) update({notice:message})}
   async function members(epoch,room) {
     const items=await discover.candidates()
@@ -130,10 +136,19 @@ function desktopRoom({cloud,discover,notify,remember,player,control,update,comma
   async function act(op,payload={}) {
     const epoch=generation,room=state()?.room
     verify(epoch,payload.room)
-    if (op==='vote' && ['yes','no','later'].includes(payload.vote)) return client.send(op,{id:payload.id,vote:payload.vote})
-    if (op==='watch') {
-      preferred=selection.get(payload.id)
-      return client.send(op,{id:payload.id})
+    if (op==='watch' || op==='vote' && ['yes','no','later'].includes(payload.vote)) {
+      const item=selection.get(payload.id)
+      const current=()=>item && selection.get(payload.id)===item && state()?.mode==='match' &&
+        state()?.items?.includes(payload.id) && (op!=='watch' || state().matches.includes(payload.id))
+      if (!current()) throw Error('Der Film ist nicht mehr in der gemeinsamen Auswahl.')
+      if (op==='watch' || payload.vote==='yes') {
+        const available=await discover.confirmChoice(payload.id,item)
+        verify(epoch,room)
+        if (!current()) throw Error('Die Auswahl wurde inzwischen geändert. Wähle den Film erneut.')
+        if (!available) throw Error('Keine passende Quelle für diesen Film. Prüfe deine Dateien oder aktualisiere die Auswahl.')
+        if (op==='watch') preferred=available.title
+      }
+      return client.send(op,{id:payload.id,...(op==='vote' && {vote:payload.vote})})
     }
     if (op==='lock') return client.send(op,{locked:Boolean(payload.locked)})
     if (op==='start') {
@@ -258,6 +273,6 @@ function desktopRoom({cloud,discover,notify,remember,player,control,update,comma
     preferred=preparing=undefined
     selection=new Map()
   }
-  return {state,session,open,act,drive,tick,check,next,ready,suspend,isCurrent,canRecord,rejected,stop(){live=false;suspend()}}
+  return {state,session,open,act,drive,tick,check,next,ready,suspend,isCurrent,canRecord,rejected,initialPosition,stop(){live=false;suspend()}}
 }
 module.exports={desktopRoom,invitation,inviteText,mediaKey}

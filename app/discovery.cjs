@@ -1,4 +1,5 @@
 const {createHash}=require('node:crypto')
+const files=require('node:fs/promises')
 const core=require('./kino-core.js')
 const data=require('./film-data.json')
 let model
@@ -196,6 +197,37 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
     }
     return set
   }
+  // A positive vote is explicit. Resolve only that film, including any
+  // suitable alternate or saved download. Never start the media or submit
+  // the source address as part of the vote.
+  async function confirmChoice(id,item) {
+    if(!item || id!==ids(item).id || item.isSeries) return null
+    const ref={id,alias:id,season:0,episode:0}
+    async function check(row) {
+      const title=await hints(row)
+      if(!matchesMedia(title,ref)) return uncertain(title)
+      const candidate=row.url.startsWith('catalog:') ?
+        await catalog.playback(row.url,1,1,title):
+        {title,episode:media.episode(row.url,1,1)}
+      checkProfile()
+      if(disagree(title,candidate.title) || !matchesMedia(candidate.title,ref)) return uncertain(title)
+      for (const source of candidate.episode?.sources || []) {
+        for (const variant of source.variants || []) {
+          try {
+            const url=new URL(variant.url)
+            if(url.protocol==='https:') return title
+            if(url.protocol!=='file:') continue
+            const file=await files.stat(url)
+            if(!file.isFile() || !file.size) continue
+            await files.access(url,files.constants.R_OK)
+            return title
+          } catch { /* A missing drive can leave another valid source. */ }
+        }
+      }
+      throw Error('Keine aktuelle Quelle.')
+    }
+    return select(ref,item,rows,check)
+  }
   async function smartSearch(text) {
     if (!model) throw Error('Das lokale Suchmodell ist nicht verfügbar. Nutze die normale Titelsuche.')
     const all=await rows()
@@ -245,6 +277,6 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
     return {results:discovery.search(text,all.filter(item=>!item.identityConflict && !uncheckedAudio.has(item))),
       total:all.length,intent,uncheckedAudio:uncheckedAudio.size}
   }
-  return {rows,select,tripSelector,candidates,related,smartSearch,hints}
+  return {rows,select,tripSelector,candidates,confirmChoice,related,smartSearch,hints}
 }
 module.exports={createDiscovery,discovery,disagree,uncertain,ids,sha,compact,matchesMedia}

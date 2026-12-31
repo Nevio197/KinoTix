@@ -30,6 +30,18 @@ let win,slow=false,lowerSince=0,errors=[]
 app.on('browser-window-created',(_,w)=>{win=w;w.webContents.setBackgroundThrottling(false);win.hide()})
 app.on('web-contents-created',(_,c)=>{
   c.setAudioMuted(true)
+  c.on('dom-ready',()=>{
+    if(!c.getURL().includes('/media.html#'))return
+    c.executeJavaScript(`(()=>{
+      const el=document.querySelector('#video')
+      const record=()=>{
+        if(getComputedStyle(el).visibility==='visible') window.firstShown??=[el.currentTime,el.readyState,el.seeking]
+        else window.wasCovered=true
+      }
+      new MutationObserver(record).observe(el,{attributes:true,attributeFilter:['class']})
+      record()
+    })()`).catch(()=>{})
+  })
   c.on('console-message',event=>{if(event.level==='error' && !/Failed to load resource/.test(event.message)){errors.push(event.message.slice(0,200));console.error('UI',event.message.slice(0,200))}})
 })
 app.whenReady().then(()=>{
@@ -87,6 +99,13 @@ async function expectChange(fn,check) {
  await fn()
  await wait(()=>player()!==initial && run("state.ready && ("+check+")"),check)
  await pause(380)
+ assert(await run("getComputedStyle(video).visibility==='visible'"))
+}
+async function firstShownAt(seconds) {
+ const [covered,first]=await run('[window.wasCovered,window.firstShown]')
+ assert(covered && first && first[1]>=2 && !first[2],JSON.stringify({covered,first}))
+ assert(Math.abs(first[0]-seconds)<.3,JSON.stringify({first,seconds}))
+ console.log('PASS first visible frame',first[0])
 }
 async function test(){
  await wait(()=>win && win.webContents.getURL().includes('/index.html') && !win.webContents.isLoadingMainFrame(),'boot')
@@ -105,9 +124,11 @@ async function test(){
     await pause(240)
     console.log('before',await inspect())
     await expectChange(()=>choose('quality',1),"video.videoHeight===360")
+    await firstShownAt(16)
     console.log('manual to 360',await inspect())
     assert(await run("video.paused && Math.abs(video.currentTime-16)<.3 && quality.value==='1' && audioTrack.value==='1' && video.textTracks[0].mode==='showing' && video.textTracks[0].activeCues.length===1"))
     await expectChange(()=>choose('source',1),'video.videoHeight===360')
+    await firstShownAt(16)
     console.log('new source',await inspect())
     assert(await run("video.paused && Math.abs(video.currentTime-16)<.3 && quality.value==='0' && audioTrack.value==='1' && video.textTracks[0].mode==='showing' && video.textTracks[0].activeCues.length===1"))
     await choose('quality',-1)
@@ -132,9 +153,11 @@ async function test(){
     await ui("runVideo('toggle').then(()=>runVideo('seek',16))")
     await pause(500)
     await expectChange(()=>choose('source',1),"adaptive.manual===1 && video.paused && video.videoHeight===720")
+    await firstShownAt(16)
     assert(await run("Math.abs(video.currentTime-16)<.3 && !state.automatic"))
     console.log('HLS levels after source switch',await run("adaptive.heights"),await inspect())
     await expectChange(()=>choose('source',2),"adaptive.manual===1 && video.paused && state.notice?.includes('Bisherige')")
+    await firstShownAt(16)
     assert(await run("Math.abs(video.currentTime-16)<.3 && video.videoHeight===720 && source.value==='1'"))
     console.log('HLS pinned level unavailable, rollback',await inspect())
   } else if(id==='auto') {

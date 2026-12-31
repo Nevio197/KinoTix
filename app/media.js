@@ -337,6 +337,9 @@ function togglePanel(name) {
 function render(next) {
   const previous=state
   state=next
+  // Do not flash the opening frame while mounting a replacement at a
+  // nonzero position. The main process confirms after seek and validation.
+  video.classList.toggle('positioned',state.ready===true)
   document.body.classList.toggle('mac-player',state.macOS===true)
   byID('title').textContent=state.title || ''
   const party=state.together
@@ -492,6 +495,14 @@ try {
   const url = new URL(input.url)
   if (['https:','file:'].includes(url.protocol)) {
     adaptive=hlsPlayer(url,video,()=>{updateOptions();updateAudioTracks();updateSubtitles()},input)
-    if(!adaptive) video.src=url.href
+    if(!adaptive) {
+      if(Number.isFinite(input.resumePosition) && input.resumePosition>0) {
+        video.addEventListener('loadedmetadata',()=>{
+          if(Number.isFinite(video.duration) && video.duration>0)
+            video.currentTime=Math.min(input.resumePosition,Math.max(0,video.duration-.1))
+        },{once:true})
+      }
+      video.src=url.href
+    }
   }
 } catch { report('Die Video-Adresse ist ungültig.') }

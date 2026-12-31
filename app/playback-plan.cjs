@@ -69,7 +69,9 @@ function watchLink(info,v,now) {
     if(rate<120)metrics.bitrate=metrics.bitrate ? metrics.bitrate*.8+rate*.2:rate
   }
   const arriving=Math.max(0,played+v.buffer-prior.buffer)
-  if(metrics.bitrate && (arriving>0 || v.buffer<8) && v.buffer+v.time<v.duration-.3) {
+  // The range endpoint and playback time are rounded independently. With
+  // ample media cached, sub-millisecond changes mean no measurable transfer.
+  if(metrics.bitrate && (arriving>.001 || v.buffer<8) && v.buffer+v.time<v.duration-.3) {
     const mbps=metrics.bitrate*arriving/elapsed
     const weight=arriving>elapsed*3?.25:.12
     metrics.mbps=metrics.mbps==null?mbps:(1-weight)*metrics.mbps+weight*mbps

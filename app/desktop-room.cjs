@@ -200,10 +200,13 @@ function desktopRoom({cloud,discover,notify,remember,player,control,update,comma
     const c=correction(s,client.now(),v.time)
     const stale=!client.online || now-clock>5000
     const allow=info.roomChecked && own?.ready && !stale && !info.declined && s.started
-    const buffer=allow && !v.seeking && v.readyState<3 && !v.ended && v.duration-v.time>2
-    if(buffer && c.play && !v.paused) info.waitingAt??=now
-    else if (!buffer) info.waitingAt=null
-    const waiting=!!(info.waitingAt && now-info.waitingAt>1100)
+    // A seek into a missing segment can keep readyState at HAVE_METADATA
+    // indefinitely. Keep the stall timer through that seek and through the
+    // group pause. Only data at the current position may clear the report.
+    const starved=allow && !v.ended && v.duration-v.time>2 && (v.readyState<3 || v.seeking)
+    if(!starved) info.waitingAt=null
+    else if(c.play || own.buffering) info.waitingAt??=now
+    const waiting=starved && (own.buffering || (info.waitingAt!=null && now-info.waitingAt>=450))
     if (own?.ready && info.roomChecked && !info.bufferPending && !stale && waiting!==own.buffering) {
       info.bufferPending=true
       void client.send('buffer',{buffering:waiting,position:v.time})
@@ -221,9 +224,15 @@ function desktopRoom({cloud,discover,notify,remember,player,control,update,comma
     if (!allow || !c.play) {
       if (!v.paused) await control(info.frame,'pause')
     }
-    if (!allow || player()!==info || v.seeking) return
-    if (c.seek && now-(info.lastCorrection||0)>550 && !v.ended ||
-        v.ended && c.position<info.duration-.5) {
+    if (!allow || player()!==info) return
+    // While an HLS segment is outstanding, repeatedly seeking forward
+    // cancels buffering and hides the stall from the other participants.
+    // A new explicit jump to a different part must remain usable.
+    const jump=info.observedPosition!=null && s.position!==info.observedPosition && Math.abs(s.position-v.time)>2
+    info.observedPosition=s.position
+    if(v.seeking && !jump)return
+    if ((!starved || jump) && ((c.seek && now-(info.lastCorrection||0)>550 && !v.ended) ||
+        (v.ended && c.position<info.duration-.5))) {
       info.lastCorrection=now
       await control(info.frame,'seek',Math.min(info.duration-.05,c.position))
     }
@@ -231,7 +240,12 @@ function desktopRoom({cloud,discover,notify,remember,player,control,update,comma
       info.rate=c.rate
       await control(info.frame,'rate',c.rate)
     }
-    if (player()===info && c.play && v.paused && c.position<info.duration-.1 && !v.ended) await control(info.frame,'play')
+    if (player()===info && c.play && v.paused && c.position<info.duration-.1 && !v.ended && !info.playPending) {
+      // HTMLMediaElement.play() resolves only once frames can be shown.
+      // Polling must keep observing the player while that promise is pending.
+      info.playPending=true
+      void Promise.resolve(control(info.frame,'play')).catch(()=>{}).finally(()=>{info.playPending=false})
+    }
   }
   function check(details,title,episode) {
     if (!details.together) return

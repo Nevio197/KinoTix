@@ -334,9 +334,16 @@ async function smartSearch(initial='') {
         const section=group('Passt zu deiner Suche',rows,item=>openTitle(item))
         section.classList.add('smart-results')
         results.replaceChildren(section)
-      } else results.replaceChildren(notice('Keine bestätigten Treffer','In '+data.total.toLocaleString('de-DE')+
-        ' Titeln konnte KinoTix keine passende Kombination belegen. Versuche es mit weniger Vorgaben.'))
-    } catch(e) { if(id===viewId && rev===revision) results.replaceChildren(notice('KI-Suche nicht verfügbar',cleanError(e))) }
+      } else results.replaceChildren(notice('Keine bestätigten Treffer','Kein geprüfter Titel erfüllt deine Vorgaben. Versuche es mit einer anderen Beschreibung.'))
+      if(data.uncheckedAudio) {
+        const n=data.uncheckedAudio
+        results.append(make('p','Bei '+(n===1?'einem weiteren Katalogtitel':n.toLocaleString('de-DE')+' weiteren Katalogtiteln')+
+          ' blieb die Tonspur ungeprüft. Mit einem Filmtitel kannst du die Suche eingrenzen.','smart-limit'))
+      }
+    } catch(e) {
+      if(id!==viewId || rev!==revision)return
+      results.replaceChildren(notice('KI-Suche nicht verfügbar',cleanError(e)))
+    }
     results.append(action('In der klassischen Suche öffnen',()=>{query.value=q;return showSearch(q)},'classic-search'))
   })
   const field=form.querySelector('input')

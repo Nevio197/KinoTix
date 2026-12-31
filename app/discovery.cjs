@@ -200,6 +200,7 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
     if (!model) throw Error('Das lokale Suchmodell ist nicht verfügbar. Nutze die normale Titelsuche.')
     const all=await rows()
     const intent=core.intent(text)
+    const uncheckedAudio=new Set()
     if (intent.lang || intent.excludedLang || intent.min || intent.max) {
       // A language cannot be inferred from a title, trailer or country.
       // Relax filters only for deciding which details to fetch. Even a bare
@@ -211,6 +212,10 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
       const unknown=all.filter(r=>r.url.startsWith('catalog:') && !r.unavailable && !r.identityConflict &&
         ((intent.lang || intent.excludedLang) ||
           ((intent.min || intent.max) && !(Number(r.runtime)>0))))
+      // Cards, old favorites and sitemaps can disagree about spoken tracks.
+      // When a track is mandatory, only include catalog hits whose details
+      // actually returned before the lookup deadline.
+      if(intent.lang || intent.excludedLang) for(const row of unknown) uncheckedAudio.add(row)
       const normalized=core.norm(soft)
       const priority=new Map(discovery.search(soft,unknown).map((result,index)=>[result.item.url,index]))
       for(const row of unknown) {
@@ -224,7 +229,10 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
           const row=shortlist.shift()
           try {
             const detail=compact(await hints(row))
-            if(!done) Object.assign(row,detail)
+            if(!done) {
+              Object.assign(row,detail)
+              uncheckedAudio.delete(row)
+            }
           } catch { checkProfile() }
         }
       }
@@ -234,7 +242,8 @@ function createDiscovery({media,catalog,library,getTitle,downloads}) {
       } finally {done=true;clearTimeout(timer)}
       checkProfile()
     }
-    return {results:discovery.search(text,all.filter(item=>!item.identityConflict)),total:all.length,intent}
+    return {results:discovery.search(text,all.filter(item=>!item.identityConflict && !uncheckedAudio.has(item))),
+      total:all.length,intent,uncheckedAudio:uncheckedAudio.size}
   }
   return {rows,select,tripSelector,candidates,related,smartSearch,hints}
 }

@@ -693,14 +693,18 @@ async function chooseLists(title) {
   await refreshLibrary()
   const body = make('div','','stack')
   for (const list of library.lists) {
-    body.append(action((list.items[title.url] ? '✓ Aus Liste entfernen: ' : '+ Zu Liste hinzufügen: ')+list.name,async () => {
-      await request('list-toggle',{list:list.id,url:title.url})
+    const stored=list.items[title.url]
+    if(!stored && title.identityConflict) continue
+    const label=stored?'„'+stored.title+'“ aus „'+list.name+'“ entfernen':'Zu „'+list.name+'“ hinzufügen'
+    body.append(action(label,async () => {
+      await request('list-toggle',{list:list.id,...titleRequest(title),expected:stored?.title??null})
       await chooseLists(title)
     }))
   }
-  body.append(namedForm('Listenname','Liste anlegen',async name => {
+  if(title.identityConflict) body.prepend(make('p','Die Angaben zu diesem Titel sind widersprüchlich. Gespeicherte Einträge bleiben erhalten, bis du sie selbst entfernst.'))
+  else body.append(namedForm('Listenname','Liste anlegen',async name => {
     const result=await request('list-add',{name})
-    await request('list-toggle',{list:result.lists.at(-1).id,url:title.url})
+    await request('list-toggle',{list:result.lists.at(-1).id,...titleRequest(title),expected:null})
     await chooseLists(title)
   }))
   dialog('In einer Liste merken',body)
@@ -801,8 +805,8 @@ async function openTitle(item, resume = false, recheck = false) {
       return
     }
     detail = data
-    void request('news-seen',{url:data.url}).catch(()=>{})
-    const record = records.find(entry => entry.url === data.url)
+    if(!data.identityConflict) void request('news-seen',titleRequest(data)).catch(()=>{})
+    const record = data.identityConflict || data.separateHistory ? undefined : records.find(entry => entry.url === data.url)
     const previous = record && data.episodes.findIndex(ep => key(ep) === record.last)
     const index = Number.isInteger(previous) && previous >= 0 ?
       Math.min(previous + (record.episodes[record.last].finished ? 1 : 0), data.episodes.length-1) : 0
@@ -821,6 +825,7 @@ async function openTitle(item, resume = false, recheck = false) {
       warning.setAttribute('role','status')
       info.append(warning)
     }
+    if(data.separateHistory) info.append(make('p','Für diese Adresse ist ein anderer Titel im Verlauf gespeichert. Der Film startet am Anfang. Der bisherige Stand bleibt erhalten.','identity-warning'))
     if (next) {
       const label = data.isSeries ? 'Staffel ' + next.season + ' · Folge ' + next.episode : 'Abspielen'
       controls.append(iconAction('play',label,() => play(next),'primary'))
@@ -843,7 +848,7 @@ async function openTitle(item, resume = false, recheck = false) {
         action('Abbrechen',()=>settings.close()))
     }))
     const watchedFilm=record?.episodes[record.last]?.finished
-    if (!data.isSeries && next) controls.append(action(watchedFilm ? 'Als ungesehen markieren' : 'Als gesehen markieren',async () => {
+    if (!data.isSeries && next && !data.identityConflict && !data.separateHistory) controls.append(action(watchedFilm ? 'Als ungesehen markieren' : 'Als gesehen markieren',async () => {
       await request('mark',{url:data.url,season:next.season,episode:next.episode,finished:!watchedFilm})
       await openTitle(data)
     }))

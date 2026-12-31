@@ -86,6 +86,77 @@ test('a reused catalog address cannot associate two different verified films or 
   assert(!read().shelfRows()[0].items[0].identityConflict)
 })
 
+function changingCatalog(t) {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'kinotix-rotating-'))
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+  const pathname='/film/programm'
+  const url=titleID(fixture.id,pathname)
+  const card={url:fixture.origin+pathname,title:'Shrek 2',year:2004,language:'Deutsch'}
+  const page={title:'Harry Potter und der Gefangene von Askaban',year:2004,imdb:'tt0304141',language:'English',
+    episodes:[{season:1,episode:1,sources:['https://video.example.org/item.mp4']}]}
+  const data={cards:[card],page,card,url}
+  data.reopen=()=>openCatalog(dir,{
+    detectBlock:()=>false,knownTitles:()=>[{...card,url}],makeView:()=>assert.fail('unexpected web view'),
+    makeParser:()=>({
+      async loadURL(){},isDestroyed:()=>false,close(){},
+      async executeJavaScriptInIsolatedWorld(_,scripts) {
+        return scripts[0].code.includes('"FILMS"') ? {ready:true,items:data.cards} : {ready:true,...data.page}
+      }
+    }),
+    fetcher:async address=>{
+      if(address===fixture.index)return new Response('<urlset><url><loc>'+card.url+'</loc></url></urlset>')
+      if(address===fixture.origin+'/' && data.offline)return new Response(null,{status:503})
+      return new Response(address===fixture.origin+'/'?'FILMS':'DETAIL',{headers:{'content-type':'text/html'}})
+    }
+  })
+  data.catalog=data.reopen()
+  data.catalog.importSource(fixture)
+  return data
+}
+
+test('a saved title opened before loading the first home row checks the current film identity',async t=>{
+  const {catalog,url}=changingCatalog(t)
+  assert.equal((await catalog.detail(url)).identityConflict,true)
+  assert.equal((await catalog.playback(url,1,1)).title.identityConflict,true)
+})
+
+test('a disappearing home card cannot clear a conflict via sitemap, detail, history or restart',async t=>{
+  const f=changingCatalog(t)
+  await f.catalog.home()
+  assert.equal((await f.catalog.detail(f.url)).identityConflict,true)
+  f.cards=[{...f.card,url:fixture.origin+'/film/anders'}]
+  const next=f.reopen()
+  await next.home()
+  for(const catalog of [next,f.reopen()]) {
+    assert.equal((await catalog.searchResults('programm')).items[0].identityConflict,true)
+    assert.equal(catalog.localSearchRows().find(row=>row.url===f.url).identityConflict,true)
+    assert.equal((await catalog.availableRows()).find(row=>row.url===f.url).identityConflict,true)
+    assert.equal((await catalog.detail(f.url)).identityConflict,true)
+    assert.equal((await catalog.playback(f.url,1,1)).episode.sources.length,1)
+  }
+  Object.assign(f.page,{title:f.card.title,imdb:'tt0298148'})
+  f.cards=[f.card]
+  f.offline=true
+  const restored=f.reopen()
+  await restored.home()
+  assert.equal((await restored.detail(f.url)).identityConflict,true)
+  f.offline=false
+  await restored.home()
+  assert.equal((await restored.detail(f.url)).identityConflict,true)
+  restored.refreshDetail(f.url)
+  assert(!(await restored.detail(f.url)).identityConflict)
+  assert(!(await f.reopen().detail(f.url)).identityConflict)
+})
+
+test('contradictory duplicate cards stay blocked even when the detail matches the first one',async t=>{
+  const {card,catalog,url,cards,page}=changingCatalog(t)
+  cards.unshift({...card,title:page.title,imdb:page.imdb})
+  const [shelf]=await catalog.home()
+  assert.equal(shelf.items.length,1)
+  assert.equal(shelf.items[0].identityConflict,true)
+  assert.equal((await catalog.detail(url)).identityConflict,true)
+})
+
 test('searching one fallback catalog never contacts the primary or a removed catalog',async t=>{
   const hosts=new Set()
   const catalog=setup(t,{fetcher:async address=>{

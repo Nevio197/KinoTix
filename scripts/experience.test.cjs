@@ -144,6 +144,65 @@ test('A rejected guest, countdown or unconfirmed late seek never replaces privat
   own.ready=false
   assert.equal(api.canRecord(current,loaded),false)
 })
+test('real buffering takes priority over drift correction and keeps the group paused through a seek',async t=>{
+  const film={id:'tt0304141',alias:'tt0304141',season:0,episode:0}
+  const info={request:{together:mediaKey(film),room:'abc'},roomChecked:true,resumed:true,duration:90,rate:1}
+  const guest={me:true,ready:true,online:true,buffering:false}
+  const state={room:'abc',ok:true,rev:1,mode:'watch',members:[guest],started:true,locked:true,host:false,
+    playing:true,at:Date.now(),position:9,media:film}
+  const reports=[],commands=[]
+  const api=desktopRoom({player:()=>info,cloud:()=>({experience:async(_,p)=>{
+    if(p.op==='buffer') {
+      reports.push(p.buffering)
+      guest.buffering=p.buffering
+      state.playing=!guest.buffering
+      state.rev++
+    }
+    return {...state,now:Date.now()}
+  }}),control:async(_,cmd)=>commands.push(cmd),notify(){},remember(){},update(){}})
+  t.after(()=>api.stop())
+  await api.open({mode:'resume',room:'abc'})
+  const start=Date.now()
+  const frame={time:8,duration:90,paused:false,readyState:2,seeking:false}
+  await api.tick(info,frame,start)
+  await api.tick(info,frame,start+270)
+  assert.deepEqual(reports,[])
+  assert(!commands.includes('seek'))
+  await api.tick(info,{...frame,seeking:true,readyState:1},start+1200)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(reports,[true])
+  await api.tick(info,frame,start+1400)
+  assert(commands.includes('pause'))
+  await api.tick(info,{...frame,paused:true,seeking:true},start+1650)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(reports,[true])
+  await api.tick(info,{...frame,paused:true,readyState:4},start+2100)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(reports,[true,false])
+  assert(commands.includes('seek'))
+})
+
+test('a pending play promise cannot prevent a buffer report or trigger another play loop',async t=>{
+  const film={id:'tt0304141',alias:'tt0304141',season:0,episode:0}
+  const info={request:{together:mediaKey(film),room:'abc'},roomChecked:true,resumed:true,duration:90,rate:1}
+  const guest={me:true,ready:true,online:true,buffering:false}
+  let release
+  const pending=new Promise(resolve=>{release=resolve})
+  const reports=[],commands=[]
+  const api=desktopRoom({player:()=>info,cloud:()=>({experience:async(_,p)=>{
+    if(p.op==='buffer'){reports.push(p.buffering);guest.buffering=p.buffering}
+    return {room:'abc',ok:true,rev:1,mode:'watch',members:[guest],started:true,media:film,
+      playing:!guest.buffering,at:Date.now(),now:Date.now(),position:5}
+  }}),control:(_,cmd)=>{commands.push(cmd);if(cmd==='play')return pending},notify(){},remember(){},update(){}})
+  t.after(()=>{release();api.stop()})
+  await api.open({mode:'resume',room:'abc'})
+  const start=Date.now()
+  for(const ms of [0,150,300,450,620]) await api.tick(info,{time:5,duration:90,paused:true,readyState:2},start+ms)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(reports,[true])
+  assert.deepEqual(commands,['play'])
+})
+
 test('Movie identity, canonical collections, deduplication and real availability',async()=>{
   const rows=films.filter(f=>f.collection && f.collection===films.find(f=>f.imdb==='tt0304141').collection)
   const hp=rows.find(f=>f.part===3)

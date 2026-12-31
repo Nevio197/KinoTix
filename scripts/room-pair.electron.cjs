@@ -1,5 +1,5 @@
 // Opt-in live interoperability test. Run in two separate networks, each with a
-// short-lived account and a local copy of the bundled intro. No refresh tokens
+// short-lived account and its own copy of a numbered H.264 file. No refresh tokens
 // or privileged keys. Only timing and playback measurements leave the runner.
 const {app,webContents}=require('electron')
 const {setTimeout:pause}=require('node:timers/promises')
@@ -19,7 +19,9 @@ app.setPath('userData',folder)
 app.setPath('sessionData',folder)
 app.dock?.hide()
 const media=require(path.join(root,'media.cjs')).openMedia(folder)
-const item=media.addFile(process.env.QA_VIDEO,{title:'KinoTix Netzwerktest'})
+const item=media.addFile(path.join(__dirname,'clock-24.mp4'),{title:'KinoTix Netzwerktest'})
+const short=process.env.QA_SHORT==='1'
+let extended=false
 const account=require(path.join(root,'account-sync.cjs')),real=account.createAccountSync
 const samples=[]
 let win,drop=false
@@ -60,16 +62,30 @@ async function record() {
       const current=await ui('party?.s && [party.s.rev,party.s.at,party.s.playing,party.lost||false,window.testDelta || 0,party.s.started]')
       if(current?.[5] && view()) {
         const sample=await video(`(()=>{const v=document.querySelector('video')
-          return v && [Date.now(),v.currentTime,v.paused,v.seeking,v.readyState,v.getVideoPlaybackQuality().totalVideoFrames,v.playbackRate]})()`)
+          if(!v)return null
+          const begin=Date.now(),pos=v.currentTime
+          let pic=null
+          if(v.readyState>=2 && v.videoWidth===640) {
+            const canvas=window.measureCanvas ||= document.createElement('canvas')
+            if(canvas.width!==640){canvas.width=640;canvas.height=1}
+            const x=canvas.getContext('2d',{willReadFrequently:true})
+            x.drawImage(v,0,25,640,1,0,0,640,1)
+            const row=x.getImageData(0,0,640,1).data
+            if(row[585*4]>200 && row[625*4]<55) {
+              pic=0
+              for(let i=0;i<14;i++) if(row[(25+i*40)*4]>127) pic|=1<<i
+            }
+          }
+          return [(begin+Date.now())/2,pos,v.paused,v.seeking,v.readyState,v.getVideoPlaybackQuality().totalVideoFrames,v.playbackRate,pic]})()`)
         if(sample) {
           const [rev,at,playing,lost,delta]=current
-          const [ms,pos,paused,seeking,ready,frames,rate]=sample
-          samples.push({rev,at,playing,lost,delta,ms,pos,paused,seeking,ready,frames,rate})
-          if (ms-prev>=1000){persist();prev=ms}
+          const [ms,pos,paused,seeking,ready,frames,rate,pic]=sample
+          samples.push({rev,at,playing,lost,delta,ms,pos,paused,seeking,ready,frames,rate,pic})
+          if (ms-prev>=(extended?10000:1000)){persist();prev=ms}
         }
       }
     } catch {}
-    await pause(115)
+    await pause(extended?255:115)
   }
 }
 function persist() {fs.writeFileSync(output,JSON.stringify({platform:process.platform,samples}),{mode:0o600})}
@@ -123,11 +139,19 @@ async function test(){
   await until(()=>video('video.currentTime<15 && !video.paused'),'position recovered')
   // Keep a sufficiently long common window after the reconnect for the
   // independent clocks, even when the guest is in exponential backoff.
-  await pause(host?12800:10000)
+  if(short) await pause(host?12800:10000)
+  else {
+    extended=true
+    await until(()=>video("video.currentTime>616 && !video.paused"),'ten minutes of playback',720000)
+  }
   finished=true
   await ticker
   assert(samples.length>100 && samples.at(-1).frames>130)
   persist()
+  const pictures=samples.filter(s=>Number.isInteger(s.pic))
+  assert(pictures.length>samples.length*0.95)
+  assert(pictures.at(-1).pic>(short?240:14700))
+  console.log('PASS',pictures.length,'decoded picture labels, last label',pictures.at(-1).pic)
   if(host) {
     await pause(1300)
     await ui("document.querySelector('.room-leave').click()")

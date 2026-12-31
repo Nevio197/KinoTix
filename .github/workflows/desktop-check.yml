@@ -49,6 +49,14 @@ jobs:
           $env:QA_UPGRADE_DIR="$env:RUNNER_TEMP\kt-upgrade-win"
           "QA_UPGRADE_DIR=$env:QA_UPGRADE_DIR" | Out-File $env:GITHUB_ENV -Append
           node scripts/upgrade-desktop.cjs seed
+      - name: Stage synthetic HLS, WebVTT and two-language H.264 media
+        shell: pwsh
+        run: |
+          $env:KT_STREAMS="$env:RUNNER_TEMP\kinotix-streams"
+          New-Item -ItemType Directory -Path $env:KT_STREAMS | Out-Null
+          tar.exe -xzf scripts/windows-qa.tar.gz -C $env:KT_STREAMS
+          if ($LASTEXITCODE -ne 0) { throw 'Media extraction failed' }
+          "KT_STREAMS=$env:KT_STREAMS" | Out-File $env:GITHUB_ENV -Append
       - name: Build and verify Windows x64 package
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

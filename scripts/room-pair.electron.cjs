@@ -96,14 +96,41 @@ async function test(){
   await until(()=>ui("request('experience').then(r=>r.linked)"),'account')
   await pause(350)
   if(host) {
-    await ui("joinParty({mode:'watch',season:1,episode:1,item:{url:"+JSON.stringify(item.url)+"}})")
-    await room("party.s.code && party.s.members.some(m=>m.me && m.ready)",'local playback ready')
+    await ui("showTogether().then(()=>document.querySelector('.match-start').click())")
+    await room("party.s.code && party.s.mode==='match'",'private film selection')
     fs.writeFileSync(process.env.QA_INVITE_PATH,await ui('party.s.code'),{flag:'wx',mode:0o600})
   } else {
     assert(/^[0-9A-F]{12}$/.test(auth.code))
-    await ui("showTogether("+JSON.stringify(auth.code)+")")
+    await ui("showTogether("+JSON.stringify('kinotix://join/'+auth.code)+")")
     await ui("document.querySelector('#room-join').requestSubmit()")
   }
+  await room("party.s.members.length===2 && party.s.items.length===1 && !!document.querySelector('.match-yes')",
+    'one common film',host?1200000:35000)
+  const key=k=>ui("document.body.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:"+JSON.stringify(k)+"}))")
+  if(host) {
+    await key('ArrowRight')
+    await room("Object.values(party.s.votes).join()==='yes' && !party.s.matches.length",'one hidden yes')
+  } else {
+    await key('ArrowDown')
+    await room("Object.values(party.s.votes).join()==='later' && !party.s.matches.length",'private later')
+    await ui("document.querySelector('#home-tab').click()")
+    await pause(420)
+    await ui("document.querySelector('#together').click()")
+    await until(()=>ui("!!document.querySelector('.room-resume')"),'selection available')
+    await ui("document.querySelector('.room-resume').click()")
+    await room("Object.values(party.s.votes).join()==='later' && !party.s.matches.length",'private selection retained')
+    await pause(2000)
+    assert(await ui("Object.values(party.s.votes).join()==='later' && !party.s.matches.length"))
+    await ui("document.querySelector('.match-body .night-panel button.primary').click()")
+    await until(()=>ui("!!document.querySelector('.match-yes')"),'revisit')
+    await key('ArrowRight')
+  }
+  await room("party.s.matches.length===1 && !!document.querySelector('.match-watch')",'mutual match')
+  if (!host) {
+    await pause(2100)
+    await ui("document.querySelector('.match-watch').click()")
+  }
+  await room("party.s.mode==='watch'",'selected film opened for both')
   await room('party.s.members.filter(m=>m.online && m.ready).length===2','both sources ready',host?1200000:35000)
   const ticker=record()
   if(host) await ui("document.querySelector('.room-start').click()")

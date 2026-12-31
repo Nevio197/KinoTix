@@ -49,8 +49,11 @@
   let epoch = 0
   let mediaEpoch = 0
   let lastRequest = 'Noch keine Katalogabfrage'
-  const homeOne = cachedListing(loadHome)
+  const sourceHome = cachedListing(loadHome)
   const readIndex = cachedListing(loadIndex)
+  const categoryIndex = new Map()
+  const categoryPages = new Map()
+  const categoryLinks = new Map()
   const searchNames = new WeakMap()
   const titleCache = new Map()
   const episodeSources = new WeakMap()
@@ -69,11 +72,19 @@
           const record = F.catalogRecord(raw)
           if (record && !record.removed) source = record.source
         }
-        if (source && next.size < sourceLimit) next.set(source.id, source)
+        if (source && next.size < sourceLimit) {
+          const previous = catalogs.get(source.id)
+          next.set(source.id, previous && JSON.stringify(previous) === JSON.stringify(source) ? previous : source)
+        }
       } catch {}
     }
-    const ordered = map => JSON.stringify([...map.values()].sort((a, b) => a.id.localeCompare(b.id)))
-    if (ordered(next) === ordered(catalogs)) return false
+    if (next.size === catalogs.size && [...next].every(([id, source]) => catalogs.get(id) === source)) return false
+    for (const cache of [categoryIndex, categoryPages, categoryLinks]) {
+      for (const key of cache.keys()) {
+        const sourceId = key.slice(0, key.indexOf(':'))
+        if (next.get(sourceId) !== catalogs.get(sourceId)) cache.delete(key)
+      }
+    }
     catalogs = next
     epoch++
     titleCache.clear()
@@ -119,16 +130,18 @@
     return {source, url}
   }
 
-  async function read(url, allowedHosts, limit = textLimit) {
-    if (!window.KinoTransport?.text) throw Error('Der Netzwerkdienst ist nicht verfügbar.')
+  async function readPage(url, allowedHosts, limit = textLimit, request = {}) {
+    if (!window.KinoTransport?.request) throw Error('Der Netzwerkdienst ist nicht verfügbar.')
     const target = F.https(url, allowedHosts)
     try {
-      const result = await window.KinoTransport.text(target.href, {allowedHosts, maxBytes: limit})
-      if (typeof result !== 'string' || !result.length || new TextEncoder().encode(result).length > limit) {
+      const response = await window.KinoTransport.request(target.href, {...request, allowedHosts, maxBytes: limit})
+      if (response.status < 200 || response.status >= 300) throw Error(`Die Quelle antwortet mit HTTP ${response.status}.`)
+      if (typeof response.body !== 'string' || !response.body.length || new TextEncoder().encode(response.body).length > limit) {
         throw Error('Die Quelle liefert ungültige oder zu große Daten.')
       }
+      const finalURL = F.https(response.url, allowedHosts)
       lastRequest = 'Quelle erreichbar'
-      return result
+      return {body: response.body, url: finalURL}
     } catch (error) {
       lastRequest = 'Abruf fehlgeschlagen'
       throw error
@@ -175,11 +188,11 @@
   function cachedListing(load) {
     // A changed catalog gets a new source object, even when it reuses its old ID.
     const cache = new WeakMap()
-    return source => {
+    return (source, urgent = false) => {
       const cached = cache.get(source)
       if (cached && cached.until > Date.now()) return cached.promise
       const entry = {until: Infinity}
-      entry.promise = load(source).then(items => {
+      entry.promise = load(source, urgent === true).then(items => {
         entry.until = Date.now() + 120000
         return items
       }, error => {
@@ -191,18 +204,148 @@
     }
   }
 
-  async function loadHome(source) {
-    const page = safeTree(await read(source.origin, catalogHosts(source)))
-    if (source.listing.root && !pick(page, source.listing.root)) {
-      throw Error('Die Quelle liefert nicht die erwartete Katalogstruktur.')
-    }
+  function listingItems(page, base, source) {
+    if (source.listing.root && !pick(page, source.listing.root)) return null
     const results = new Map()
     for (const node of find(page, source.listing.items).slice(0, 200)) {
       const title = value(node) || node.getAttribute('title') || node.querySelector('img')?.getAttribute('alt') || ''
-      const item = catalogTitle(source, node.getAttribute('href'), title, listingPoster(node, title, source.origin, source))
+      const address = F.safeAddress(node.getAttribute('href'), base, catalogHosts(source))
+      if (!address) continue
+      const item = catalogTitle(source, address.href, title, listingPoster(node, title, base, source))
       if (item) results.set(item.url, item)
     }
     return [...results.values()]
+  }
+
+  function categoryEntries(page, base, source) {
+    const entries = new Map()
+    const hosts = catalogHosts(source)
+    function entry(anchor) {
+      if (!anchor.matches('a[href]')) return null
+      const url = F.safeAddress(anchor.getAttribute('href'), base, hosts)
+      const name = value(anchor).replace(/\s+/g, ' ') || anchor.getAttribute('aria-label')?.trim()
+      if (!url || !name || name.length > 100 || /[\x00-\x1f\x7f]/.test(name)) return null
+      if (/^(?:anmelden|abmelden|login|logout|register|registrieren|kontakt|contact|impressum|datenschutz|privacy|hilfe|support|faq)$/i.test(name)) return null
+      return {id: source.id + ':' + url.href, name, url, source}
+    }
+    function add(item) {
+      if (item && entries.size < 100 && !entries.has(item.id)) entries.set(item.id, item)
+    }
+    if (source.listing.categories) {
+      for (const anchor of find(page, source.listing.categories).slice(0, 500)) add(entry(anchor))
+      return [...entries.values()]
+    }
+    const categoryLabel = /^(?:kategorien|genres|categories|filmgenres|filmkategorien)(?:\b|$)/i
+    const regions = find(page, '[data-categories],[data-genres],.categories,.genres,#categories,#genres,.category-menu,.genre-menu')
+    for (const node of find(page, 'nav[aria-label],aside[aria-label],[role="navigation"][aria-label]')) {
+      if (categoryLabel.test(node.getAttribute('aria-label'))) regions.push(node)
+    }
+    for (const region of regions) {
+      for (const anchor of find(region, 'a[href]').slice(0, 200)) add(entry(anchor))
+    }
+    // Some catalogs use an unlabelled sidebar. Accept a menu of sibling genre
+    // directories; date archives, title links and unrelated utility links stay out.
+    for (const list of find(page, 'aside ul,nav ul,[role="navigation"] ul,[class*="sidebar" i] ul,[id*="sidebar" i] ul').slice(0, 100)) {
+      const links = find(list, ':scope > li > a[href]').slice(0, 200).map(entry).filter(Boolean)
+      const groups = new Map()
+      for (const item of links) {
+        const match = /^(\/(?:[^/]+\/)+)[\p{L}][\p{L}\d%_-]*\/$/u.exec(item.url.pathname)
+        if (!match || item.url.search) continue
+        const prefix = item.url.origin + match[1]
+        if (!groups.has(prefix)) groups.set(prefix, new Set())
+        groups.get(prefix).add(item.id)
+      }
+      const group = [...groups.values()].sort((a, b) => b.size - a.size)[0]
+      if (!group || group.size < 3 || group.size < links.length * 0.6) continue
+      for (const item of links) {
+        if (group.has(item.id) || item.url.pathname === '/' && !item.url.search &&
+            /^(?:alle (?:filme|serien|titel)|all (?:movies|films|titles))$/i.test(item.name)) add(item)
+      }
+    }
+    return [...entries.values()]
+  }
+
+  async function loadHome(source, urgent) {
+    const response = await readPage(source.origin, catalogHosts(source), textLimit, urgent ? {priority:'playback'} : {})
+    const page = safeTree(response.body)
+    return {items: listingItems(page, response.url, source), categories: categoryEntries(page, response.url, source)}
+  }
+
+  async function homeOne(source, urgent) {
+    const {items} = await sourceHome(source, urgent === true)
+    if (!items) throw Error('Die Quelle liefert nicht die erwartete Katalogstruktur.')
+    return items
+  }
+
+  async function categories() {
+    const ticket = epoch
+    const responses = await Promise.allSettled([...catalogs.values()].map(sourceHome))
+    if (ticket !== epoch) throw Error('Der Katalog hat sich geändert. Öffne die Kategorien erneut.')
+    const entries = responses.flatMap(result => result.status === 'fulfilled' ? result.value.categories : [])
+    if (!entries.length && responses.some(result => result.status === 'rejected')) {
+      throw Error('Die Kategorien sind gerade nicht erreichbar.')
+    }
+    categoryIndex.clear()
+    for (const item of entries) categoryIndex.set(item.id, item)
+    return entries.map(({id, name, source}) => ({id, name, sourceName: source.name}))
+  }
+
+  function nextCategoryPage(page, base, source, ordinal) {
+    const hosts = catalogHosts(source)
+    function link(node) {
+      const url = F.safeAddress(node?.getAttribute('href'), base, hosts)
+      return url && url.href !== base.href ? url.href : null
+    }
+    const selector = source.listing.nextPage || 'a[rel~="next"],link[rel~="next"]'
+    for (const node of find(page, selector).slice(0, 30)) {
+      const next = link(node)
+      if (next) return next
+    }
+    if (source.listing.nextPage) return null
+    const regions = find(page, '.pagination,.navigation,.pagenav,.paging,[aria-label*="seiten" i],[aria-label*="pagination" i]')
+    for (const region of regions) {
+      const anchors = find(region, 'a[href]').slice(0, 200)
+      const current = find(region, '[aria-current="page"],.current,.active,span:not(a span)')
+        .map(node => value(node)).find(label => /^\d{1,6}$/.test(label))
+      const nextNumber = String((current ? Number(current) : ordinal) + 1)
+      for (const anchor of anchors) {
+        const label = [value(anchor), anchor.getAttribute('aria-label'), anchor.getAttribute('title')].filter(Boolean)
+        if (!label.some(text => text === nextNumber || /^(?:nächste(?:\s+seite)?|weiter|vorwärts|next(?:\s+page)?)(?:$|[\s→›»+])/i.test(text))) continue
+        const next = link(anchor)
+        if (next) return next
+      }
+    }
+    return null
+  }
+
+  async function categoryPage(id, pageRef) {
+    const item = categoryIndex.get(id)
+    if (!item) throw Error('Diese Kategorie ist nicht mehr verfügbar. Öffne die Übersicht erneut.')
+    const url = pageRef == null ? item.url.href : pageRef
+    const key = id + '\n' + url
+    const ordinal = pageRef == null ? 1 : categoryLinks.get(key)
+    if (!ordinal) throw Error('Diese Katalogseite ist nicht mehr verfügbar. Öffne die Kategorie erneut.')
+    let cached = categoryPages.get(key)
+    if (!cached || cached.until < Date.now()) {
+      const pending = readPage(url, catalogHosts(item.source)).then(response => {
+        if (catalogs.get(item.source.id) !== item.source) throw Error('Der Katalog hat sich geändert. Öffne die Kategorien erneut.')
+        const page = safeTree(response.body)
+        const items = listingItems(page, response.url, item.source)
+        if (!items) throw Error('Die Quelle liefert nicht die erwartete Katalogstruktur.')
+        const next = nextCategoryPage(page, response.url, item.source, ordinal)
+        const nextKey = id + '\n' + next
+        const forward = next && next !== item.url.href && next !== url &&
+          (!categoryLinks.has(nextKey) || categoryLinks.get(nextKey) === ordinal + 1)
+        if (forward) boundedCache(categoryLinks, nextKey, ordinal + 1, 2000)
+        cached.until = Date.now() + 120000
+        return {items, next: forward ? next : null}
+      }).catch(error => {
+        if (categoryPages.get(key) === cached) categoryPages.delete(key)
+        throw error
+      })
+      cached = boundedCache(categoryPages, key, {promise: pending, until: Infinity}, 48)
+    }
+    return cached.promise
   }
 
   async function home() {
@@ -219,8 +362,8 @@
     return [...result.values()]
   }
 
-  async function loadIndex(source) {
-    const xml = await read(source.index, catalogHosts(source), indexLimit)
+  async function loadIndex(source, urgent) {
+    const {body:xml} = await readPage(source.index, catalogHosts(source), indexLimit, urgent ? {priority:'playback'} : {})
     if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw Error('Der Suchindex enthält nicht unterstützte XML-Deklarationen.')
     const tree = new DOMParser().parseFromString(xml, 'application/xml')
     const root = tree.documentElement
@@ -248,7 +391,7 @@
     return [...results.values()]
   }
 
-  async function search(query) {
+  async function search(query, knownTitles = []) {
     const input = typeof query === 'string' ? query.trim().slice(0, 125) : ''
     if (!input) return home()
     const ticket = epoch
@@ -256,6 +399,13 @@
       source.index ? [homeOne(source), readIndex(source)] : [homeOne(source)]))
     if (ticket !== epoch) throw Error('Der Katalog hat sich geändert. Suche erneut.')
     const phrase = normalize(input).replace(/ß/g, 'ss'), terms = phrase.split(/\s+/)
+    // The index infers labels from paths. Never write profile data to the shared index.
+    const saved = new Map()
+    for (const candidate of knownTitles) {
+      if (candidate?.hidden || !F.decodeTitle(candidate?.url)) continue
+      const known = F.titleOf(candidate)
+      if (known) saved.set(known.url, known)
+    }
     const matches = new Map()
     function collect(items) {
       for (const item of items) {
@@ -265,10 +415,15 @@
           name = normalize(item.title).replace(/ß/g, 'ss')
           searchNames.set(item, name)
         }
-        if (!terms.every(term => name.includes(term))) continue
+        const known = saved.get(item.url)
+        const label = known && normalize(known.title).replace(/ß/g, 'ss')
+        if (label && terms.every(term => label.includes(term))) name = label
+        else if (!terms.every(term => name.includes(term))) continue
         const rank = name === phrase ? 0 : name.startsWith(phrase) ? 1 : name.includes(' ' + phrase) ? 2 :
           name.includes(phrase) ? 3 : 4
-        matches.set(item.url, {item, rank})
+        const display = known ? {...item, title: known.title, isSeries: item.isSeries || known.isSeries,
+          poster: item.poster || known.poster || ''} : item
+        matches.set(item.url, {item: display, rank})
       }
     }
     collect(media.values())
@@ -459,7 +614,7 @@
     if (row.sources.length < 6 && !row.sources.includes(url.href)) row.sources.push(url.href)
   }
 
-  async function detail(item) {
+  async function detail(item, {background = false, signal} = {}) {
     const id = item?.url
     if (F.isMediaID(id)) {
       const entry = media.get(id)
@@ -468,11 +623,17 @@
       episodeSources.set(episode, {direct: entry.address})
       return {...entry, episodes: [episode], description: ''}
     }
-    const {source, url} = titleSource(id)
+    const {source, url: requested} = titleSource(id)
+    // Profile-specific hints must not survive a profile switch via titleCache.
+    const forSelection = entry => ({...entry, isSeries: entry.isSeries || item.isSeries === true,
+      poster: entry.poster || F.safeAddress(item.poster)?.href || ''})
     const cached = titleCache.get(id)
-    if (cached && cached.until > Date.now()) return cached.item
+    if (cached && cached.until > Date.now()) return forSelection(cached.item)
     const ticket = epoch
-    const page = safeTree(await read(url.href, catalogHosts(source)))
+    // Keep the original ID for progress, but resolve relative links against the final URL.
+    const {body, url} = await readPage(requested.href, catalogHosts(source), textLimit,
+      background ? {} : {priority: 'playback', signal})
+    const page = safeTree(body)
     const rules = source.detail
     const title = value(pick(page, rules.title)).slice(0, 180)
     if (!title) throw Error('Der Katalog hat keine Details für diesen Titel geliefert.')
@@ -523,14 +684,15 @@
     for (const node of find(desc || document.createElement('div'), 'script,style,img')) node.remove()
     const result = {
       title, url: id, address: url.href, imdb: imdbID.test(imdb || '') ? imdb : undefined, year,
-      poster: image(pick(page, rules.poster), url, source) || item?.poster || '',
+      poster: image(pick(page, rules.poster), url, source),
       description: value(desc).replace(/\s+/g, ' ').slice(0, 600), provider: source.name,
-      isSeries: Boolean(rules.seriesPrefix && url.pathname.startsWith(rules.seriesPrefix)) || episodes.length > 1,
+      isSeries: Boolean(rules.seriesPrefix && [requested, url].some(page => page.pathname.startsWith(rules.seriesPrefix))) ||
+        episodes.length > 1 || episodes[0].season > 1 || episodes[0].episode > 1,
       episodes,
     }
     if (ticket !== epoch || catalogs.get(source.id) !== source) throw Error('Der Katalog hat sich geändert. Öffne den Titel erneut.')
     titleCache.set(id, {until: Date.now() + 600000, item: result})
-    return result
+    return forSelection(result)
   }
 
   function addVariant(result, seen, source, base, raw, height) {
@@ -540,26 +702,77 @@
     result.push({url: url.href, height: Number.isInteger(height) && height >= 0 && height <= 4320 ? height : 0})
   }
 
-  async function playerVariants(source, input) {
-    const address = F.https(input, playbackHosts(source))
+  // Read a single literal file from a Playerjs options object. Nested options
+  // (including ad playlists), quoted program text and expressions are not files.
+  function playerFiles(scripts) {
+    const files = new Set()
+    let remaining = 500000
+    for (const script of scripts) {
+      if (remaining <= 0 || files.size >= 10) break
+      const text = script.slice(0, Math.min(100000, remaining))
+      remaining -= text.length
+      if (!text.includes('Playerjs')) continue
+      const tokens = (text.match(/\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\r\n]*|"(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)|\x60(?:\\[\s\S]|[^\x60\\])*(?:\x60|$)|[\w$]+|[^\s]/g) || [])
+        .filter(token => !token.startsWith('//') && !token.startsWith('/*'))
+      let depth = 0
+      let file
+      for (let i = 0; i < tokens.length && files.size < 10; i++) {
+        const token = tokens[i]
+        if (!depth) {
+          if (token === 'new' && tokens[i + 1] === 'Playerjs' && tokens[i + 2] === '(' && tokens[i + 3] === '{') {
+            depth = 1
+            file = null
+            i += 3
+          }
+        } else if (token === '{' || token === '[' || token === '(') {
+          depth++
+        } else if (token === '}' || token === ']' || token === ')') {
+          depth--
+          if (!depth && token === '}' && tokens[i + 1] === ')' && file) files.add(file)
+        } else if (depth === 1 && ['{', ','].includes(tokens[i - 1]) &&
+            ['file', '"file"', "'file'"].includes(token) && tokens[i + 1] === ':') {
+          const literal = tokens[i + 2] || ''
+          file = null
+          if ((literal[0] === '"' || literal[0] === "'") && literal.at(-1) === literal[0] &&
+              [',', '}'].includes(tokens[i + 3])) {
+            const value = literalSource(literal.slice(1, -1))
+            if (value && !/[\s\\]/.test(value) && /^(?:https:\/\/|\/|\.{1,2}\/|[\w%~-][\w%./~-]*\.(?:mp4|m4v|webm|mov|ogv|m3u8|mkv|ts)(?:\?|$))/i.test(value)) file = value
+          }
+        }
+      }
+    }
+    return files
+  }
+
+  async function playerVariants(source, input, signal) {
+    const hosts = playbackHosts(source)
+    const address = F.https(input, hosts)
     if (source.mediaHosts.includes(address.hostname) && mediaPath.test(address.pathname)) return [{url: address.href, height: 0}]
-    const page = safeTree(await read(address.href, playbackHosts(source)))
+    const response = await readPage(address.href, hosts, textLimit, {priority:'playback', signal})
+    const base = response.url
+    if (source.mediaHosts.includes(base.hostname) && /^#EXTM3U(?:\r?\n|$)/.test(response.body.trimStart())) {
+      return [{url: base.href, height: 0}]
+    }
+    const page = safeTree(response.body)
     const variants = [], seen = new Set()
+    const scripts = find(page, 'script:not([src])').slice(0, 100).map(script => script.textContent || '')
     if (source.player.variants) {
-      const scripts = find(page, 'script:not([src])').slice(0, 100).map(script => script.textContent || '')
       for (const match of await matchPattern(source.player.variants, scripts, 2)) {
-        addVariant(variants, seen, source, address, literalSource(match.url), match.height)
+        addVariant(variants, seen, source, base, literalSource(match.url), match.height)
       }
     }
     for (const video of find(page, 'video[src],video source[src]').slice(0, 10)) {
       const height = Number((video.getAttribute('data-height') || video.getAttribute('height') ||
         video.getAttribute('label') || '0').replace(/[pP]$/, ''))
-      addVariant(variants, seen, source, address, video.getAttribute('src'), height)
+      addVariant(variants, seen, source, base, video.getAttribute('src'), height)
+    }
+    if (!variants.length) {
+      for (const raw of playerFiles(scripts)) addVariant(variants, seen, source, base, raw, 0)
     }
     return variants.sort((a, b) => b.height - a.height)
   }
 
-  async function sources(episode) {
+  async function sources(episode, {signal, onUpdate, preferredHeight, preferredSource} = {}) {
     let entry = episodeSources.get(episode)
     if (!entry && F.isMediaID(episode?.titleURL)) {
       const item = media.get(episode.titleURL)
@@ -573,17 +786,143 @@
     if (entry.direct) return [{url: entry.direct, height: 0}]
     const {source} = entry
     const ticket = epoch
-    const attempts = await Promise.allSettled((Array.isArray(entry.links) ? entry.links : []).slice(0, 6)
-      .map(link => playerVariants(source, link)))
-    if (ticket !== epoch || catalogs.get(source.id) !== source) throw Error('Die Quelle hat sich geändert. Öffne den Titel erneut.')
+    const links = (Array.isArray(entry.links) ? entry.links : []).slice(0, 6)
+    if (catalogs.get(source.id) !== source || signal?.aborted) throw Error('Öffne den Titel erneut.')
     const result = new Map()
-    attempts.forEach((response, index) => {
-      if (response.status === 'fulfilled') for (const variant of response.value) {
-        if (!result.has(variant.url)) result.set(variant.url, {...variant, source: index, sourceName: 'Quelle ' + (index + 1)})
+    const unavailable = () => Error('Die Playerseiten liefern für diesen Titel keinen unterstützten Videostream.')
+    if (!links.length) throw unavailable()
+    // Yield a usable source as soon as possible. Later sources augment the
+    // menu and fallback list without interrupting an already playing video.
+    return new Promise((resolve, reject) => {
+      let remaining = links.length, failures = 0, firstError, started = false, grace
+      const current = () => !signal?.aborted && ticket === epoch && catalogs.get(source.id) === source
+      function publish() {
+        clearTimeout(grace)
+        const valid = current()
+        const rows = valid ? [...result.values()].sort((a,b) => b.height - a.height || a.source - b.source) : []
+        if (started) {
+          if (!signal?.aborted) onUpdate?.(rows, valid && remaining > 0)
+        } else if (!valid) {
+          reject(Error('Die Quelle hat sich geändert. Öffne den Titel erneut.'))
+        } else if (rows.length) {
+          started = true
+          onUpdate?.(rows, remaining > 0)
+          resolve(rows)
+        } else if (!remaining) reject(failures === links.length ? firstError : unavailable())
       }
+      const order = links.map((_, index) => index)
+      const preferred = order.includes(preferredSource) ? preferredSource : null
+      if (preferred !== null) order.unshift(...order.splice(preferred, 1))
+      const pending = new Set(order)
+      order.forEach(async index => {
+        try {
+          const variants = await playerVariants(source, links[index], signal)
+          for (const variant of variants) {
+            if (!result.has(variant.url)) result.set(variant.url, {...variant, source:index, sourceName:'Quelle ' + (index + 1)})
+          }
+        } catch (error) { failures++; firstError ||= error }
+        pending.delete(index)
+        remaining--
+        if (!current() || !remaining || started) publish()
+        else if (result.size) {
+          if (pending.has(preferred) || preferredHeight && ![...result.values()].some(row => row.height === preferredHeight)) {
+            grace ??= setTimeout(publish, 180)
+          } else publish()
+        }
+      })
     })
-    if (!result.size) throw Error('Keine Katalogquelle enthält einen direkt abspielbaren Videostream.')
-    return [...result.values()].sort((a, b) => b.height - a.height)
+  }
+
+  // Match a different configured catalog only after validating the title page.
+  // Never replace a progress ID with the name or URL from a second catalog.
+  function identity(item) {
+    if (!item || typeof item.title !== 'string' || typeof item.isSeries !== 'boolean') return null
+    const raw = item.title.trim().slice(0, 180)
+    const suffix = raw.match(/(?:\s*[\[(]|\s+[-–—]\s+)((?:18|19|20)\d{2})[\])]?\s*$/u)
+    let name = suffix ? raw.slice(0, suffix.index) : raw
+    const year = Number(item.year) || Number(suffix?.[1]) || null
+    if (year && !suffix && name.endsWith(' ' + year)) name = name.slice(0, -5)
+    name = name.normalize('NFKC').toLocaleLowerCase('de').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+    return name && {name, year, isSeries:item.isSeries, imdb:imdbID.test(item.imdb || '') ? item.imdb : null}
+  }
+
+  function sameTitle(wanted, actual) {
+    if (!actual || actual.isSeries !== wanted.isSeries) return false
+    if (wanted.year && actual.year && wanted.year !== actual.year) return false
+    if (wanted.imdb && actual.imdb) return wanted.imdb === actual.imdb
+    return wanted.name === actual.name && (!(wanted.year || wanted.imdb) ||
+      Boolean(wanted.year && wanted.year === actual.year))
+  }
+
+  async function matchCatalog(source, wanted, active, signal) {
+    const groups = await Promise.allSettled([homeOne(source, true), ...(source.index ? [readIndex(source, true)] : [])])
+    if (!active()) return null
+    const candidates = new Map()
+    for (const group of groups) {
+      if (group.status !== 'fulfilled') continue
+      for (const row of group.value) {
+        const name = identity(row)?.name
+        if (!name || (name !== wanted.name && name.replace(/\s+(?:18|19|20)\d{2}$/u, '') !== wanted.name)) continue
+        if (F.decodeTitle(row.url)?.id !== source.id) continue
+        candidates.set(row.url, row)
+        if (candidates.size > 8) return null
+      }
+    }
+    const matches = []
+    let incomplete = false
+    for (const row of candidates.values()) {
+      if (!active()) return null
+      try {
+        const candidate = await detail(row, {signal})
+        if (sameTitle(wanted, identity(candidate))) matches.push(candidate)
+      } catch { incomplete = true }
+    }
+    if (!active() || matches.length !== 1) return null
+    if (incomplete && !(wanted.imdb && matches[0].imdb === wanted.imdb)) return null
+    return matches[0]
+  }
+
+  async function alternate(item, requested, excluded = [], signal) {
+    const original = catalogs.get(F.decodeTitle(item?.url)?.id)
+    const wanted = identity(item)
+    const ticket = epoch
+    const coordinate = requested && F.episodeOf(requested)
+    if (!original || !wanted || (requested && !coordinate)) return null
+    const seen = new Set([original.origin])
+    for (const id of excluded) if (catalogs.has(id)) seen.add(catalogs.get(id).origin)
+    const active = () => !signal?.aborted && ticket === epoch && catalogs.get(original.id) === original
+    for (const source of catalogs.values()) {
+      if (!active()) return null
+      if (seen.has(source.origin)) continue
+      seen.add(source.origin)
+      const title = await matchCatalog(source, wanted, active, signal)
+      if (!title || !active()) continue
+      if (coordinate && !title.episodes.some(e => e.season === coordinate.season && e.episode === coordinate.episode)) continue
+      const episodes = await Promise.all(title.episodes.map(async e => {
+        const episode = {...e, titleURL:item.url, id:await F.episodeID(item.url, e.season, e.episode)}
+        episodeSources.set(episode, episodeSources.get(e))
+        return episode
+      }))
+      if (!active()) return null
+      return {...title, title:item.title, url:item.url, episodes, playbackCatalogId:source.id,
+        playbackProvider:source.name, imdb:item.imdb || title.imdb, year:item.year || title.year}
+    }
+    return null
+  }
+
+  async function playableDetail(item, requested, signal) {
+    let primary, failure
+    try {
+      primary = await detail(item, {signal})
+      if (!requested || primary.episodes.some(e => e.season === requested.season && e.episode === requested.episode)) return primary
+    } catch (error) { failure = error }
+    if (!signal?.aborted) {
+      const substitute = await alternate(primary || item, requested, [], signal)
+      if (substitute) return substitute
+    }
+    // A user can still choose another available episode explicitly.
+    if (primary) return primary
+    throw failure
   }
 
   function markerInterval(raw, local) {
@@ -613,8 +952,8 @@
     return result
   }
 
-  function boundedCache(cache, key, value) {
-    if (!cache.has(key) && cache.size >= 200) cache.delete(cache.keys().next().value)
+  function boundedCache(cache, key, value, limit = 200) {
+    if (!cache.has(key) && cache.size >= limit) cache.delete(cache.keys().next().value)
     cache.set(key, value)
     return value
   }
@@ -689,5 +1028,5 @@
     ]
   }
 
-  window.KinoProvider = {setCatalogs, setMedia, home, search, detail, sources, markers, diagnostics}
+  window.KinoProvider = {setCatalogs, setMedia, home, search, categories, categoryPage, detail, playableDetail, alternate, sources, markers, diagnostics}
 })()

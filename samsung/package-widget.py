@@ -14,7 +14,7 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent
 WIDGET_FILES = ('config.xml', 'index.html', 'style.css', 'app.js', 'icon.png',
-                'provider.js', 'formats.js', 'account.js', 'library.js', 'transport.js',
+                'provider.js', 'formats.js', 'account.js', 'library.js', 'transport.js', 'media-tracks.js',
                 'qrcode.js', 'supabase.json', 'font.woff2')
 TRANSPORT_FILES = ('tizen-fetch.js', 'tizen-fetch.wasm', 'tizen-fetch.data')
 SIGNATURE_FILES = ('author-signature.xml', 'signature1.xml')
@@ -55,6 +55,7 @@ def verify(path, files, signatures=()):
 
 def package(output, profile, tizen):
     sources = {name: ROOT / 'widget' / name for name in WIDGET_FILES}
+    sources['startup-intro.mp4'] = ROOT.parent / 'assets' / 'startup-intro.mp4'
     sources.update({name: ROOT / 'build' / 'transport' / name for name in TRANSPORT_FILES})
     sources.update({'licenses/' + name: ROOT / 'licenses' / name for name in LICENSE_FILES})
     files = {name: path.read_bytes() for name, path in sources.items() if name != 'supabase.json'}

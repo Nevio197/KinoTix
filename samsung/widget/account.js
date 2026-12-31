@@ -455,8 +455,10 @@
         if (attempt === generation) update({message: 'Abgleich gerade nicht möglich. Änderungen bleiben auf diesem Gerät gespeichert.'});
         return status();
       }).finally(function () {
-        syncFlight = undefined;
-        if (attempt === generation) schedule(30000);
+        if (attempt === generation) {
+          syncFlight = undefined;
+          schedule(30000);
+        }
       });
       return syncFlight;
     }
@@ -466,6 +468,8 @@
       var ended = session;
       var refreshing = refreshFlight;
       var attempt = ++generation;
+      syncFlight = undefined;
+      refreshFlight = undefined;
       clearTimeout(timer);
       timer = undefined;
       if (pairing && pairing.tokens) void revoke(pairing.tokens);
@@ -493,7 +497,11 @@
       })().catch(function () {
         update({message: 'Die gespeicherte Anmeldung konnte nicht entfernt werden. Versuche das Abmelden erneut.'});
         return status();
-      }).finally(function () { update({signingOut: false}); signOutFlight = undefined; });
+      }).finally(function () {
+        update({signingOut: false});
+        signOutFlight = undefined;
+        if (owner && attempt === generation) schedule(0);
+      });
       return signOutFlight;
     }
 

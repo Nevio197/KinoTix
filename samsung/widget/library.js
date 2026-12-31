@@ -6,18 +6,37 @@
   const ownerPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i
   const primaryProfile = 'Mein Profil'
   const formats = () => window.KinoFormats
-  const empty = () => ({ rows: {}, pending: {}, bookmarks: [], views: [], profileData: [] })
+  const empty = () => ({ rows: {}, pending: {}, bookmarks: [], views: [], playback: {}, profileData: [] })
   const rowKey = row => row.kind + ':' + row.item_id
   const clock = () => Date.now()
+  const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+  function readLists(profile) {
+    const title = value => typeof value?.url === 'string' && value.url.length > 0 &&
+      typeof value.title === 'string' && value.title.length > 0
+    return {
+      playback: object(profile.playback) ? profile.playback : {},
+      views: Array.isArray(profile.views) ? profile.views.filter(entry => title(entry?.title) && object(entry.positions)) : [],
+      bookmarks: Array.isArray(profile.bookmarks) ? profile.bookmarks.filter(title) : []
+    }
+  }
+
+  function readRows(rows) {
+    if (!object(rows)) return {}
+    return Object.fromEntries(Object.entries(rows).filter(([key, row]) =>
+      object(row) && object(row.value) && ['catalog', 'media', 'progress'].includes(row.kind) &&
+      typeof row.item_id === 'string' && key === rowKey(row) && Number.isSafeInteger(row.updated_at) &&
+      (row.kind !== 'catalog' || row.value.removed === true || row.value.source?.id === row.item_id)))
+  }
 
   function read(key) {
     try {
       const data = JSON.parse(localStorage.getItem(key))
-      if (!data || !data.rows || !data.pending || !Array.isArray(data.bookmarks) || !Array.isArray(data.views)) return empty()
-      data.profileData = (Array.isArray(data.profileData) ? data.profileData : []).filter(profile =>
-        typeof profile?.name === 'string' && profile.name.trim() && profile.name !== primaryProfile &&
-        Array.isArray(profile.bookmarks) && Array.isArray(profile.views)).slice(0, 10)
-      return data
+      if (!object(data)) return empty()
+      const profileData = (Array.isArray(data.profileData) ? data.profileData : []).filter(profile =>
+        typeof profile?.name === 'string' && profile.name.trim() && profile.name !== primaryProfile)
+        .slice(0, 10).map(profile => ({name: profile.name, ...readLists(profile)}))
+      return {rows: readRows(data.rows), pending: readRows(data.pending), ...readLists(data), profileData}
     } catch { return empty() }
   }
 
@@ -31,10 +50,12 @@
     let storageKey = 'kinotix.samsung.guest.v1'
     let data = read(storageKey)
     let activeProfile = primaryProfile
+    let progressWork = Promise.resolve()
 
     function view() {
       const profile = data.profileData.find(item => item.name === activeProfile)
       return profile ? {
+        playback: profile.playback,
         rows: data.rows, pending: data.pending,
         get bookmarks() { return profile.bookmarks },
         set bookmarks(value) { profile.bookmarks = value },
@@ -56,13 +77,30 @@
       if ([primaryProfile, ...data.profileData.map(item => item.name)].some(item => item.toLocaleLowerCase('de') === title.toLocaleLowerCase('de'))) {
         throw Error('Dieser Profilname ist bereits vergeben.')
       }
-      data.profileData.push({ name: title, bookmarks: [], views: [] })
+      data.profileData.push({ name: title, bookmarks: [], views: [], playback: {} })
       persist()
       setProfile(title)
     }
 
     function persist() {
       localStorage.setItem(storageKey, JSON.stringify(data))
+    }
+
+    // Local to this account and profile. Never sync stream URLs or track IDs.
+    function playback(url) {
+      const saved = view().playback[url]
+      return object(saved) ? {...saved} : {}
+    }
+
+    function rememberPlayback(url, choice) {
+      if (!formats().decodeTitle(url) && !formats().isMediaID(url)) return
+      const table = view().playback
+      const item = {...playback(url), ...choice}
+      delete table[url]
+      table[url] = item
+      const keys = Object.keys(table)
+      for (const key of keys.slice(0, Math.max(0, keys.length - 200))) delete table[key]
+      persist()
     }
 
     function sources() {
@@ -107,8 +145,18 @@
     }
 
     function rebuildHistory() {
-      const known = new Map(data.views.map(view => [view.title.url, view.title]))
+      const catalogIDs = new Set(sources().map(source => source.id))
       const result = new Map()
+      for (const entry of data.views) {
+        const url = entry.title.url
+        const ref = formats().decodeTitle(url)
+        if (ref && !catalogIDs.has(ref.id)) continue
+        if (mediaPattern.test(url)) {
+          const medium = data.rows['media:' + url]
+          if (!medium || medium.value.removed) continue
+        }
+        result.set(url, entry)
+      }
       for (const row of Object.values(data.rows).filter(row => row.kind === 'progress').sort((a, b) => a.updated_at - b.updated_at)) {
         const value = row.value
         const ref = value.catalog
@@ -117,8 +165,8 @@
         let episode = 1
         if (ref) {
           const decoded = formats().decodeTitle(ref.url)
-          if (!decoded || !sources().some(source => source.id === decoded.id)) continue
-          title = { url: ref.url, title: ref.title, poster: known.get(ref.url)?.poster || '', isSeries: ref.isSeries }
+          if (!decoded || !catalogIDs.has(decoded.id)) continue
+          title = { url: ref.url, title: ref.title, poster: '', isSeries: ref.isSeries }
           season = ref.season
           episode = ref.episode
         } else {
@@ -126,26 +174,27 @@
           if (!direct || direct.value.removed) continue
           title = { url: row.item_id, title: direct.value.title, poster: '', isSeries: false }
         }
-        const previous = known.get(title.url)
-        const entry = result.get(title.url) || {
-          title: { ...previous, ...title, poster: title.poster || previous?.poster || '' },
-          positions: {}, updated: 0, hidden: false
-        }
+        const entry = result.get(title.url) || { title, positions: {}, updated: 0, hidden: false }
         const key = season + ':' + episode
+        if (entry.positions[key]?.updatedAt > row.updated_at) continue
         entry.positions[key] = {
           season, episode, seconds: value.time, duration: value.duration,
           finished: value.finished, updatedAt: row.updated_at
         }
-        entry.lastEpisode = key
-        entry.updated = row.updated_at
+        if (!Number.isFinite(entry.updated) || row.updated_at >= entry.updated) {
+          entry.title = { ...entry.title, ...title, poster: entry.title.poster || '' }
+          entry.lastEpisode = key
+          entry.updated = row.updated_at
+        }
         result.set(title.url, entry)
       }
-      for (const entry of data.views) {
-        if (!result.has(entry.title.url) && !formats().decodeTitle(entry.title.url) && !mediaPattern.test(entry.title.url)) {
-          result.set(entry.title.url, entry)
-        }
-      }
       data.views = [...result.values()]
+    }
+
+    async function refreshHistory() {
+      rebuildHistory()
+      persist()
+      await updateProvider()
     }
 
     async function applyRows(rows) {
@@ -160,9 +209,7 @@
         changed = true
       }
       if (scope !== revision || !changed) return
-      rebuildHistory()
-      persist()
-      await updateProvider()
+      await refreshHistory()
     }
 
     async function put(kind, id, value, scope = revision) {
@@ -186,15 +233,21 @@
       if (!title || !episode || !Number.isFinite(item.seconds) || !Number.isFinite(item.duration) ||
           item.seconds < 0 || item.duration <= 0 || item.duration > 86400) return
       const decoded = formats().decodeTitle(title.url)
-      const id = decoded ? await formats().episodeID(title.url, episode.season, episode.episode) : title.url
-      if (!mediaPattern.test(id)) return
       const value = { time: Math.min(item.seconds, item.duration), duration: item.duration, finished: item.finished === true }
       if (decoded) value.catalog = { url: title.url, title: title.title, ...episode, isSeries: Boolean(title.isSeries) }
-      await put('progress', id, value, scope)
+      // Preserve the order of seeks and pauses even if a digest completes late.
+      const save = progressWork.then(async () => {
+        const id = decoded ? await formats().episodeID(title.url, episode.season, episode.episode) : title.url
+        await put('progress', id, value, scope)
+      })
+      progressWork = save.catch(() => {})
+      return save
     }
 
     return {
       view,
+      playback,
+      rememberPlayback,
       profile: () => activeProfile,
       profiles: () => [primaryProfile, ...data.profileData.map(item => item.name)],
       setProfile,
@@ -213,9 +266,11 @@
         if (next && !ownerPattern.test(next.id)) throw Error('Das Konto hat keine gültige Kennung.')
         owner = next
         activeProfile = primaryProfile
+        progressWork = Promise.resolve()
         revision++
         storageKey = 'kinotix.samsung.' + (owner ? owner.id.toLowerCase() : 'guest') + '.v1'
         data = read(storageKey)
+        rebuildHistory()
         await updateProvider()
       },
       applyRows,
@@ -227,14 +282,12 @@
           throw Error('Diese Katalogkennung ist bereits mit einer anderen Adresse verbunden.')
         }
         await put('catalog', checked.id, { source: checked })
-        await updateProvider()
+        await refreshHistory()
       },
       async removeCatalog(id) {
         if (!sources().some(source => source.id === id)) return
         await put('catalog', id, { removed: true })
-        rebuildHistory()
-        persist()
-        await updateProvider()
+        await refreshHistory()
       },
       async addMedia(address, title) {
         const scope = revision
@@ -244,7 +297,7 @@
         await put('media', await formats().mediaID(href), {
           url: href, title: String(title || new URL(href).pathname.split('/').pop() || 'Video').trim().slice(0, 150)
         }, scope)
-        await updateProvider()
+        await refreshHistory()
       }
     }
   }

@@ -6,8 +6,11 @@
   const redirects = new Set([301, 302, 303, 307, 308])
   const retryable = new Set([5, 6, 7, 28, 35, 51, 60])
   const forbiddenHeaders = /^(?:host|cookie2?|content-length|connection|upgrade|transfer-encoding|proxy-.*|sec-.*|te|trailer)$/i
-  let workerState
-  let serial = Promise.resolve()
+  // The SDK runs each curl call synchronously. A poster or a slow backup
+  // must not hold up an interactive request in the same worker.
+  const queue = () => ({tail: Promise.resolve(), worker: null, depth: 0})
+  const background = queue()
+  const playback = [queue(), queue()]
   let nextId = 0
 
   function address(value, hosts) {
@@ -47,8 +50,8 @@
   }
 
   function reset(state, message) {
-    if (workerState !== state) return
-    workerState = undefined
+    if (state.lane.worker !== state) return
+    state.lane.worker = null
     clearTimeout(state.deadline)
     state.worker.terminate()
     state.rejectReady(Error(message))
@@ -59,10 +62,10 @@
     state.pending.clear()
   }
 
-  function openWorker() {
-    if (workerState) return workerState
+  function openWorker(lane) {
+    if (lane.worker) return lane.worker
     const worker = new Worker('tizen-fetch.js')
-    const state = { worker, pending: new Map() }
+    const state = { lane, worker, pending: new Map() }
     state.ready = new Promise((resolve, reject) => {
       state.rejectReady = reject
       state.deadline = setTimeout(() => reset(state, 'Der HTTPS-Dienst konnte nicht gestartet werden.'), 15000)
@@ -85,13 +88,15 @@
       }
       worker.onerror = () => reset(state, 'Der HTTPS-Dienst wurde beendet. Versuche es erneut.')
     })
-    workerState = state
+    lane.worker = state
     return state
   }
 
   async function nativeRequest(url, options, ipv4) {
-    const state = openWorker()
+    if (options.signal?.aborted) throw Error('Abruf abgebrochen.')
+    const state = openWorker(options.lane)
     await state.ready
+    if (options.signal?.aborted) throw Error('Abruf abgebrochen.')
     const id = ++nextId
     return await new Promise((resolve, reject) => {
       const deadline = setTimeout(() => reset(state, 'Zeitlimit für die HTTPS-Verbindung.'), 15000)
@@ -175,12 +180,32 @@
           !['text', 'bytes'].includes(responseType) || responseType === 'bytes' && method !== 'GET') {
         throw Error('Ungültige HTTPS-Anfrage.')
       }
-      options = { method, body, maxBytes, dns, redirect, responseType,
+      const urgent = method === 'GET' && settings.priority === 'playback'
+      const lane = urgent ? (playback[0].depth <= playback[1].depth ? playback[0] : playback[1]) : background
+      options = { method, body, maxBytes, dns, redirect, responseType, lane,
+        signal: urgent ? settings.signal : undefined,
         hosts: hostSet(settings.allowedHosts), headers: headersOf(settings.headers) }
       address(value, options.hosts)
     } catch (error) { return Promise.reject(error) }
-    const pending = serial.then(() => perform(value, options))
-    serial = pending.catch(() => {})
+    const {lane, signal} = options
+    clearTimeout(lane.idle)
+    lane.depth++
+    const pending = lane.tail.then(async () => {
+      if (signal?.aborted) throw Error('Abruf abgebrochen.')
+      const cancel = () => { if (lane.worker) reset(lane.worker, 'Abruf abgebrochen.') }
+      signal?.addEventListener('abort', cancel, {once:true})
+      try { return await perform(value, options) }
+      finally { signal?.removeEventListener('abort', cancel) }
+    }).finally(() => {
+      lane.depth--
+      if (lane !== background && !lane.depth && lane.worker) {
+        lane.idle = setTimeout(() => {
+          if (!lane.depth && lane.worker) reset(lane.worker, 'Abruf beendet.')
+        }, 30000)
+        lane.idle.unref?.()
+      }
+    })
+    lane.tail = pending.catch(() => {})
     return pending
   }
 

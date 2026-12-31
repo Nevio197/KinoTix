@@ -57,7 +57,7 @@
     const index = value.index ? https(value.index, [origin.hostname, ...catalogHosts]) : null
     if (index?.search) throw Error('Der Suchindex muss zum Katalog gehören.')
     const fields = {
-      listing: ['root','items'],
+      listing: ['root','items','categories','nextPage'],
       detail: ['title','description','poster','imdb','groups','controls','episodeAttribute','sourceAttribute','iframe','seriesPrefix'],
       player: ['variants'],
     }
@@ -78,7 +78,7 @@
     }
     // Matching happens in a disposable worker. Imported syntax is still rejected here.
     for (const expression of [result.detail.embedPattern, result.player.variants].filter(Boolean)) new RegExp(expression)
-    for (const selector of [result.listing.root, result.listing.items, result.detail.title, result.detail.description,
+    for (const selector of [result.listing.root, result.listing.items, result.listing.categories, result.listing.nextPage, result.detail.title, result.detail.description,
       result.detail.poster, result.detail.imdb, result.detail.groups, result.detail.controls, result.detail.iframe].filter(Boolean)) {
       try { document.createElement('template').content.querySelector(selector) } catch {
         throw Error('Der Katalog enthält eine ungültige Auswahlregel.')

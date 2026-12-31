@@ -7,22 +7,29 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <section class="startup-intro" aria-label="KinoTix-Intro">
+    <video src="startup-intro.mp4" playsinline preload="none" aria-label="KinoTix-Startfilm"></video>
+    <button type="button">Überspringen</button>
+  </section>
   <header id="chrome">
     <button class="brand" data-action="home" data-focus="home" aria-label="KinoTix Startseite"><img src="icon.png" alt="">KinoTix</button>
     <nav aria-label="Hauptnavigation">
       <button data-action="home" data-focus="nav-home">Mediathek</button>
+      <button data-action="categories" data-focus="nav-categories">Kategorien</button>
       <button data-action="search" data-focus="nav-search">Suche</button>
       <button data-action="library" data-focus="nav-library">Merkliste</button>
       <button data-action="settings" data-focus="nav-settings">Einstellungen</button>
     </nav>
   </header>
   <main id="view" tabindex="-1"></main>
+  <script type="text/javascript" src="$WEBAPIS/webapis/webapis.js"></script>
   <script src="transport.js"></script>
   <script src="formats.js"></script>
   <script src="provider.js"></script>
   <script src="library.js"></script>
   <script src="qrcode.js"></script>
   <script src="account.js"></script>
+  <script src="media-tracks.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -2,6 +2,8 @@
 
 `window.KinoTransport.request(url, options)` liefert ein Promise mit `{status, body, url}`. `body` ist UTF-8-Text. HTTP-Fehlerstatus bleiben im Ergebnis verfügbar. `KinoTransport.text(url, options)` liefert den Text und lehnt HTTP-Status außerhalb 200–299 ab.
 
+Für zeitkritische GET-Anfragen verwendet der Player `priority: 'playback'` und optional ein `AbortSignal` als `signal`. Zwei eigene Worker bearbeiten diese Anfragen unabhängig von Bildern und Kontozugriffen. Im Leerlauf gibt der Player sie nach 30 Sekunden wieder frei. Ein Abbruch stoppt den betroffenen Abruf. Ein bereits eingereihter abgebrochener Auftrag startet keinen Netzwerkzugriff mehr. Die übrigen Anfragen teilen sich weiterhin einen seriellen Worker.
+
 GET unterstützt zusätzlich `responseType: 'bytes'`. Die Antwort enthält dann ein `Uint8Array`, dessen Speicher vom Worker übertragen wird. Größe, HTTPS-Hostliste, Zertifikatsprüfung und Weiterleitungsgrenzen gelten auch für diese Antworten. Der Aufrufer prüft Dateiformat und MIME-Typ vor der Anzeige. `text()` verwendet immer Textantworten.
 
 Die Optionen enthalten `allowedHosts` mit den exakten HTTPS-Hostnamen aus einem validierten Katalog oder dem Supabase-Projekt. `method` ist `GET` oder `POST`, `headers` enthält Textwerte und `body` den POST-Text. `maxBytes` begrenzt die dekodierte Antwort, standardmäßig auf 2 MiB und höchstens 16 MiB. POST-Daten sind auf 2 MiB begrenzt. Host-, Cookie- und Verbindungsheader werden abgelehnt.

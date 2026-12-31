@@ -1,12 +1,32 @@
 # KinoTix für Samsung TV
 
-Die eigenständige Web-App ist für Samsung-Fernseher ab Tizen 9.0 eingerichtet. Kataloge und Videos lädt der Fernseher selbst über HTTPS. Die Fernbedienung steuert Mediathek, Suche, Merkliste, Profile, Einstellungen und Wiedergabe. Während der Wiedergabe blenden sich Titel und Bedienelemente nach vier Sekunden aus. OK oder eine Pfeiltaste blendet sie ein. Bei Pause bleiben sie sichtbar.
+Die eigenständige Web-App ist für Samsung-Fernseher ab Tizen 9.0 eingerichtet. Kataloge und Videos lädt der Fernseher selbst über HTTPS. Die Fernbedienung steuert Mediathek, Kategorien, Suche, Merkliste, Profile, Einstellungen und Wiedergabe. Während der Wiedergabe blenden sich Titel und Bedienelemente nach vier Sekunden aus. OK oder die Pfeiltaste nach oben blendet sie ein. Bei Pause bleiben sie sichtbar.
+
+Bei ausgeblendeter Leiste springt ein kurzer Druck auf **Links** oder **Rechts** zehn Sekunden zurück oder vor. Halte die Richtung gedrückt, um schneller zu spulen. Die Vorschau zeigt die Zielzeit. Lass los, um dorthin zu springen. Bei sichtbarer Leiste wählst du mit kurzem Links oder Rechts weiter die Schaltflächen aus. Auch **OK** auf **−10 s** oder **+10 s** sowie die Spultasten einer klassischen Fernbedienung unterstützen das Gedrückthalten.
+
+Beim Start läuft der lokale KinoTix-Startfilm mit Ton. **OK** oder **Zurück** überspringt ihn. Unter **Einstellungen → KinoTix-Startfilm** kannst du ihn für künftige Starts abschalten. Die Einstellung für das Überspringen von Serienintros und Abspännen bleibt unabhängig davon.
+
+Über **Kategorien** öffnest du die Rubriken deiner eingerichteten Kataloge. Wähle mit den Pfeiltasten eine Rubrik und drücke **OK**, um die Titel zu sehen. Eine Rubrik zeigt die ersten Treffer sofort und lädt weitere Titel in dieselbe Liste. Scrolle mit der Fernbedienung nach unten, um weiterzustöbern. **Zurück** aus den Filmdetails bringt dich zu deinem zuletzt ausgewählten Poster.
 
 Die Suche nutzt eine deutsche QWERTZ-Tastatur. Ab zwei Zeichen erscheinen bis zu fünf Titel aus den eingerichteten Quellen. Am rechten Ende einer Tastenreihe führt die Pfeiltaste nach rechts zu den Vorschlägen. OK öffnet den gewählten Titel. Über **Suchen** erreichst du die vollständige Ergebnisliste.
 
 Unter **Einstellungen → Google-Konto** lässt sich die Anmeldung mit dem Handy starten. Verwende dasselbe Google-Konto wie auf den anderen KinoTix-Geräten. Kataloge, portable Videolinks und der Wiedergabestand von **Mein Profil** werden über Supabase synchronisiert. Weitere Profile und ihre Merklisten sowie der Gastverlauf liegen auf dem Fernseher. Die Anmeldung wird im geschützten Tizen-Schlüsselspeicher gesichert. [Konten und Synchronisierung](../docs/SUPABASE.md)
 
-Der Player verwendet die HTML5-Videowiedergabe des Fernsehers. Container, Codec, Auflösung und verfügbare Tonspuren hängen von Modell, Laufzeit und Quelle ab. Eine deutsche Tonspur wird bevorzugt, soweit die Laufzeit ihre Auswahl erlaubt. Manuelle Tonspurauswahl und Bild-in-Bild sind in dieser Ausgabe noch offen. Eine Quelle mit mehreren Varianten ermöglicht Qualitätswechsel. Fortschritt, Staffel und Folge bleiben lokal gespeichert und stehen nach dem Abgleich auf verbundenen Geräten bereit.
+## Wiedergabe in Version 0.3.0
+
+**Schneller starten.** KinoTix lädt Videoquellen unabhängig von Covern. Sobald eine passende Variante verfügbar ist, kann der Player starten. Weitere Varianten erscheinen nach und nach im Menü. **Zurück** schließt zuerst die offene Auswahl für Qualität, Ton, Untertitel oder Schlaftimer. Ein weiterer Druck führt aus dem Player.
+
+**Qualität auswählen.** Unter **Beste Qualität** findest du die bisher verfügbare höchste Auflösung, **Automatisch** und die einzelnen Varianten. Gleich hohe Auflösungen haben zusätzliche Quellennummern. Unter **Einstellungen → Qualität pro Serie merken** bestimmst du, ob sich das aktive Profil die Wahl für weitere Folgen merken soll. Wenn die Stufe fehlt, verwendet KinoTix eine verfügbare Alternative.
+
+**Ton und Untertitel.** Der Standardplayer verwendet HTML5 und bevorzugt, wenn möglich, die deutsche Tonspur. Über **Ton & Untertitel** kannst du verfügbare Spuren auswählen oder Untertitel ausschalten. **Weitere Spuren mit Samsung-Player prüfen** öffnet die aktuelle Stelle mit [Samsung AVPlay](https://developer.samsung.com/smarttv/develop/api-references/samsung-product-api-references/avplay-api.html). Über **Zum Standardplayer** wechselst du zurück. Falls der Samsung-Player den Stream nicht öffnen kann, kehrt die App selbst zurück. Welche Spuren auswählbar sind, hängt von Video und TV ab. Die Auswahl wird auf dem Gerät pro Titel und Profil gespeichert.
+
+**Ausfälle während der Wiedergabe.** Bei Fehlern versucht KinoTix zuerst die übrigen Quellen und anschließend die anderen eingerichteten Kataloge. Für den Wechsel braucht es einen eindeutigen passenden Titel und dieselbe Staffel und Folge. Die App behält die ursprüngliche Titel-ID, den Wiedergabestand und eine gesetzte Pause. Mit **Zurück** kannst du die Suche abbrechen.
+
+**Weiterschauen.** Nur eine bestätigte Folge wird als nächste Folge angezeigt. Eine abgeschlossene Serie landet unter **Merkliste → Gesehen und ausgeblendet**. Die Mediathek prüft ältere Einträge im Hintergrund auf neue Folgen. Über **Erneut abspielen** kannst du die letzte Folge bewusst wiederholen. Auf der Titelseite entfernt **Aus Weiterschauen ausblenden** einen Eintrag von der Startseite. Der Stand bleibt erhalten. Du kannst den Eintrag unter **Gesehen und ausgeblendet** öffnen und wieder einblenden.
+
+## Version 0.2.9
+
+Nach einer Weiterleitung lädt KinoTix relative Cover- und Playerlinks von der Zieladresse. Die bisherige Titel-ID bleibt für den Wiedergabestand erhalten. Bei übereinstimmender Titel-ID übernimmt die Suche die Serienangabe und den Titel aus Merkliste und Verlauf des aktiven Profils.
 
 ## Aus dem Quellcode bauen
 
@@ -20,7 +40,7 @@ patch -d "$sdk/fastcomp/emscripten" -p1 < samsung/samsung-sdk-cxx17.patch
 EMCC="$sdk/fastcomp/emscripten/emcc.py" PYTHON=python3 \
   samsung/build-transport.sh '/Pfad/zur/cacert.pem'
 python3 samsung/package-widget.py --unsigned \
-  dist/samsung/KinoTix-0.2.3-Samsung-unsigned.wgt
+  dist/samsung/KinoTix-0.3.0-Samsung-unsigned.wgt
 ```
 
 `package-widget.py` übernimmt aus `app/supabase.json` ausschließlich Projektadresse und öffentlichen Publishable Key. `KINOTIX_SAMSUNG_ACCOUNT_CONFIG` kann eine andere Konfigurationsdatei auswählen. Ohne Konfiguration ist der Gastmodus verfügbar. Der Netzwerk-Worker entsteht unter `samsung/build/transport`. [Transport-Schnittstelle](TRANSPORT.md)
@@ -30,11 +50,11 @@ Erstelle im Samsung Certificate Manager ein Profil mit Autoren- und Distribution
 ```sh
 python3 samsung/package-widget.py --profile 'Mein-TV-Profil' \
   --tizen '/Pfad/zu/tizen-studio/tools/ide/bin/tizen' \
-  dist/samsung/KinoTix-0.2.3-Samsung.wgt
-tizen install -n KinoTix-0.2.3-Samsung.wgt -t '<TV-Ziel>' -- dist/samsung
+  dist/samsung/KinoTix-0.3.0-Samsung.wgt
+tizen install -n KinoTix-0.3.0-Samsung.wgt -t '<TV-Ziel>' -- dist/samsung
 ```
 
-Der Fernseher muss über den Entwicklermodus als autorisiertes Ziel verbunden sein. Für das Upgrade der bisherigen KinoGER-Installation bleiben Paket- und App-ID erhalten. Der Anzeigename ist KinoTix, die Versionsnummer ist 0.2.3. [Samsung Zertifikate](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/creating-certificates.html) · [Samsung TV als Testgerät](https://developer.samsung.com/smarttv/develop/getting-started/using-sdk/tv-device.html)
+Der Fernseher muss über den Entwicklermodus als autorisiertes Ziel verbunden sein. Für das Upgrade der bisherigen KinoGER-Installation bleiben Paket- und App-ID erhalten. Der Anzeigename ist KinoTix, die Versionsnummer ist 0.3.0. [Samsung Zertifikate](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/creating-certificates.html) · [Samsung TV als Testgerät](https://developer.samsung.com/smarttv/develop/getting-started/using-sdk/tv-device.html)
 
 ## Updates
 

@@ -1,6 +1,6 @@
-# KinoTix 0.5.4 für Windows und Mac
+# KinoTix 0.5.5 für Windows und Mac
 
-[Windows x64](https://github.com/Nevio197/KinoTix/releases/tag/v0.5.4) · [Mac mit Apple Silicon oder Intel](https://github.com/Nevio197/KinoTix/releases/tag/mac-v0.5.4) · [Prüfstand aller Plattformen](AUFTRAG-STATUS.md)
+[Windows x64](https://github.com/Nevio197/KinoTix/releases/tag/v0.5.5) · [Mac mit Apple Silicon oder Intel](https://github.com/Nevio197/KinoTix/releases/tag/mac-v0.5.5) · [Prüfstand aller Plattformen](AUFTRAG-STATUS.md)
 
 Eine vorhandene Installation mit Updatekanal aktualisierst du über **Einstellungen → Software-Updates → Jetzt prüfen → Installieren und beenden**. Öffne KinoTix anschließend wieder. Lass vorhandene Profile, Downloads und App-Daten auf dem Gerät. Der Mac-Kanal erscheint auf GitHub als Vorabversion. Die Mac-App ist ad hoc signiert und ohne Apple-Notarisierung. Auch beim Windows-Installer kann eine Warnung zum Herausgeber erscheinen. Beide Apps prüfen die signierten Updateinformationen mit ihren bisherigen Schlüsseln.
 
@@ -22,7 +22,7 @@ Jeder Player lädt sein Video selbst. Die Gruppe erhält Sitzplätze, Bereitscha
 3. Ein gemeinsames Ja macht einen Treffer sichtbar. Mit **Together** am Treffer startet ihr die Quellenprüfung. Ihr könnt auch weiter abstimmen.
 4. Im leeren Fall prüft die Filmkennungen und fügt bei Bedarf denselben Titel hinzu. Dann **Auswahl aktualisieren** wählen. Der Abgleich vergleicht pro Person bis zu 200 eindeutige Filmkennungen, keine kompletten Kataloge. Die tatsächliche Wiedergabe wird vor dem Countdown geprüft.
 
-Am Rechner prüft KinoTix vor deinem Ja und vor dem Start des Treffers noch einmal die Datei oder den Katalogeintrag. Wird eine Festplatte getrennt, schließe sie wieder an und wiederhole die Auswahl. Direkte Videolinks spielen während der Abstimmung noch nicht. Ob sich das Video wirklich öffnen lässt, prüft der Player vor dem Countdown.
+Am Rechner prüft KinoTix vor deinem Ja und vor dem Start des Treffers noch einmal die Datei oder den Katalogeintrag. Bei zwei passenden Einträgen kann auch die zweite Kopie zum Einsatz kommen. Ist keine erreichbar, schließe die Festplatte wieder an und wiederhole die Auswahl. Direkte Videolinks spielen während der Abstimmung noch nicht. Ob sich das Video wirklich öffnen lässt, prüft der Player vor dem Countdown.
 
 Öffne zum Unterbrechen eine andere Seite. **Letzten Raum öffnen** stellt die bisherige Runde wieder her. **Raum verlassen** beendet eine private Auswahlrunde. Die andere Person erhält keine einzelnen Nein- oder Später-Stimmen.
 
@@ -31,8 +31,8 @@ Am Rechner prüft KinoTix vor deinem Ja und vor dem Start des Treffers noch einm
 1. Wähle auf der Startseite **Reisemodus**. Trage **6** Stunden und **15** GB ein. Wähle **Sparsam** oder eine maximale Auflösung. Über **Filme oder Serien auswählen** kannst du die Auswahl eingrenzen.
 2. Wähle **Paket vorschlagen**. Prüfe Laufzeit, Qualität, die pro Titel angegebene Größe, den Rest des Budgets und den freien Gerätespeicher. Angaben mit „ca.“ sind Schätzungen. Bei Folgenlücken stoppt der Vorschlag die betroffene Reihe.
 3. Über **Tauschen** ersetzt du einen Titel. Über das Kreuz entfernst du ihn. Für iPhone oder TV kannst du den Plan im Hauptprofil speichern und am Rechner mit **Plan aus dem Konto** laden. Auf dem Zielgerät prüft KinoTix Verfügbarkeit und Größe von Neuem. Über das Konto werden nur der Plan und die Kennungen übertragen.
-4. **Download bestätigen** reiht die fehlenden Videos in die bestehende Warteschlange ein. Bereits vorhandene lokale Dateien kannst du mit **Paket speichern** merken. KinoTix hält 512 MiB Reserve frei. Bei fehlenden Größen begrenzt die App den Download auf seinen Anteil am Speicherbudget. Einzelne Streams wie HLS bieten keine direkt speicherbare Videodatei.
-5. Nach den Downloads **Offline prüfen** wählen. Später geht das auch über **Gespeichertes Paket offline prüfen**. KinoTix öffnet und dekodiert jede Datei stichprobenartig, misst Laufzeit und Auflösung und meldet fehlende oder unlesbare Folgen. Bei Überschreitung der Reisedauer oder des Speicherbudgets den Plan anpassen. Eine Stichprobe kann Schäden an späteren Stellen des Videos übersehen.
+4. **Download bestätigen** reiht die fehlenden Videos in die bestehende Warteschlange ein. Bereits vorhandene lokale Dateien kannst du mit **Paket speichern** merken. KinoTix hält 512 MiB Reserve frei. Das bestätigte Budget gilt auch beim Fortsetzen pausierter Aufträge. Bei der Dateiauswahl haben bekannte Sprache und Schnittfassung Vorrang vor der Größe. Bei fehlenden Größen begrenzt die App den Download auf seinen Anteil am Speicherbudget. Einzelne Streams wie HLS bieten keine direkt speicherbare Videodatei.
+5. Nach den Downloads **Offline prüfen** wählen. Später geht das auch über **Gespeichertes Paket offline prüfen**. KinoTix öffnet und dekodiert jede Datei stichprobenartig, misst Laufzeit und Auflösung und meldet fehlende oder unlesbare Folgen. Bei Überschreitung der Reisedauer oder des Speicherbudgets den Plan anpassen. Die Prüfung untersucht auch die MP4-Struktur und ein Bild bei etwa 95 Prozent der Laufzeit. Fehler zwischen den geprüften Stellen können unentdeckt bleiben.
 
 ## Startseite, Vorschau und Empfehlungen
 
@@ -46,13 +46,13 @@ Die Detailseite übernimmt dezente Farben aus dem Bild. Zu einer erkannten Haupt
 
 ## KI-Filmsuche
 
-Probiere **KI-Filmsuche** mit „Sowas wie Interstellar, aber weniger kompliziert, auf Deutsch und höchstens zwei Stunden“. Du kannst auch „mit deutscher Tonspur“ oder „maximal 1 Stunde 30 Minuten“ schreiben. Ein kompakter mehrsprachiger Wortschatz liefert Ähnlichkeiten für Titel, Themen, Beschreibung und Genres. Dann greifen die erkannten Grenzen. Deutsche Untertitel allein belegen keine deutsche Tonspur. Fehlende Sprach- oder Laufzeitangaben schließen den Film bei diesem Filter aus.
+Probiere **KI-Filmsuche** mit „Sowas wie Interstellar, aber weniger kompliziert, auf Deutsch und höchstens zwei Stunden“. Du kannst auch „mit deutscher Tonspur“, „zwischen 90 und 120 Minuten“, „auf Englisch mit deutschen Untertiteln“ oder „maximal 1 Stunde 30 Minuten“ schreiben. Ein kompakter mehrsprachiger Wortschatz liefert Ähnlichkeiten für Titel, Themen, Beschreibung und Genres. Dann greifen die erkannten Grenzen. Deutsche Untertitel allein belegen keine deutsche Tonspur. Fehlende Sprach- oder Laufzeitangaben schließen den Film bei diesem Filter aus.
 
 Die Suche läuft lokal, auch die Auswertung der [vorberechneten Vektoren](../app/FILM-NOTICES.txt). Für fehlende Angaben kann KinoTix Details aus deinen eigenen Katalogen abrufen. Kein externer KI-Dienst erhält Suchanfragen, Verlauf oder Quellen. Der begrenzte Wortschatz kann ungewöhnliche Formulierungen übersehen. Die normale Titelsuche bleibt verfügbar.
 
 ## Player und Quellen
 
-**Automatisch** passt die Auflösung bei adaptiven Streams oder kompatiblen Varianten an. Bei einer einzelnen Datei gibt es keine zweite Auflösung. Mit einer festen Stufe behältst du die Kontrolle. Ein manueller Quellenwechsel ist unabhängig davon. Die lokale Quellenbewertung berücksichtigt Anlaufzeit, Nachladen, Erfolg, Fehler und Qualität. Netzwerkprobleme und ältere Fehler werden getrennt berücksichtigt. Die Statistik speichert keine Medienadressen oder Zugangsdaten.
+**Automatisch** passt die Auflösung bei adaptiven Streams oder kompatiblen Varianten an. Bei einer einzelnen Datei gibt es keine zweite Auflösung. Der automatische Wechsel berücksichtigt bekannte zusätzliche Tonspuren und die Schnittfassung. Eine manuelle Auswahl bleibt möglich, wenn sich die Varianten unterscheiden. Mit einer festen Stufe behältst du die Kontrolle. Ein manueller Quellenwechsel ist unabhängig davon. Die lokale Quellenbewertung berücksichtigt Anlaufzeit, Nachladen, Erfolg, Fehler und Qualität. Netzwerkprobleme und ältere Fehler werden getrennt berücksichtigt. Die Statistik speichert keine Medienadressen oder Zugangsdaten.
 
 Eigene Filme kannst du mit einer Begleitdatei beschreiben. Neben `Reise.mp4` liegt dann `Reise.kinotix.json` mit bis zu 32 KiB. Verwende die tatsächlichen Filmdaten und die Laufzeit in Minuten.
 

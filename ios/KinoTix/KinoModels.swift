@@ -60,6 +60,8 @@ struct KinoTitle: Identifiable, Codable, Sendable, Hashable {
     let isSeries: Bool
     let catalogID: String?
     let url: URL?
+    // Optional for libraries written by 0.2.3. Never copied to the account sync rows.
+    var facts: KinoFacts? = nil
 }
 
 struct KinoDetail: Sendable {
@@ -81,6 +83,8 @@ struct KinoPlayback: Identifiable, Sendable {
     let episode: KinoEpisode
     let url: URL
     let resumeTime: Double
+    var variants: [KinoVariant] = []
+    var together: KinoRoomMedia? = nil
 }
 
 struct KinoResume: Identifiable, Sendable {

@@ -2,12 +2,28 @@ import AVKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-private enum KinoColors {
+enum KinoColors {
     static let background = Color(red: 0.041, green: 0.049, blue: 0.075)
     static let surface = Color(red: 0.085, green: 0.099, blue: 0.146)
     static let raised = Color(red: 0.135, green: 0.155, blue: 0.216)
     static let accent = Color(red: 0.71, green: 0.86, blue: 1)
     static let muted = Color(red: 0.71, green: 0.75, blue: 0.83)
+}
+
+struct KinoPrimaryButton: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.controlSize) private var controlSize
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .fontWeight(.semibold)
+            .foregroundStyle(KinoColors.background)
+            .padding(.horizontal, 15)
+            .padding(.vertical, 8)
+            .frame(minHeight: controlSize == .large ? 50 : 44)
+            .background(.tint, in: Capsule())
+            .opacity(!enabled ? 0.48 : configuration.isPressed ? 0.78 : 1)
+    }
 }
 
 @MainActor
@@ -17,13 +33,14 @@ struct KinoTixRootView: View {
     @State private var addingSource = false
 
     var body: some View {
-        TabView {
+        TabView(selection: $store.selectedTab) {
             NavigationStack {
                 destinations(home)
                     .navigationTitle("KinoTix")
                     .toolbar { addToolbar }
             }
             .tabItem { Label("Start", systemImage: "house") }
+            .tag(0)
 
             NavigationStack {
                 destinations(KinoSearchView(store: store))
@@ -31,19 +48,30 @@ struct KinoTixRootView: View {
                     .toolbar { addToolbar }
             }
             .tabItem { Label("Suche", systemImage: "magnifyingglass") }
+            .tag(1)
 
             NavigationStack {
                 destinations(favorites)
                     .navigationTitle("Merkliste")
             }
             .tabItem { Label("Merkliste", systemImage: "bookmark") }
+            .tag(2)
+
+            NavigationStack {
+                destinations(KinoSocialHub(store: store, room: store.room))
+                    .navigationTitle("Together")
+            }
+            .tabItem { Label("Together", systemImage: "person.2.fill") }
+            .tag(3)
 
             NavigationStack {
                 KinoSettingsView(store: store, add: { addingSource = true })
                     .navigationTitle("Einstellungen")
             }
             .tabItem { Label("Einstellungen", systemImage: "gearshape") }
+            .tag(4)
         }
+        .id(store.coverScope)
         .tint(KinoColors.accent)
         .preferredColorScheme(.dark)
         .sheet(isPresented: $addingSource) { KinoAddSourceView(store: store) }
@@ -72,51 +100,7 @@ struct KinoTixRootView: View {
     }
 
     private var home: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 24) {
-                if !store.continueWatching.isEmpty {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        Text("Weiterschauen").font(.title2.bold())
-                        ForEach(store.continueWatching, id: \.id) { entry in
-                            Button {
-                                Task { await store.resume(entry) }
-                            } label: {
-                                KinoResumeRow(entry: entry)
-                            }
-                            .buttonStyle(.plain)
-                            .task(id: store.coverScope) { await store.loadCover(for: entry.title) }
-                        }
-                    }
-                }
-
-                if store.titles.isEmpty {
-                    if store.isBusy {
-                        ProgressView("Mediathek wird geladen …")
-                            .frame(maxWidth: .infinity, minHeight: 170)
-                    } else {
-                        KinoEmptyView(title: "Deine Mediathek ist leer", icon: "play.rectangle.on.rectangle",
-                                      message: "Füge einen Videolink oder einen KinoTix-Katalog hinzu.") {
-                            Button("Quelle hinzufügen", systemImage: "plus") { addingSource = true }
-                                .buttonStyle(.borderedProminent)
-                        }
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 13) {
-                        Text("Mediathek").font(.title2.bold())
-                        KinoTitleGrid(titles: store.titles, store: store)
-                    }
-                }
-                if let text = store.status, !text.isEmpty {
-                    Label(text, systemImage: "info.circle")
-                        .font(.footnote)
-                        .foregroundStyle(KinoColors.muted)
-                }
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
-        }
-        .background(KinoColors.background.ignoresSafeArea())
-        .refreshable { await store.syncNow() }
+        KinoHomeView(store: store) { addingSource = true }
     }
 
     private var favorites: some View {
@@ -141,13 +125,54 @@ private struct KinoSearchView: View {
     @State private var query = ""
     @State private var result: [KinoTitle] = []
     @State private var loading = false
+    @State private var semantic = false
+    @State private var suggestions: [KinoSuggestion] = []
+    @State private var noModel = false
+    @FocusState private var typing: Bool
 
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         ScrollView {
+            Picker("Suchmodus", selection: $semantic) {
+                Text("Titelsuche").tag(false)
+                Text("KI-Filmsuche").tag(true)
+            }
+            .pickerStyle(.segmented).padding(.horizontal, 18)
+            .accessibilityIdentifier("search-mode")
+            HStack(spacing: 9) {
+                Image(systemName: "magnifyingglass").foregroundStyle(KinoColors.muted)
+                TextField(semantic ? "Beschreibe deinen Film" : "Film oder Serie", text: $query, axis: .vertical)
+                    .lineLimit(1...3)
+                    .focused($typing)
+                    .submitLabel(.search)
+                    .onSubmit { typing = false }
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("search-input")
+                if !query.isEmpty {
+                    Button("Suchfeld leeren", systemImage: "xmark.circle.fill") { query = "" }
+                        .labelStyle(.iconOnly).foregroundStyle(KinoColors.muted)
+                }
+            }
+            .padding(.horizontal, 13)
+            .padding(.vertical, 12)
+            .background(KinoColors.surface, in: RoundedRectangle(cornerRadius: 14))
+            .padding(.horizontal, 18)
+            .padding(.top, 8)
             Group {
-                if term.isEmpty {
+                if semantic && term.isEmpty {
+                    KinoEmptyView(title: "Worauf hast du Lust?", icon: "sparkles",
+                                  message: "Die Suche vergleicht Themen in deiner Mediathek lokal auf dem iPhone. Laufzeit und Tonspur zählen nur mit bestätigten Angaben.") {
+                        Button("Wie Interstellar, aber weniger kompliziert, auf Deutsch und höchstens zwei Stunden") {
+                            query = "Wie Interstellar, aber weniger kompliziert, auf Deutsch und höchstens zwei Stunden"
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                } else if semantic {
+                    KinoSearchResults(store: store, entries: suggestions, loading: loading, unavailable: noModel) {
+                        semantic = false
+                    }
+                } else if term.isEmpty {
                     KinoEmptyView(title: "Film oder Serie suchen", icon: "magnifyingglass",
                                   message: "Durchsuche deine Mediathek und Kataloge.") { EmptyView() }
                 } else if result.isEmpty && loading {
@@ -162,13 +187,26 @@ private struct KinoSearchView: View {
             .padding(18)
         }
         .background(KinoColors.background.ignoresSafeArea())
-        .searchable(text: $query, prompt: "Film oder Serie")
-        .task(id: term) {
+        .scrollDismissesKeyboard(.interactively)
+        .task(id: (semantic ? "ki:" : "name:") + term) {
             let search = term
             result = []
+            suggestions = []
+            noModel = false
             guard !search.isEmpty else { loading = false; return }
             loading = true
             do { try await Task.sleep(for: .milliseconds(230)) } catch { return }
+            if semantic {
+                let available = store.allAvailable
+                let choices = await Task.detached(priority: .userInitiated) {
+                    KinoDiscovery.search(search, available: available)
+                }.value
+                guard !Task.isCancelled, search == term else { return }
+                suggestions = Array((choices ?? []).prefix(50))
+                noModel = choices == nil
+                loading = false
+                return
+            }
             let titles = await store.search(search)
             guard !Task.isCancelled, search == term else { return }
             result = titles
@@ -177,7 +215,7 @@ private struct KinoSearchView: View {
     }
 }
 
-private struct KinoDetailView: View {
+struct KinoDetailView: View {
     let title: KinoTitle
     @ObservedObject var store: KinoStore
     @State private var detail: KinoDetail?
@@ -185,6 +223,11 @@ private struct KinoDetailView: View {
     @State private var chosenSeason: Int?
     @State private var retry = 0
     @State private var launching = false
+    @State private var theme: KinoTheme?
+    @State private var related = KinoDetailLists()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var artwork: URL? { detail?.title.poster ?? store.poster(for: title) }
 
     private var allEpisodes: [KinoEpisode] {
         (detail?.episodes ?? []).sorted { ($0.season, $0.number) < ($1.season, $1.number) }
@@ -200,9 +243,25 @@ private struct KinoDetailView: View {
     }
 
     var body: some View {
+        ScrollViewReader { reader in
+            detailPage
+                .onReceive(store.preview.$player) { player in
+                    guard player != nil, store.preview.key == title.id else { return }
+                    Task { @MainActor in
+                        await Task.yield()
+                        guard store.preview.key == title.id else { return }
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+                            reader.scrollTo("kinotix-trailer", anchor: .center)
+                        }
+                    }
+                }
+        }
+    }
+
+    private var detailPage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                KinoDetailHeader(title: detail?.title ?? title)
+                KinoDetailHeader(title: detail?.title ?? title, theme: theme)
 
                 if let error {
                     KinoEmptyView(title: "Titel konnte nicht geladen werden", icon: "wifi.exclamationmark", message: error) {
@@ -222,7 +281,7 @@ private struct KinoDetailView: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .controlSize(.large)
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(KinoPrimaryButton())
                         .disabled(launching)
                     } else if let episode = seasonEpisodes.first {
                         Button {
@@ -233,9 +292,23 @@ private struct KinoDetailView: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .controlSize(.large)
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(KinoPrimaryButton())
                         .disabled(launching)
                     }
+
+                    if let episode = seasonEpisodes.first(where: { $0.id == resumeEntry?.id }) ?? seasonEpisodes.first {
+                        Button {
+                            Task { await store.startRoom(detail.title, episode: episode) }
+                        } label: {
+                            Label("Together starten", systemImage: "person.2.fill").frame(maxWidth: .infinity)
+                        }
+                        .controlSize(.large)
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("together-create")
+                    }
+
+                    KinoPreviewButton(preview: store.preview, detail: detail)
+                        .id("kinotix-trailer")
 
                     if !detail.description.isEmpty {
                         Text(detail.description).foregroundStyle(KinoColors.muted)
@@ -252,14 +325,32 @@ private struct KinoDetailView: View {
                     if let status = store.status, !status.isEmpty {
                         Text(status).font(.footnote).foregroundStyle(KinoColors.muted)
                     }
+                    if !detail.title.isSeries {
+                        if !related.parts.isEmpty {
+                            KinoTitleShelf(label: detail.title.facts?.collection ?? "Weitere Teile", items: related.parts,
+                                           store: store, showPart: true)
+                        }
+                        if !related.suggestions.isEmpty {
+                            KinoTitleShelf(label: "Das könnte dir auch gefallen", items: related.suggestions, store: store)
+                        }
+                    }
                 } else {
                     ProgressView("Titel wird geladen …").frame(maxWidth: .infinity, minHeight: 110)
                 }
             }
             .padding(18)
         }
-        .background(KinoColors.background.ignoresSafeArea())
+        .coordinateSpace(name: "KinoTitleScroll")
+        .background(LinearGradient(colors: [theme?.glow ?? KinoColors.background, KinoColors.background],
+                                   startPoint: .top, endPoint: .center).ignoresSafeArea())
+        .tint(theme?.accent ?? KinoColors.accent)
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: artwork) {
+            let url = artwork
+            let colors = await KinoPalette.shared.theme(url)
+            guard !Task.isCancelled && artwork == url else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.32)) { theme = colors }
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 let favorite = store.favorites.contains(title.id)
@@ -283,6 +374,16 @@ private struct KinoDetailView: View {
                 self.error = error.localizedDescription
             }
         }
+        .task(id: detail?.title) {
+            guard let subject = detail?.title, !subject.isSeries else { return }
+            let immediate = store.allAvailable
+            related = await Task.detached(priority: .utility) {
+                KinoDiscovery.details(subject, available: immediate)
+            }.value
+            guard !Task.isCancelled else { return }
+            let complete = await store.related(to: subject)
+            if !Task.isCancelled { related = complete }
+        }
     }
 
     private func episodeList(_ detail: KinoDetail) -> some View {
@@ -298,6 +399,7 @@ private struct KinoDetailView: View {
                 }
             }
             ForEach(seasonEpisodes, id: \.id) { episode in
+                HStack {
                 Button {
                     play(detail, episode)
                 } label: {
@@ -311,6 +413,13 @@ private struct KinoDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(launching)
+                Button {
+                    Task { await store.startRoom(detail.title, episode: episode) }
+                } label: {
+                    Image(systemName: "person.2").frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("Folge \(episode.number) zusammen ansehen")
+                }
             }
         }
     }
@@ -327,6 +436,7 @@ private struct KinoDetailView: View {
 
 private struct KinoDetailHeader: View {
     let title: KinoTitle
+    let theme: KinoTheme?
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 16) {
@@ -334,11 +444,17 @@ private struct KinoDetailHeader: View {
                 .frame(width: 110, height: 156)
                 .clipShape(RoundedRectangle(cornerRadius: 15))
             VStack(alignment: .leading, spacing: 7) {
-                Text(title.name).font(.title.bold())
+                Text(KinoID.titleAndYear(title.name, year: title.year).name)
+                    .font(.title2.bold())
+                    .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(.primary)
                 Text(title.provider.isEmpty ? (title.isSeries ? "Serie" : "Video") : title.provider)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(KinoColors.muted)
+                let summary = [title.year.map(String.init), title.facts?.minutes.map { "\($0) Min." }].compactMap { $0 }
+                if !summary.isEmpty {
+                    Text(summary.joined(separator: " · ")).font(.caption).foregroundStyle(theme?.accent ?? KinoColors.accent)
+                }
             }
             Spacer(minLength: 0)
         }
@@ -346,14 +462,14 @@ private struct KinoDetailHeader: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             RoundedRectangle(cornerRadius: 23).fill(
-                LinearGradient(colors: [KinoColors.raised, KinoColors.surface],
+                LinearGradient(colors: [theme?.header ?? KinoColors.raised, KinoColors.surface],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
             )
         }
     }
 }
 
-private struct KinoTitleGrid: View {
+struct KinoTitleGrid: View {
     let titles: [KinoTitle]
     @ObservedObject var store: KinoStore
     private let columns = [GridItem(.adaptive(minimum: 130, maximum: 240), spacing: 12, alignment: .top)]
@@ -381,7 +497,7 @@ private struct KinoTitleGrid: View {
     }
 }
 
-private struct KinoCover: View {
+struct KinoCover: View {
     let title: KinoTitle
     var poster: URL? = nil
 
@@ -408,7 +524,7 @@ private struct KinoCover: View {
     }
 }
 
-private struct KinoResumeRow: View {
+struct KinoResumeRow: View {
     let entry: KinoResume
 
     var body: some View {
@@ -422,7 +538,7 @@ private struct KinoResumeRow: View {
                     Text("Staffel \(entry.season) · Folge \(entry.episode)")
                         .font(.caption)
                 }
-                Text("Fortsetzen bei \(kinoTime(entry.seconds))")
+                Text(entry.seconds > 0 ? "Fortsetzen bei \(kinoTime(entry.seconds))" : "Neue Folge starten")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(KinoColors.accent)
             }
@@ -436,7 +552,7 @@ private struct KinoResumeRow: View {
     }
 }
 
-private struct KinoEmptyView<Actions: View>: View {
+struct KinoEmptyView<Actions: View>: View {
     let title: String
     let icon: String
     let message: String
@@ -457,7 +573,7 @@ private struct KinoEmptyView<Actions: View>: View {
     }
 }
 
-private func kinoTime(_ time: Double) -> String {
+func kinoTime(_ time: Double) -> String {
     guard time.isFinite, time >= 0, time < 172_800 else { return "0:00" }
     let seconds = Int(time)
     let hours = seconds / 3600
@@ -471,9 +587,22 @@ private struct KinoSettingsView: View {
     @ObservedObject var store: KinoStore
     let add: () -> Void
     @State private var removing: KinoCatalog?
+    @AppStorage("showStartupIntro") private var showStartupIntro = true
+    @State private var showEditor = false
 
     var body: some View {
         List {
+            Section("Profil") {
+                NavigationLink {
+                    KinoProfilesView(store: store)
+                } label: {
+                    LabeledContent("Profile", value: store.profileLabel)
+                }
+                .accessibilityIdentifier("profiles-list")
+                Button("Startseite anpassen", systemImage: "rectangle.3.group") { showEditor = true }
+                Toggle("Wiedergabezeit für Wrapped erfassen", isOn: Binding(get: { store.features.collecting }, set: store.setCollecting))
+                    .accessibilityIdentifier("wrapped-setting")
+            }
             Section {
                 account
             } header: {
@@ -482,6 +611,13 @@ private struct KinoSettingsView: View {
                 Text("Kataloge, direkte Videolinks und Wiedergabestände werden über dein KinoTix-Konto abgeglichen. Die Merkliste und lokale Dateien bleiben auf diesem Gerät.")
             }
 
+            Section("Wiedergabe") {
+                Toggle("KinoTix-Startfilm", isOn: $showStartupIntro)
+            }
+            Section("Über KinoTix") {
+                NavigationLink("Filmdaten und Lizenzen") { KinoLicensesView() }
+                LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
+            }
             Section("Kataloge") {
                 if store.catalogs.isEmpty {
                     Text("Du hast noch keinen Katalog hinzugefügt.")
@@ -514,6 +650,7 @@ private struct KinoSettingsView: View {
             }
         }
         .scrollContentBackground(.hidden)
+        .sheet(isPresented: $showEditor) { KinoHomeEditor(store: store) }
         .background(KinoColors.background.ignoresSafeArea())
         .confirmationDialog("Katalog entfernen?", isPresented: Binding(
             get: { removing != nil },
@@ -532,7 +669,7 @@ private struct KinoSettingsView: View {
             Button("Jetzt synchronisieren", systemImage: "arrow.clockwise") {
                 Task { await store.syncNow() }
             }
-            .disabled(store.isBusy)
+            .disabled(store.isBusy || !store.canSync)
             Button("Abmelden", role: .destructive) { Task { await store.signOut() } }
         } else if let email = store.accountCandidate {
             LabeledContent("Ausgewähltes Konto", value: email)
@@ -679,7 +816,7 @@ private struct KinoTixPlayerView: View {
         self.store = store
         _sleepMode = sleepMode
         _sleepDeadline = sleepDeadline
-        _session = StateObject(wrappedValue: KinoPlayerSession(url: playback.url, resumeTime: playback.resumeTime))
+        _session = StateObject(wrappedValue: KinoPlayerSession(playback: playback, store: store))
     }
 
     var body: some View {
@@ -687,7 +824,7 @@ private struct KinoTixPlayerView: View {
             header
             ZStack {
                 Color.black
-                PlayerController(player: session.player)
+                PlayerController(player: session.player, shared: playback.together != nil)
                 if let error = session.error {
                     KinoEmptyView(title: "Wiedergabe fehlgeschlagen", icon: "play.slash", message: error) {
                         Button("Erneut versuchen") { begin() }.buttonStyle(.bordered)
@@ -702,6 +839,12 @@ private struct KinoTixPlayerView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
+            if playback.together != nil {
+                KinoSharedControls(room: store.room, session: session)
+            }
+            if playback.together == nil, let info = session.hint {
+                Text(info).font(.footnote).foregroundStyle(KinoColors.muted)
+            }
             if let countdown {
                 HStack {
                     Text("Nächste Folge in \(countdown) s").font(.subheadline.bold())
@@ -778,6 +921,8 @@ private struct KinoTixPlayerView: View {
                 .disabled(loadingNext)
             }
 
+            KinoQualityMenu(session: session)
+
             Menu {
                 Button("Aus") { setSleep(nil) }
                 ForEach([15, 30, 45, 60, 90], id: \.self) { minutes in
@@ -807,6 +952,7 @@ private struct KinoTixPlayerView: View {
             return
         }
         guard nextEpisode != nil else { return }
+        if playback.together != nil && store.room.state?.host != true { return }
         cancelNext()
         nextTask = Task {
             for seconds in (1...8).reversed() {
@@ -831,6 +977,15 @@ private struct KinoTixPlayerView: View {
         session.save()
         Task {
             defer { loadingNext = false }
+            if playback.together != nil {
+                guard store.room.state?.canControl == true, let media = KinoRoomMedia(loadedDetail.title, nextEpisode) else {
+                    notice = "Der Gastgeber steuert die Folge."
+                    return
+                }
+                store.candidate = loadedDetail.title
+                await store.room.control(.change, media: media)
+                return
+            }
             await store.play(loadedDetail, episode: nextEpisode)
             if let status = store.status, store.playback?.id == playback.id { notice = status }
         }
@@ -850,7 +1005,12 @@ private struct KinoTixPlayerView: View {
         cancelNext()
         sleepMode = nil
         sleepDeadline = nil
-        session.player.pause()
+        if playback.together != nil {
+            if store.room.state?.canControl == true { session.transport(.pause) }
+            else { session.stop(); store.closePlayback() }
+        } else {
+            session.player.pause()
+        }
         session.save()
         notice = "Schlaftimer · Wiedergabe angehalten"
     }
@@ -858,166 +1018,19 @@ private struct KinoTixPlayerView: View {
 
 private struct PlayerController: UIViewControllerRepresentable {
     let player: AVPlayer
+    let shared: Bool
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.player = player
         controller.videoGravity = .resizeAspect
-        controller.allowsPictureInPicturePlayback = true
+        controller.allowsPictureInPicturePlayback = !shared
+        controller.showsPlaybackControls = !shared
         controller.entersFullScreenWhenPlaybackBegins = false
         return controller
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
         if controller.player !== player { controller.player = player }
-    }
-}
-
-@MainActor
-private final class KinoPlayerSession: ObservableObject {
-    @Published private(set) var loading = true
-    @Published private(set) var error: String?
-
-    let player = AVPlayer()
-    private let url: URL
-    private var resumeTime: Double
-    private var token = UUID()
-    private var ready = false
-    private var preparing = false
-    private var didEnd = false
-    private var lastReport: Double?
-    private var periodic: Any?
-    private var status: NSKeyValueObservation?
-    private var paused: NSKeyValueObservation?
-    private var ended: NSObjectProtocol?
-    private var failed: NSObjectProtocol?
-    private var onProgress: ((Double, Double, Bool) -> Void)?
-
-    init(url: URL, resumeTime: Double) {
-        self.url = url
-        self.resumeTime = resumeTime
-    }
-
-    func start(progress: @escaping (Double, Double, Bool) -> Void) {
-        stop()
-        ready = false
-        preparing = false
-        didEnd = false
-        lastReport = nil
-        loading = true
-        error = nil
-        onProgress = progress
-        let current = token
-        let item = AVPlayerItem(url: url)
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        player.replaceCurrentItem(with: item)
-        status = item.observe(\.status, options: [.initial, .new]) { [weak self] _, _ in
-            Task { @MainActor [weak self] in self?.updateStatus(current) }
-        }
-        paused = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
-            Task { @MainActor [weak self] in
-                guard let self, token == current, player.timeControlStatus == .paused else { return }
-                save()
-            }
-        }
-        ended = NotificationCenter.default.addObserver(
-            forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, token == current, !didEnd else { return }
-                didEnd = true
-                report(finished: true)
-            }
-        }
-        failed = NotificationCenter.default.addObserver(
-            forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.showFailure(current) }
-        }
-        periodic = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 2, preferredTimescale: 600), queue: .main
-        ) { [weak self] time in
-            Task { @MainActor [weak self] in
-                guard let self, token == current, time.seconds.isFinite,
-                      abs(time.seconds - (lastReport ?? 0)) >= 4 else { return }
-                save()
-            }
-        }
-    }
-
-    func save() {
-        if !didEnd { report(finished: false) }
-    }
-
-    func stop() {
-        save()
-        token = UUID()
-        ready = false
-        player.pause()
-        if let periodic { player.removeTimeObserver(periodic) }
-        if let ended { NotificationCenter.default.removeObserver(ended) }
-        if let failed { NotificationCenter.default.removeObserver(failed) }
-        status?.invalidate()
-        paused?.invalidate()
-        periodic = nil
-        ended = nil
-        failed = nil
-        status = nil
-        paused = nil
-        onProgress = nil
-        player.replaceCurrentItem(with: nil)
-    }
-
-    private func updateStatus(_ current: UUID) {
-        guard token == current, let item = player.currentItem else { return }
-        if item.status == .failed {
-            showFailure(current)
-            return
-        }
-        guard item.status == .readyToPlay, !preparing else { return }
-        preparing = true
-        let duration = item.duration.seconds
-        // AVPlayer can become ready before it knows the video's duration.
-        let position = duration.isFinite && duration > 0 ? min(resumeTime, max(0, duration - 0.25)) : resumeTime
-        if position > 0.5 {
-            player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) {
-                [weak self] completed in
-                Task { @MainActor [weak self] in
-                    guard let self, token == current else { return }
-                    if completed { play(current) } else { showFailure(current) }
-                }
-            }
-        } else {
-            play(current)
-        }
-    }
-
-    private func play(_ current: UUID) {
-        guard token == current, error == nil else { return }
-        lastReport = player.currentTime().seconds
-        ready = true
-        loading = false
-        player.play()
-    }
-
-    private func showFailure(_ current: UUID) {
-        guard token == current else { return }
-        save()
-        ready = false
-        loading = false
-        error = "Die Datei oder der Videolink ist gerade nicht abspielbar."
-    }
-
-    private func report(finished: Bool) {
-        guard ready, let item = player.currentItem, item.status == .readyToPlay else { return }
-        let duration = item.duration.seconds
-        let seconds = finished ? duration : player.currentTime().seconds
-        guard duration.isFinite, duration > 0, seconds.isFinite, seconds >= 0 else { return }
-        let position = min(seconds, duration)
-        if !finished, let lastReport, abs(lastReport - position) < 0.15 { return }
-        guard finished || position >= 1 || resumeTime >= 1 else { return }
-        lastReport = position
-        resumeTime = finished ? 0 : position
-        onProgress?(position, duration, finished)
     }
 }

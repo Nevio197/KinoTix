@@ -111,7 +111,7 @@ actor KinoAccountClient {
     private static let maximumResponse = 4 * 1024 * 1024
     private let config: Configuration?
     private let transport: URLSession
-    private let keychainService = (Bundle.main.bundleIdentifier ?? "de.kinotix.ios") + ".account-v1"
+    private let keychainService: String
     nonisolated let configured: Bool
 
     private var activeSession: Session?
@@ -122,11 +122,12 @@ actor KinoAccountClient {
     private var generation = UUID()
     private var refreshFlight: (id: UUID, task: Task<Session, Error>)?
 
-    init() {
+    init(configuration: URLSessionConfiguration = .ephemeral, keychainNamespace: String? = nil) {
         let config = Configuration.load()
+        self.keychainService = keychainNamespace ?? (Bundle.main.bundleIdentifier ?? "de.kinotix.ios") + ".account-v1"
         self.config = config
         self.configured = config != nil
-        let session = URLSessionConfiguration.ephemeral
+        let session = configuration
         session.httpShouldSetCookies = false
         session.urlCredentialStorage = nil
         session.urlCache = nil
@@ -324,6 +325,15 @@ actor KinoAccountClient {
             let body = try JSONEncoder().encode(Merge(p_items: batch))
             _ = try await syncRequest("/rest/v1/rpc/kinotix_merge", body: body, ownerID: ownerID, attempt: attempt)
         }
+    }
+
+    enum Feature: String, Sendable {
+        case room = "kinotix_room"
+        case profile = "kinotix_profile"
+    }
+
+    func feature(_ feature: Feature, body: Data, ownerID: String) async throws -> Data {
+        try await syncRequest("/rest/v1/rpc/" + feature.rawValue, body: body, ownerID: ownerID, attempt: generation)
     }
 
     private func syncRequest(

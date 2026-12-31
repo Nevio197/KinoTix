@@ -15,8 +15,38 @@ final class KinoStore: ObservableObject {
     @Published private(set) var accountPending = false
     @Published private(set) var status: String?
     @Published private(set) var isBusy = false
-    @Published private(set) var playback: KinoPlayback?
+    weak var activeSession: KinoPlayerSession?
+    @Published private(set) var playback: KinoPlayback? {
+        willSet {
+            // End the previous measurement while its profile and media ID are still active.
+            if playback?.id != newValue?.id { activeSession?.stop() }
+        }
+    }
     @Published private(set) var coverScope = UUID()
+    @Published var selectedTab = 0
+    @Published private(set) var localProfiles: [KinoLocalProfile] = []
+    @Published private(set) var localProfile: UUID?
+    var canSync: Bool { owner != nil && localProfile == nil }
+    var profileLabel: String {
+        localProfiles.first(where: { $0.id == localProfile })?.name ?? (owner == nil ? "Gast" : "Mein Profil")
+    }
+    @Published var features = KinoFeatures()
+    @Published var preparingRoom = false
+    @Published var roomTitle: KinoTitle?
+    @Published var roomError: String?
+    @Published var roomChoices: [KinoTitle] = []
+    @Published var newEpisodes: [KinoResume] = []
+    let room: KinoTogether
+    let preview = KinoPreview()
+    let path = KinoPathMonitor()
+    var candidate: KinoTitle?
+    var staged: KinoStagedPlayer?
+    var readinessTask: Task<Void, Never>?
+    var pendingReady = false
+    var profileSyncing = false
+    var profilePending: Task<Void, Never>?
+    var roomHidden = false
+    var launches = 0
 
     private struct Library: Codable {
         var rows: [String: KinoSyncRow] = [:]
@@ -26,11 +56,11 @@ final class KinoStore: ObservableObject {
         var observedTitles: [String: KinoTitle] = [:]
     }
 
-    private let client = KinoCatalogClient()
-    private let account = KinoAccountClient()
+    let client = KinoCatalogClient()
+    let account: KinoAccountClient
     private let folder: URL
     private var library = Library()
-    private var owner: KinoAccountIdentity?
+    private(set) var owner: KinoAccountIdentity?
     private var homeTitles: [KinoTitle] = []
     private var started = false
     private var syncing = false
@@ -48,8 +78,13 @@ final class KinoStore: ObservableObject {
     private var coverTasks: [String: Task<Void, Never>] = [:]
     private var coverRetryAfter: [String: Date] = [:]
 
-    init() {
-        folder = URL.applicationSupportDirectory.appending(path: "KinoTix", directoryHint: .isDirectory)
+    init(root: URL? = nil, account: KinoAccountClient = KinoAccountClient(), transport: KinoTogether.Transport? = nil) {
+        folder = root ?? URL.applicationSupportDirectory.appending(path: "KinoTix", directoryHint: .isDirectory)
+        self.account = account
+        room = KinoTogether(transport: transport ?? { body, owner in
+            try await account.feature(.room, body: body, ownerID: owner)
+        })
+        room.didChange = { [weak self] old, new in self?.roomChanged(from: old, to: new) }
     }
 
     func start() async {
@@ -73,6 +108,7 @@ final class KinoStore: ObservableObject {
 
     func sceneChanged(isActive: Bool) {
         sceneIsActive = isActive
+        room.scene(active: isActive)
         if waitingForBrowser {
             if !isActive { leftForBrowser = true }
             else if leftForBrowser { waitingForBrowser = false }
@@ -85,24 +121,31 @@ final class KinoStore: ObservableObject {
 
     private func becameActive() async {
         guard sceneIsActive else { return }
-        if owner != nil { await syncNow() }
+        if canSync { await syncNow() }
         else if !catalogs.isEmpty && homeTitles.isEmpty { await refreshCatalogs() }
     }
 
+    func refreshHome() async {
+        if canSync { await syncNow() }
+        if !catalogs.isEmpty { await refreshCatalogs() }
+    }
+
     func syncNow() async {
-        guard let owner, !syncing else { return }
+        guard let owner, canSync, !syncing else { return }
+        let scope = coverScope
+        Task { [weak self] in await self?.syncFeatures() }
         syncing = true
         defer { syncing = false }
         do {
             let outgoing = library.outbox.values.sorted { $0.updatedAt < $1.updatedAt }.prefix(1000)
             if !outgoing.isEmpty { try await account.writeRows(Array(outgoing), for: owner.id) }
-            guard self.owner?.id == owner.id else { return }
+            guard self.owner?.id == owner.id, scope == coverScope else { return }
             for row in outgoing where library.outbox[row.key]?.updatedAt == row.updatedAt {
                 library.outbox.removeValue(forKey: row.key)
             }
             if !outgoing.isEmpty { save() }
             let received = try await account.readRows(for: owner.id)
-            guard self.owner?.id == owner.id else { return }
+            guard self.owner?.id == owner.id, scope == coverScope else { return }
             let previous = catalogs
             var changed = false
             for row in received where valid(row) && (library.rows[row.key]?.updatedAt ?? 0) < row.updatedAt {
@@ -119,7 +162,7 @@ final class KinoStore: ObservableObject {
                 await refreshCatalogs()
             }
         } catch {
-            if self.owner?.id == owner.id {
+            if self.owner?.id == owner.id, scope == coverScope {
                 status = "Abgleich gerade nicht möglich. Änderungen bleiben auf diesem Gerät gespeichert."
             }
         }
@@ -224,6 +267,7 @@ final class KinoStore: ObservableObject {
     func signOut() async {
         guard owner != nil else { return }
         do {
+            if room.state != nil { await room.leave() }
             try await account.signOut()
             select(nil)
             status = nil
@@ -245,7 +289,7 @@ final class KinoStore: ObservableObject {
             for title in result where seen.insert(title.id).inserted { found.append(title) }
         }
         guard catalogs == snapshot, !Task.isCancelled else { return [] }
-        return found.prefix(100).map(withKnownCover)
+        return found.prefix(100).map { withKnownCover($0.enriched(from: library.observedTitles[$0.id])) }
     }
 
     func poster(for title: KinoTitle) -> URL? {
@@ -289,10 +333,10 @@ final class KinoStore: ObservableObject {
             guard let catalog = catalogs.first(where: { $0.id == id }) else {
                 throw KinoStoreError("Füge den Katalog für diesen Titel hinzu.")
             }
-            let scope = owner?.id
+            let scope = coverScope
             let result = try await client.detail(title, in: catalog)
-            guard scope == owner?.id, catalogs.contains(catalog) else { throw CancellationError() }
-            let observed = withKnownCover(result.title)
+            guard scope == coverScope, catalogs.contains(catalog) else { throw CancellationError() }
+            let observed = withKnownCover(result.title.enriched(from: library.observedTitles[title.id]))
             if library.observedTitles[title.id] != observed {
                 library.observedTitles[title.id] = observed
                 save()
@@ -301,30 +345,27 @@ final class KinoStore: ObservableObject {
             return KinoDetail(title: observed, description: result.description, episodes: result.episodes)
         }
         guard let url = title.url else { throw KinoStoreError("Der Titel hat keine Videoadresse.") }
-        return KinoDetail(title: title, description: "", episodes: [
+        return KinoDetail(title: title.enriched(), description: title.facts?.synopsis ?? "", episodes: [
             KinoEpisode(id: title.id, season: 1, number: 1, links: [url])
         ])
     }
 
     func play(_ detail: KinoDetail, episode: KinoEpisode) async {
         guard !isBusy else { return }
-        let scope = owner?.id
+        preview.stop()
+        let scope = coverScope
         let request = UUID()
         playRequest = request
         isBusy = true
         defer { isBusy = false }
         do {
-            let url: URL
-            if let id = detail.title.catalogID, let catalog = catalogs.first(where: { $0.id == id }) {
-                url = try await client.playable(episode, in: catalog)
-            } else {
-                guard let first = episode.links.first else { throw KinoStoreError("Die Folge hat keine Videoadresse.") }
-                url = first
-            }
-            guard scope == owner?.id, playRequest == request, !Task.isCancelled else { return }
+            let variants = try await variants(for: detail, episode: episode)
+            guard let first = variants.first else { throw KinoStoreError("Keine abspielbare Quelle gefunden.") }
+            guard scope == coverScope, playRequest == request, !Task.isCancelled else { return }
             let entry = library.rows["progress:" + episode.id]?.value
             let seconds = entry?.finished == true ? 0 : entry?.time ?? 0
-            playback = KinoPlayback(title: detail.title, episode: episode, url: url, resumeTime: seconds)
+            playback = KinoPlayback(title: detail.title, episode: episode, url: first.url, resumeTime: seconds,
+                                    variants: variants)
             status = nil
         } catch {
             if playRequest == request, !(error is CancellationError) { status = error.localizedDescription }
@@ -345,8 +386,15 @@ final class KinoStore: ObservableObject {
 
     func closePlayback() {
         playRequest = UUID()
+        if playback?.together != nil { roomHidden = true; selectedTab = 3 }
         playback = nil
         scheduleSync()
+    }
+
+    func presentRoomPlayback(_ stagedPlayback: KinoPlayback?) {
+        guard playback == nil || playback?.together != nil else { return }
+        if stagedPlayback != nil { preview.stop() }
+        if playback?.id != stagedPlayback?.id { playback = stagedPlayback }
     }
 
     func record(_ current: KinoPlayback, seconds: Double, duration: Double, finished: Bool) {
@@ -359,10 +407,29 @@ final class KinoStore: ObservableObject {
             episode: current.episode.number, isSeries: current.title.isSeries
         )
         let share = reference != nil || current.title.url.map(KinoAddress.shareable) == true
-        library.observedTitles[current.title.id] = withKnownCover(current.title)
+        library.observedTitles[current.title.id] = withKnownCover(
+            library.observedTitles[current.title.id]?.enriched(from: current.title) ?? current.title
+        )
         store("progress", current.episode.id,
               KinoSyncValue(time: min(seconds, duration), duration: duration, finished: finished, catalog: reference),
               share: share)
+    }
+
+    func learnPlaybackFacts(_ current: KinoPlayback, duration: Double, languages: [String]) {
+        guard playback?.id == current.id, !current.title.isSeries,
+              duration.isFinite, (1...86_400).contains(duration) else { return }
+        var title = current.title
+        var known = (library.observedTitles[title.id] ?? title).facts ?? KinoFacts()
+        if known.minutes == nil || title.url?.isFileURL == true {
+            known.minutes = Int(ceil(duration / 60))
+        }
+        let valid = Set(languages.compactMap(KinoID.language))
+        if !valid.isEmpty { known.languages = valid.sorted() }
+        title.facts = known
+        guard title != library.observedTitles[title.id] else { return }
+        library.observedTitles[title.id] = title
+        save()
+        rebuild()
     }
 
     func add(_ address: String, name: String?) async {
@@ -371,14 +438,14 @@ final class KinoStore: ObservableObject {
             status = "Gib eine vollständige HTTPS-Adresse ein."
             return
         }
-        let scope = owner?.id
+        let scope = coverScope
         isBusy = true
         defer { isBusy = false }
         do {
             let ext = url.pathExtension.lowercased()
             if ["mp4", "m4v", "mov", "m3u8", "webm", "ogv"].contains(ext) {
                 let title = mediaTitle(url, name: name)
-                if owner != nil, KinoAddress.shareable(url) {
+                if canSync, KinoAddress.shareable(url) {
                     store("media", title.id, KinoSyncValue(url: url, title: title.name))
                 } else {
                     library.localItems[title.id] = title
@@ -387,7 +454,7 @@ final class KinoStore: ObservableObject {
                 }
             } else {
                 let catalog = try await client.discover(url)
-                guard scope == owner?.id else { return }
+                guard scope == coverScope else { return }
                 try addCatalog(catalog)
                 await refreshCatalogs()
             }
@@ -447,7 +514,7 @@ final class KinoStore: ObservableObject {
         refreshing = true
         defer { refreshing = false }
         let snapshot = catalogs
-        let scope = owner?.id
+        let scope = coverScope
         var result: [KinoTitle] = []
         var succeeded = false
         await withTaskGroup(of: [KinoTitle]?.self) { group in
@@ -461,7 +528,7 @@ final class KinoStore: ObservableObject {
                 }
             }
         }
-        if scope == owner?.id, snapshot == catalogs {
+        if scope == coverScope, snapshot == catalogs {
             homeTitles = result
             rebuild()
             if !snapshot.isEmpty, !succeeded { status = "Die Kataloge konnten gerade nicht geladen werden." }
@@ -476,14 +543,14 @@ final class KinoStore: ObservableObject {
         let row = KinoSyncRow(kind: kind, itemID: id, updatedAt: max(now(), previous + 1), value: value)
         guard valid(row) else { return }
         library.rows[key] = row
-        if owner != nil, share { library.outbox[key] = row }
+        if canSync, share { library.outbox[key] = row }
         save()
         rebuild()
         if share { scheduleSync() }
     }
 
     private func scheduleSync() {
-        guard owner != nil, !library.outbox.isEmpty, pendingSync == nil else { return }
+        guard canSync, !library.outbox.isEmpty, pendingSync == nil else { return }
         pendingSync = Task { [weak self] in
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled else { return }
@@ -492,7 +559,8 @@ final class KinoStore: ObservableObject {
         }
     }
 
-    private func select(_ identity: KinoAccountIdentity?) {
+    private func select(_ identity: KinoAccountIdentity?, local: UUID? = nil) {
+        preview.stop()
         pendingSync?.cancel()
         pendingSync = nil
         playback = nil
@@ -501,16 +569,113 @@ final class KinoStore: ObservableObject {
         for task in coverTasks.values { task.cancel() }
         coverTasks.removeAll()
         coverRetryAfter.removeAll()
+        readinessTask?.cancel()
+        profilePending?.cancel()
+        profilePending = nil
+        room.configure(owner: nil, lastRoom: nil)
+        staged = nil
+        candidate = nil
+        roomTitle = nil
+        roomChoices = []
+        newEpisodes = []
+        selectedTab = room.invite.isEmpty ? 0 : 3
         owner = identity
+        localProfiles = (try? JSONDecoder().decode([KinoLocalProfile].self, from: Data(contentsOf: profileIndex()))) ?? []
+        localProfile = localProfiles.contains(where: { $0.id == local }) ? local : nil
         accountEmail = identity?.email
         library = (try? JSONDecoder().decode(Library.self, from: Data(contentsOf: file()))) ?? Library()
+        // iOS can move the sandbox between updates. Keep the original progress ID when rebasing imported files.
+        var didRebase = false
+        for (id, item) in library.localItems {
+            guard let url = item.url, url.isFileURL, !FileManager.default.fileExists(atPath: url.path),
+                  UUID(uuidString: url.deletingPathExtension().lastPathComponent) != nil else { continue }
+            let rebased = folder.appending(path: "videos").appending(path: url.lastPathComponent)
+            guard FileManager.default.fileExists(atPath: rebased.path) else { continue }
+            let rebuilt = KinoTitle(id: id, name: item.name, poster: item.poster, provider: item.provider,
+                                    isSeries: item.isSeries, catalogID: nil, url: rebased, facts: item.facts)
+            library.localItems[id] = rebuilt
+            if library.favorites[id] != nil { library.favorites[id] = rebuilt }
+            if let observed = library.observedTitles[id] {
+                library.observedTitles[id] = rebuilt.enriched(from: observed)
+            }
+            didRebase = true
+        }
+        if didRebase { save() }
+        features = (try? JSONDecoder().decode(KinoFeatures.self, from: Data(contentsOf: featureFile()))) ?? KinoFeatures()
+        room.configure(owner: canSync ? identity?.id : nil, lastRoom: features.room)
         rebuild()
     }
 
-    private func file() -> URL {
+    private func primaryFile() -> URL {
         let id = owner.flatMap { UUID(uuidString: $0.id) }?.uuidString ?? "guest"
         return folder.appending(path: id + ".json")
     }
+
+    private func profileIndex() -> URL {
+        primaryFile().deletingPathExtension().appendingPathExtension("local-profiles-v1.json")
+    }
+
+    private func file() -> URL {
+        guard let localProfile else { return primaryFile() }
+        return primaryFile().deletingPathExtension().appendingPathExtension(localProfile.uuidString + ".json")
+    }
+
+    func switchProfile(_ id: UUID?) {
+        guard !isBusy, room.state == nil, playback == nil, localProfile != id,
+              id == nil || localProfiles.contains(where: { $0.id == id }) else { return }
+        select(owner, local: id)
+        status = nil
+        Task { await refreshHome() }
+    }
+
+    func createProfile(_ name: String) {
+        let label = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(24))
+        guard !label.isEmpty, localProfiles.count < 12, !isBusy, room.state == nil && playback == nil else { return }
+        let previous = localProfiles
+        let next = KinoLocalProfile(id: UUID(), name: label)
+        // Additional profiles start with a local copy of catalog definitions, never another profile's progress.
+        var items = Library()
+        items.rows = library.rows.filter { $0.value.kind == "catalog" && $0.value.value.source != nil }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let destination = primaryFile().deletingPathExtension().appendingPathExtension(next.id.uuidString + ".json")
+            try JSONEncoder().encode(items).write(to: destination, options: [.atomic,.completeFileProtectionUntilFirstUserAuthentication])
+            try JSONEncoder().encode(previous + [next]).write(to: profileIndex(), options: [.atomic,.completeFileProtectionUntilFirstUserAuthentication])
+            localProfiles = previous + [next]
+            switchProfile(next.id)
+        } catch { status = "Das Profil konnte nicht gespeichert werden." }
+    }
+
+    private func featureFile() -> URL {
+        file().deletingPathExtension().appendingPathExtension("profile-v1.json")
+    }
+
+    func saveFeatures() {
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try JSONEncoder().encode(features).write(to: featureFile(), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } catch { status = "Profiländerungen konnten nicht gespeichert werden." }
+    }
+
+    var allAvailable: [KinoTitle] {
+        let allowed = Set(catalogs.map(\.id))
+        var seen = Set<String>()
+        let previouslyOpened = library.observedTitles.values.filter {
+            $0.catalogID.map(allowed.contains) == true
+        }.sorted { $0.name < $1.name }
+        return (titles + favoriteTitles + previouslyOpened).compactMap { item in
+            guard seen.insert(item.id).inserted else { return nil }
+            return (library.observedTitles[item.id] ?? item).enriched(from: item)
+        }
+    }
+
+    var progress: [KinoSyncRow] {
+        library.rows.values.filter { $0.kind == "progress" }.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    func position(_ episodeID: String) -> KinoSyncValue? { library.rows["progress:" + episodeID]?.value }
+
+    func feedback(_ message: String?) { status = message }
 
     private func save() {
         do {
@@ -539,9 +704,10 @@ final class KinoStore: ObservableObject {
             if let cover = byID[title.id]?.poster { return replacingPoster(of: title, with: cover) }
             return withKnownCover(title)
         }
-        favoriteTitles = visibleFavorites.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        favoriteTitles = visibleFavorites.map { $0.enriched(from: library.observedTitles[$0.id]) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         favorites = Set(favoriteTitles.map(\.id))
-        titles = order.compactMap { byID[$0] }
+        titles = order.compactMap { byID[$0]?.enriched(from: library.observedTitles[$0]) }
 
         var resumedTitles = Set<String>()
         continueWatching = library.rows.values
@@ -572,7 +738,7 @@ final class KinoStore: ObservableObject {
 
     private func replacingPoster(of title: KinoTitle, with url: URL) -> KinoTitle {
         KinoTitle(id: title.id, name: title.name, poster: url, provider: title.provider,
-                  isSeries: title.isSeries, catalogID: title.catalogID, url: title.url)
+                  isSeries: title.isSeries, catalogID: title.catalogID, url: title.url, facts: title.facts)
     }
 
     private func mediaTitle(_ url: URL, name: String?) -> KinoTitle {
@@ -611,7 +777,7 @@ final class KinoStore: ObservableObject {
         return true
     }
 
-    private func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+    func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 }
 
 private struct KinoStoreError: LocalizedError {

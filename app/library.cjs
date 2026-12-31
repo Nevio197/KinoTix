@@ -1,6 +1,16 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
+const {disagree,discovery}=require('./discovery.cjs')
+
+// An old bookmark and a newly indexed film can share an address. Never
+// attribute a saved episode or a finished flag to a contradictory title.
+function sharesHistory(previous,title) {
+  if (!title || discovery.enrich(title).identityConflict) return false
+  if (!previous) return true
+  if (typeof previous.isSeries==='boolean' && typeof title.isSeries==='boolean' && previous.isSeries!==title.isSeries) return false
+  return !disagree(previous,title)
+}
 
 function openLibrary(folder) {
   const file = path.join(folder, 'bibliothek.json')
@@ -70,6 +80,7 @@ function openLibrary(folder) {
     return { title, url, poster, isSeries, year, genres, language, runtime, imdb, ...(identityConflict && {identityConflict:true}) }
   }
   function record(p, title, episode, {time,duration,ended,finished:explicit}, options = {}) {
+    if (!sharesHistory(p.history[title.url],title)) return
     const key = episode.season + ':' + episode.episode
     const current = p.history[title.url] ?? { ...display(title), episodes: {} }
     const previous = current.episodes[key]
@@ -94,7 +105,7 @@ function openLibrary(folder) {
     let changed = false
     for (const list of p.lists) {
       const item = list.items[title.url]
-      if (!item) continue
+      if (!item || !sharesHistory(item,title)) continue
       const previous = item.latest
       const advanced = previous && (newest.season > previous.season || (newest.season === previous.season && newest.episode > previous.episode))
       if (advanced) item.fresh = { season: newest.season, episode: newest.episode }
@@ -104,12 +115,12 @@ function openLibrary(folder) {
     }
     if (changed) save()
   }
-  function viewed(url) {
-    for (const list of profile().lists) if (list.items[url]) delete list.items[url].fresh
+  function viewed(url,title) {
+    for (const list of profile().lists) if (list.items[url] && (!title || sharesHistory(list.items[url],title))) delete list.items[url].fresh
     save()
     return snapshot()
   }
   return { profile, primaryProfile: () => state.profiles[0], save, audio, setAudio, audioLanguage, setAudioLanguage, snapshot, addProfile, select, addList, toggle,
     record, newEpisodes, viewed, find: id => state.profiles.find(p => p.id === id) }
 }
-module.exports = { openLibrary }
+module.exports = { openLibrary,sharesHistory }

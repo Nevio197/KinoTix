@@ -71,6 +71,24 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
   const sourceByOrigin=origin=>visible().find(source=>source.origin===origin)
   const titles=new Map(), listing=new Map(), index=new Map(), videos=new Map()
   const shelves=new Map(), covers=new Map(), coverBlocked=new Map(), directories=new Map()
+  // A shelf contains only today's cards. A rejected path can be reached long
+  // after its card rotates off the shelf, via history or a sitemap.
+  const conflicts=new Map(),detailChecks=new Map()
+  const pathKey=url=>createHash('sha256').update(url).digest('hex')
+  const blockedAt=url=>{
+    const set=conflicts.get(decodeTitle(url)?.id)
+    return !!set?.size && set.has(pathKey(url))
+  }
+  function markBlocked(id,url,blocked) {
+    let set=conflicts.get(id)
+    if(!set && !blocked) return false
+    if(!set) conflicts.set(id,set=new Set())
+    const key=pathKey(url)
+    if(set.has(key)===blocked)return false
+    if(blocked) set.add(key)
+    else set.delete(key)
+    return true
+  }
   const unavailableListings=new Set()
   const shelfFile=path.join(folder,'katalogvorschau.json')
   const fingerprint=source=>createHash('sha256').update(JSON.stringify(source)).digest('hex')
@@ -79,18 +97,23 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
     for (const source of visible()) {
       const shelf=saved[source.id]
       if (shelf?.fingerprint!==fingerprint(source) || !Array.isArray(shelf.items) || !Number.isFinite(shelf.savedAt)) continue
+      if(Array.isArray(shelf.conflicts)) conflicts.set(source.id,new Set(shelf.conflicts.filter(v=>typeof v==='string' && /^[a-f0-9]{64}$/.test(v))))
       const items=[]
       for (const row of shelf.items.slice(0,200)) {
         const ref=decodeTitle(row?.url)
         const item=ref?.id===source.id && cleanRow({...row,url:webURL(source,ref.pathname)},source)
-        if (item) items.push(row.recheck===true ? {...item,recheck:true} : item)
+        if (item) {
+          if(row.recheck===true || item.identityConflict) markBlocked(source.id,item.url,true)
+          items.push(item)
+        }
       }
       if (items.length) shelves.set(source.id,{...shelf,items})
     }
   } catch {}
   function saveShelves() {
     try {
-      fs.writeFileSync(shelfFile+'.tmp',JSON.stringify(Object.fromEntries(shelves)),{mode:0o600})
+      const entries=[...shelves].map(([id,shelf])=>[id,{...shelf,conflicts:[...conflicts.get(id)||[]]}])
+      fs.writeFileSync(shelfFile+'.tmp',JSON.stringify(Object.fromEntries(entries)),{mode:0o600})
       fs.renameSync(shelfFile+'.tmp',shelfFile)
     } catch (error) { console.warn('Katalogvorschau konnte nicht gespeichert werden:',error.code) }
   }
@@ -98,29 +121,36 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
   // lookup. A known mismatch survives refresh and restart, until an actual
   // detail request for this address can establish a consistent identity.
   const listingAt=url=>shelves.get(decodeTitle(url)?.id)?.items.find(r=>r.url===url)
-  function checkedDetail(value) {
+  function checkedDetail(value,fresh=false) {
+    const id=decodeTitle(value.url)?.id
     const listed=listingAt(value.url)
-    if (!listed) return value
+    if (!listed) return blockedAt(value.url)?uncertain(value):value
     const a=discovery.enrich(listed),b=discovery.enrich(value)
     const confirmed=a.imdb && a.imdb===b.imdb ||
       core.norm(core.titleOf(listed))===core.norm(core.titleOf(value)) &&
       core.yearOf(listed) && core.yearOf(listed)===core.yearOf(value)
-    const mismatch=disagree(a,b) || Boolean(listed.recheck && !confirmed)
-    if (mismatch!==Boolean(listed.recheck)) {
-      if(mismatch) listed.recheck=true
-      else delete listed.recheck
-      saveShelves()
-    }
+    // Never clear a persistent block from an old detail, a saved list during
+    // an outage, or a detail without a playable episode.
+    const canClear=fresh && confirmed && value.episodes?.length && listing.get(id)?.until>Date.now() &&
+      !unavailableListings.has(id)
+    const mismatch=disagree(a,b) || (blockedAt(value.url) && !canClear)
+    if (markBlocked(id,value.url,mismatch)) saveShelves()
     return mismatch?uncertain(value):value
   }
   function listedTitle(item) {
     const cached=titles.get(item.url)
     const row=listingAt(item.url)
-    if(item.recheck || row?.recheck || row && row!==item && disagree(row,item) ||
+    if(item.recheck || blockedAt(item.url) || row && row!==item && disagree(row,item) ||
        cached && (disagree(item,cached.value) || row && disagree(row,cached.value))) return uncertain(item)
     return item
   }
   function refreshDetail(url) {
+    detailChecks.set(url,(detailChecks.get(url)||0)+1)
+    if (blockedAt(url)) {
+      const id=decodeTitle(url).id
+      listing.delete(id)
+      unavailableListings.delete(id)
+    }
     titles.delete(url)
     for (const key of videos.keys()) if (key.startsWith(url+'|')) videos.delete(key)
   }
@@ -183,7 +213,9 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
     directories.delete(id)
     unavailableListings.delete(id)
     coverBlocked.delete(id)
+    conflicts.delete(id)
     if (shelves.delete(id)) saveShelves()
+    for (const key of detailChecks.keys()) if (decodeTitle(key)?.id===id) detailChecks.delete(key)
     for (const key of covers.keys()) if (decodeTitle(key)?.id===id) covers.delete(key)
     listing.delete(id)
     index.delete(id)
@@ -326,6 +358,7 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
     for (const raw of response.items.slice(0,200)) {
       const item=cleanRow(raw,source)
       if (item && !seen.has(item.url)) seen.set(item.url,item)
+      else if(item && disagree(seen.get(item.url),item)) seen.set(item.url,uncertain(seen.get(item.url)))
     }
     if (!seen.size) throw sourceError('incompatible','Der Katalog hat keine passenden Titel geliefert.')
     return [...seen.values()]
@@ -339,11 +372,10 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
       const items=await entry.operation
       if (findSource(source.id)===source && listing.get(source.id)===entry) {
         unavailableListings.delete(source.id)
-        const previouslyBlocked=new Set(shelves.get(source.id)?.items.filter(r=>r.recheck).map(r=>r.url))
         const preview=items.map(row=>{
           const known=titles.get(row.url)?.value
-          const recheck=previouslyBlocked.has(row.url) || known && disagree(row,known)
-          return {...row,...(recheck?{recheck:true}:{}),poster:row.poster && !new URL(row.poster).search ? row.poster : ''}
+          if(row.identityConflict || known && disagree(row,known)) markBlocked(source.id,row.url,true)
+          return {...row,poster:row.poster && !new URL(row.poster).search ? row.poster : ''}
         })
         shelves.set(source.id,{fingerprint:fingerprint(source),savedAt:Date.now(),items:preview})
         saveShelves()
@@ -403,6 +435,14 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
     const ref=decodeTitle(url)
     const source=ref && findSource(ref.id)
     if (!source) throw Error('Füge den Katalog auf diesem Gerät hinzu.')
+    // A favorite or an unfinished film can be opened before the home view
+    // starts. Share its request and retain offline playback on a failed list.
+    const check=detailChecks.get(url)
+    if (!unavailableListings.has(source.id) && (listing.has(source.id) || blockedAt(url) ||
+        listingAt(url) || knownTitles().some(row=>row?.url===url))) {
+      await homeOne(source).catch(()=>{})
+      if(findSource(source.id)!==source || check!==detailChecks.get(url)) throw Error('Die Filmangaben wurden inzwischen aktualisiert.')
+    }
     const cached=titles.get(url)
     if (cached && cached.until>Date.now()) return checkedDetail(cached.value)
     const address=webURL(source,ref.pathname)
@@ -422,8 +462,9 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
     episodes.sort((a,b)=>a.season-b.season || a.episode-b.episode)
     const value={...meta,imdb:reliableID(response.imdb),description:clean(response.description,600),episodes}
     if (findSource(source.id)!==source) throw Error('Der Katalog wurde geändert.')
+    if (check!==detailChecks.get(url)) throw Error('Die Filmangaben wurden inzwischen aktualisiert.')
     titles.set(url,{until:Date.now()+600000,value})
-    return checkedDetail(value)
+    return checkedDetail(value,true)
   }
   async function resolve(source,address,index) {
     const url=safeURL(address)
@@ -518,7 +559,7 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
           if (result.size>=45000) break
           if (!row || result.has(row.url)) continue
           const cached=titles.get(row.url)
-          if (row.recheck || cached && disagree(row,cached.value)) result.set(row.url,uncertain(row))
+          if (row.recheck || blockedAt(row.url) || cached && disagree(row,cached.value)) result.set(row.url,uncertain(row))
           else if (cached?.until>Date.now()) {
             const {episodes,...metadata}=cached.value
             result.set(row.url,{...row,...metadata})
@@ -532,7 +573,7 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
       const url=safeURL(address)
       if (!source || url?.origin!==source.origin || url.pathname==='/' || url.search) throw Error('Öffne zuerst die Seite eines Titels.')
       const known=shelves.get(id)?.items.find(row=>row.url===titleID(id,url.pathname))
-      if (known) return known
+      if (known) return listedTitle(known)
       const item=cleanRow({title:label,url:url.href},source)
       if (!item) throw Error('Diese Seite hat keinen speicherbaren Titel.')
       return item

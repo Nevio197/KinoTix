@@ -10,7 +10,7 @@ const core=require('./kino-core.js')
 const {previews,coverColors}=require('./previews.cjs')
 const trailers=previews()
 const coverColor=coverColors()
-const { openLibrary } = require('./library.cjs')
+const { openLibrary,sharesHistory } = require('./library.cjs')
 const { openMedia, openAccountMedia, formats } = require('./media.cjs')
 const { createAccountSync } = require('./account-sync.cjs')
 const { openCatalog } = require('./catalog.cjs')
@@ -275,7 +275,7 @@ function applyProgress(records) {
   let changed = false
   for (const value of records) {
     const item = value.catalog && catalog.has(value.catalog.url) ?
-      {title:value.catalog,episode:value.catalog} : media.byProgressID(value.id)
+      {title:catalog.listedTitle(value.catalog),episode:value.catalog} : media.byProgressID(value.id)
     if (!item || (playback?.profile===profile && playback.episode.id===value.id)) continue
     if (library.record(profile,item.title,item.episode,value,
       {remote:value.updatedAt,force:true,keepHidden:true,save:false})) changed=true
@@ -571,7 +571,9 @@ async function poll(info, view, token) {
       info.localIssue=true
       return recoverVariant(info)
     }
-    const stalled=value.seeking || (!info.resumed && value.readyState<2) || (!value.ended && !value.paused &&
+    const stalled=value.seeking || (!info.resumed && value.readyState<2) ||
+      (info.request.together && info.waitingAt!=null && value.readyState<3 && !value.ended) ||
+      (!value.ended && !value.paused &&
       (value.readyState<2 || Math.abs(value.time-(info.lastObserved?.time ?? -1))<.05))
     if (stalled) {
       if (now-(info.stalledAt ??= now)>mediaTimeout) return recoverVariant(info)
@@ -691,7 +693,8 @@ function mountVariant(title,episode,profile,selection,details,requestID) {
   view.on('will-navigate',event=>event.preventDefault())
   const token = playToken = Symbol()
   const local={...episode.segments,...variant.segments}
-  const previous=profile.history[title.url]?.episodes[episode.season+':'+episode.episode]
+  const saved=profile.history[title.url]
+  const previous=sharesHistory(saved,title)?saved?.episodes[episode.season+':'+episode.episode]:null
   const resumePosition=Number.isFinite(details.position) && details.position>=0?details.position:
     previous && !previous.finished?previous.time:0
   const info = playback = {mounted:Date.now(),contents:view,audioReady:false,title,episode,profile,selection,
@@ -827,7 +830,8 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
     if (profile!==library.profile()) throw Error('Das Profil hat sich geändert.')
     const variant=episode?.sources.find(source=>source.variants.length)?.variants[0]
     if (!variant) throw Error('Für diese Folge ist keine Videoquelle verfügbar.')
-    const saved=profile.history[title.url]?.episodes[episode.season+':'+episode.episode]
+    const history=profile.history[title.url]
+    const saved=sharesHistory(history,title)?history?.episodes[episode.season+':'+episode.episode]:null
     return tv.play(payload.target,variant.url,title.title,saved?.finished ? 0 : saved?.time)
   }
   if (action === 'updates-state') return updater.state()
@@ -1009,7 +1013,10 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
     if (owner!==library.profile()) throw Error('Das Profil hat sich geändert.')
     applyProgress(title.episodes.map(entry=>sync.remoteProgress(entry.id)).filter(Boolean))
     library.newEpisodes(owner,title)
-    return discovery.enrich(title)
+    const movie=discovery.enrich(title)
+    const old=owner.history[movie.url]
+    if(old && !sharesHistory(old,movie)) movie.separateHistory=true
+    return movie
   }
   if (action === 'history') return visibleLibrary().history
   if (action === 'library') return visibleLibrary()
@@ -1026,10 +1033,13 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
   if (action === 'list-toggle') {
     const profile=library.profile()
     const list = profile.lists.find(entry => entry.id === payload.list)
-    const saved=profile.lists.map(entry=>entry.items[payload.url]).find(Boolean)
-    const title = saved || await getTitle(payload.url)
+    const saved=list?.items[payload.url]
+    if(payload.expected!==undefined && payload.expected!==(saved?.title??null)) throw Error('Die Liste wurde inzwischen geändert. Öffne sie erneut.')
+    const title = saved || await getTitle(payload.url,payload)
     if (profile!==library.profile()) throw Error('Das Profil hat sich geändert.')
     if (!list || !title) throw Error('Die Liste oder der Titel fehlt.')
+    if(list.items[payload.url]!==saved) throw Error('Die Liste wurde inzwischen geändert. Öffne sie erneut.')
+    if(!saved && !sharesHistory(null,title)) throw Error('Prüfe zuerst die widersprüchlichen Filmangaben.')
     return library.toggle(list,title)
   }
   if (action === 'list-check') {
@@ -1049,7 +1059,7 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
     }))
     return library.snapshot()
   }
-  if (action === 'news-seen') return library.viewed(payload.url)
+  if (action === 'news-seen') return library.viewed(payload.url,payload)
   if (action === 'hide') {
     const item = library.profile().history[payload.url]
     if (item) { item.hidden = true; library.save() }
@@ -1062,7 +1072,10 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
     return startPlayer(payload)
   }
   if (action === 'mark') {
+    const owner=library.profile()
     const title = await getTitle(payload.url)
+    if(owner!==library.profile()) throw Error('Das Profil hat sich geändert.')
+    if(!sharesHistory(owner.history[title.url],title)) throw Error('Der Titel passt nicht zum bisherigen Verlauf. Der gespeicherte Stand bleibt erhalten.')
     const episode = title?.episodes.find(entry => entry.season === payload.season && entry.episode === payload.episode)
     if (episode) {
       const p = library.profile()

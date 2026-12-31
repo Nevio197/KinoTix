@@ -299,6 +299,38 @@ test('audio details override positive, outdated catalog listings and cross-title
   assert.deepEqual(excluded.results.map(hit=>hit.item.title),['Komödie B'])
 })
 
+test('a different movie at the same address cannot replace a saved position or affect an older list entry',t=>{
+  const {library,profile,dir}=setup(t)
+  const original={...film,title:'Shrek 2',year:2004,imdb:'tt0298148'}
+  const other={...film,title:'Harry Potter und der Gefangene von Askaban',year:2004,imdb:'tt0304141'}
+  library.record(profile,original,film.episodes[0],{time:77,duration:5400})
+  const list=profile.lists[0]
+  library.toggle(list,original)
+  for (const candidate of [other,{...original,identityConflict:true},{...original,isSeries:true}]) {
+    assert(!library.record(profile,candidate,film.episodes[0],{time:15,duration:7800}))
+    assert(!library.record(profile,candidate,film.episodes[0],{time:0,duration:7800,finished:true},{force:true}))
+    library.newEpisodes(profile,{...candidate,isSeries:true,episodes:series.episodes})
+    assert(!list.items[film.url].fresh)
+  }
+  const saved=openLibrary(dir).profile()
+  assert.equal(saved.history[film.url].episodes['1:1'].time,77)
+  assert.equal(saved.lists[0].items[film.url].title,'Shrek 2')
+  assert.equal(library.record(profile,original,film.episodes[0],{time:90,duration:5400}).time,90)
+})
+
+test('a language search cannot re-use unchecked or unavailable audio hints outside the detail budget',async()=>{
+  const rows=Array.from({length:18},(_,i)=>({url:titleID('probe','/'+i),title:'Komödie '+i,
+    year:2024,language:'Deutsch',genres:['Komödie'],runtime:89}))
+  const checked=new Set()
+  const service=discoverFor(rows,[],{getTitle:(url,row)=>{
+    checked.add(url)
+    if(url===rows[0].url)throw Error('offline')
+    return {...row,language:'English'}
+  }})
+  assert.deepEqual((await service.smartSearch('Komödie mit deutscher Tonspur')).results.map(hit=>hit.item.title),[])
+  assert.equal(checked.size,12)
+})
+
 test('remote travel keeps the exact episode range and drops a series after its first missing episode',async t=>{
   const state=setup(t)
   const trip={...budget,items:[...series.episodes.map(ep=>({...ids(series,ep),quality:1080})),{...ids(film),quality:720}]}

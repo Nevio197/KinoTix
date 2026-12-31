@@ -175,3 +175,4 @@
 .smart-results .card-title { align-content:center; padding:18px; font-size:1.12rem }
 .smart-results .card-art { height:100% }
 .hero .identity-warning { max-width:65ch; margin:.8rem 0; color:#ffe2a3; line-height:1.45; font-size:.94rem }
+.smart-limit { max-width: 68ch; color: var(--muted, #c0c3cc); line-height: 1.5; margin: 18px 0 0; }

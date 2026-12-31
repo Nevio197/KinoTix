@@ -42,6 +42,31 @@ function discoverFor(initial,available=[],extra={}) {
     getTitle:(url,row)=>[...initial,...available].find(entry=>entry.url===url) || row,...extra,
   })
 }
+test('Match verifies the selected film and a remaining readable source before a positive action',async t=>{
+  const dir=folder(t)
+  const local=require('../app/media.cjs').openMedia(dir)
+  const file=path.join(dir,'probe.mp4')
+  fs.writeFileSync(file,Buffer.alloc(64))
+  const row=local.addFile(file,{title:'Testfilm für das Match'})
+  const discover=discoverFor([],[],{media:local,getTitle:local.detail})
+  const id=ids(row).id
+  assert.equal((await discover.confirmChoice(id,row)).title.url,row.url)
+  fs.truncateSync(file)
+  assert.equal(await discover.confirmChoice(id,row),null)
+  fs.rmSync(file)
+  assert.equal(await discover.confirmChoice(id,row),null)
+  const link=local.addURL('https://demo.invalid/quelle.mp4',{title:row.title})
+  assert.equal((await discover.confirmChoice(id,row)).title.url,link.url)
+})
+test('Match rejects empty catalog sources and a new identity on a reused path',async()=>{
+  const probe={title:film,episode:{...film.episodes[0],sources:[]}}
+  const discover=discoverFor([film],[],{catalog:{has:()=>true,localSearchRows:()=>[film],playback:async()=>probe}})
+  assert.equal(await discover.confirmChoice(film.imdb,film),null)
+  probe.episode.sources=[source('de','Kino')]
+  assert.equal((await discover.confirmChoice(film.imdb,film)).title.url,film.url)
+  probe.title={...film,imdb:'tt0304141'}
+  assert.equal(await discover.confirmChoice(film.imdb,film),null)
+})
 function planning(t,state,extra={}) {
   const {features,library,profile,dir}=state
   const env={features,discover:discoverFor([film,series])}

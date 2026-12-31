@@ -116,7 +116,12 @@ async function joinParty(payload) {
 }
 async function partyCommand(ctx,op,data) {
   if (!isCurrentParty(ctx)) return
-  ctx.report.textContent=''
+  const check=op==='watch' || op==='vote' && data?.vote==='yes'
+  if(check && ctx.checkingChoice) return
+  if(check) ctx.checkingChoice=true
+  const checking='Quelle wird geprüft …'
+  ctx.report.classList.toggle('inline-error',!check)
+  ctx.report.textContent=check?checking:''
   try {
     const result=await roomAction(op,data)
     if (op==='items' && isCurrentParty(ctx)) {
@@ -125,7 +130,16 @@ async function partyCommand(ctx,op,data) {
       renderParty(ctx,result.room)
     }
   } catch(e) {
-    if (isCurrentParty(ctx)) ctx.report.textContent=cleanError(e)
+    if (isCurrentParty(ctx)) {
+      ctx.report.classList.add('inline-error')
+      ctx.report.textContent=cleanError(e)
+    }
+  } finally {
+    if (check) {
+      ctx.checkingChoice=false
+      if(isCurrentParty(ctx) && ctx.report.textContent===checking) ctx.report.textContent=''
+      ctx.report.classList.add('inline-error')
+    }
   }
 }
 function showInvite(ctx) {

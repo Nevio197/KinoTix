@@ -19,7 +19,11 @@ function hlsPlayer(url,video,render,input={}) {
       hls.startLevel=manual
       hls.loadLevel=manual
     }
-    hls.startLoad()
+    // Start near the target segment instead of downloading the beginning
+    // and discarding it on every late join, source switch or resume.
+    const position=Number.isFinite(input.resumePosition)?input.resumePosition:0
+    const length=hls.levels[manual<0?0:manual]?.details?.totalduration
+    hls.startLoad(position>0 && (!length || position<length)?position:-1)
   })
   const redraw=()=>{video.dataset.bandwidth=String(hls.bandwidthEstimate||0);render()}
   for(const name of ['MANIFEST_PARSED','LEVEL_SWITCHED','AUDIO_TRACKS_UPDATED','SUBTITLE_TRACKS_UPDATED',

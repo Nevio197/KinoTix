@@ -83,6 +83,63 @@ test('A canceled catalog lookup cannot reopen a room or send candidates to a rep
   await assert.rejects(api.act('start'),/Player/)
   assert.equal(record.length,3)
 })
+test('Match never sends a yes or starts a film after its source disappears',async t=>{
+  const id='tt0304141',item={title:'Film mit zwei Quellen'}
+  const calls=[]
+  let choice=null,checks=0
+  const api=desktopRoom({player:()=>null,remember(){},notify(){},update(){},control(){},
+    discover:{
+      candidates:async()=>new Map([[id,item]]),
+      confirmChoice:async(key,row)=>{
+        assert.equal(key,id);assert.equal(row,item);checks++
+        return choice
+      },
+    },
+    cloud:()=>({experience:async(_,p)=>{
+      calls.push(p)
+      return {ok:true,room:'open',mode:'match',items:[id],matches:[id],rev:0,now:Date.now(),members:[]}
+    }})
+  })
+  t.after(()=>api.stop())
+  await api.open({mode:'match'})
+  await api.act('vote',{id,vote:'later'})
+  await api.act('vote',{id,vote:'no'})
+  assert.equal(checks,0)
+  await assert.rejects(api.act('vote',{id,vote:'yes'}),/Quelle/)
+  choice={title:{url:'file:///never-sent.mp4'}}
+  await api.act('vote',{id,vote:'yes'})
+  choice=null
+  await assert.rejects(api.act('watch',{id}),/Quelle/)
+  assert.deepEqual(calls.map(x=>x.op),['create','vote','vote','vote'])
+  assert.equal(calls.at(-1).vote,'yes')
+  assert(!JSON.stringify(calls).includes('never-sent'))
+  let finish
+  choice=new Promise(resolve=>{finish=resolve})
+  const vote=api.act('vote',{id,vote:'yes'})
+  api.suspend()
+  finish({title:item})
+  await assert.rejects(vote,/nicht mehr geöffnet/)
+  assert.equal(checks,4)
+  assert.equal(calls.length,4)
+})
+test('A replacement starts on the shared clock, including while the room waits for an HLS segment',async t=>{
+  const media={id:'tt0304141',alias:'tt0304141',season:0,episode:0}
+  const request={room:'here',together:mediaKey(media)}
+  const api=desktopRoom({player:()=>null,remember(){},notify(){},update(){},control(){},
+    cloud:()=>({experience:async(_,p)=>({ok:true,room:p.room,mode:'watch',members:[],media,rev:1,
+      started:p.room!=='lobby',position:391.375,at:Date.now()-4000,now:Date.now(),playing:p.room==='moving'})})})
+  t.after(()=>api.stop())
+  await api.open({mode:'resume',room:'here'})
+  assert.equal(api.initialPosition(request),391.375)
+  assert.equal(api.initialPosition({...request,room:'another'}),null)
+  assert.equal(api.initialPosition({...request,together:'other-episode'}),null)
+  assert.equal(api.initialPosition({}),null)
+  await api.open({mode:'resume',room:'lobby'})
+  assert.equal(api.initialPosition({...request,room:'lobby'}),null)
+  await api.open({mode:'resume',room:'moving'})
+  const live=api.initialPosition({...request,room:'moving'})
+  assert(live>=395.3 && live<395.9)
+})
 test('A player from a different room cannot record or steer the same movie',async t=>{
   const film={id:'tt0304141',alias:'tt0304141',season:0,episode:0}
   const prior={request:{together:mediaKey(film),room:'old'},roomChecked:true,resumed:true}
@@ -277,6 +334,16 @@ test('Watch time folds overlaps, duplicates, midnight boundaries and consecutive
   assert.equal(b.seconds,50);assert.equal(b.marathon,2)
   assert.deepEqual(a.days,['2026-12-31']);assert.deepEqual(b.days,['2027-01-01'])
   assert.deepEqual(a.genres,['Drama'])
+})
+test('Sub-millisecond playback clock jitter on a full buffer is not a slow transfer',()=>{
+  const variants=[720,360].map(height=>({url:'https://demo.invalid/'+height+'.mp4',height}))
+  const info={request:{auto:true},title:{},mediaURL:variants[1].url,mounted:0,selection:{source:0,quality:1},
+    episode:{sources:[{variants}]},attempted:new Set(),
+    network:{stable:34,stallCount:0,bitrate:.6,mbps:5,previous:{time:36,buffer:39,now:36000,bytes:1000000}}}
+  assert.equal(watchLink(info,{time:37,buffer:38.000001,decodedBytes:1075000,readyState:4,duration:200},37000),0)
+  assert.equal(info.network.mbps,5)
+  watchLink(info,{time:38,buffer:37.5,decodedBytes:1150000,readyState:4,duration:200},38000)
+  assert(info.network.mbps<5)
 })
 test('Short bandwidth changes and fixed levels do not cause repeated variant changes',()=>{
   const opts={levels:[360,720,1080],current:720,buffer:1,mbps:1,stalls:1,stable:0}

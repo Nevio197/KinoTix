@@ -17,10 +17,22 @@ def sim(*arguments):
 
 
 class LocalMedia(SimpleHTTPRequestHandler):
+    gate = threading.Event()
+
     def log_message(self, *_):
         pass
 
     def do_GET(self):
+        if self.path == "/resume":
+            self.gate.set()
+            self.send_response(204)
+            self.end_headers()
+            return
+        if self.path.startswith("/delayed/") and self.path.endswith(".ts"):
+            part = Path(self.path).stem.removeprefix("list")
+            if part.isdigit() and int(part) >= 3:
+                # Withhold every segment after six seconds until the actual player reports a stall.
+                self.gate.wait(timeout=24)
         # Keep the stream delayed without changing the Mac's or iPhone's network settings.
         if self.path.endswith(".ts"):
             time.sleep(0.15)
@@ -50,6 +62,7 @@ def generate(directory):
         ], check=True)
         playlist.extend([f"#EXT-X-STREAM-INF:BANDWIDTH={bandwidth},RESOLUTION={width}x{height}", f"{height}/list.m3u8"])
     (directory / "main.m3u8").write_text("\n".join(playlist) + "\n", encoding="ascii")
+    shutil.copytree(directory / "360", directory / "delayed")
 
 
 def main():

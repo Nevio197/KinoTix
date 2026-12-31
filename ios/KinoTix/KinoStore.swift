@@ -23,6 +23,7 @@ final class KinoStore: ObservableObject {
         }
     }
     @Published private(set) var coverScope = UUID()
+    @Published private(set) var catalogRevision = UUID()
     @Published var selectedTab = 0
     @Published private(set) var localProfiles: [KinoLocalProfile] = []
     @Published private(set) var localProfile: UUID?
@@ -54,14 +55,19 @@ final class KinoStore: ObservableObject {
         var localItems: [String: KinoTitle] = [:]
         var favorites: [String: KinoTitle] = [:]
         var observedTitles: [String: KinoTitle] = [:]
+        // Per profile and local only. Retain the original bookmarks and positions for a corrected catalog.
+        var rejectedCatalogRows: Set<String>?
     }
 
-    let client = KinoCatalogClient()
+    let client: KinoCatalogClient
     let account: KinoAccountClient
     private let folder: URL
     private var library = Library()
     private(set) var owner: KinoAccountIdentity?
     private var homeTitles: [KinoTitle] = []
+    private var listed: [String: KinoTitle] = [:]
+    private var searchRows: [String: KinoTitle] = [:]
+    private var detailChecks: [String: UUID] = [:]
     private var started = false
     private var syncing = false
     private var refreshing = false
@@ -78,9 +84,11 @@ final class KinoStore: ObservableObject {
     private var coverTasks: [String: Task<Void, Never>] = [:]
     private var coverRetryAfter: [String: Date] = [:]
 
-    init(root: URL? = nil, account: KinoAccountClient = KinoAccountClient(), transport: KinoTogether.Transport? = nil) {
+    init(root: URL? = nil, account: KinoAccountClient = KinoAccountClient(), transport: KinoTogether.Transport? = nil,
+         catalogClient: KinoCatalogClient = KinoCatalogClient()) {
         folder = root ?? URL.applicationSupportDirectory.appending(path: "KinoTix", directoryHint: .isDirectory)
         self.account = account
+        client = catalogClient
         room = KinoTogether(transport: transport ?? { body, owner in
             try await account.feature(.room, body: body, ownerID: owner)
         })
@@ -127,7 +135,7 @@ final class KinoStore: ObservableObject {
 
     func refreshHome() async {
         if canSync { await syncNow() }
-        if !catalogs.isEmpty { await refreshCatalogs() }
+        if !catalogs.isEmpty { await refreshCatalogs(force: true) }
     }
 
     func syncNow() async {
@@ -280,24 +288,74 @@ final class KinoStore: ObservableObject {
     func search(_ query: String) async -> [KinoTitle] {
         let terms = query.lowercased().split(whereSeparator: \.isWhitespace)
         guard !terms.isEmpty else { return [] }
+        let scope = coverScope
         var found = titles.filter { title in terms.allSatisfy { title.name.lowercased().contains($0) } }
         var seen = Set(found.map(\.id))
         let snapshot = catalogs
         for catalog in snapshot {
-            guard !Task.isCancelled else { return [] }
+            guard scope == coverScope, !Task.isCancelled else { return [] }
             let result = (try? await client.search(query, in: catalog)) ?? []
             for title in result where seen.insert(title.id).inserted { found.append(title) }
         }
-        guard catalogs == snapshot, !Task.isCancelled else { return [] }
-        return found.prefix(100).map { withKnownCover($0.enriched(from: library.observedTitles[$0.id])) }
+        guard scope == coverScope, catalogs == snapshot, !Task.isCancelled else { return [] }
+        let page = found.prefix(100)
+        // XML index entries may never appear on the home shelf. Keep the unmodified query rows for
+        // a controlled retry after repair, without presenting the old rejected identity to the UI.
+        searchRows = searchRows.filter { detailChecks[$0.key] != nil }
+        for item in page where item.catalogID != nil && listed[item.id] == nil {
+            searchRows[item.id] = item
+        }
+        return page.map { visibleTitle(listed[$0.id] ?? $0) }
+    }
+
+    private func catalogRow(_ id: String) -> KinoTitle? { listed[id] ?? searchRows[id] }
+
+    func isBlocked(_ title: KinoTitle) -> Bool {
+        // A bad catalog record can never disable playback or progress for an imported file.
+        guard title.catalogID != nil else { return false }
+        if title.identityConflict || library.rejectedCatalogRows?.contains(title.id) == true { return true }
+        if let current = catalogRow(title.id), current != title, current.conflicts(with: title) { return true }
+        if let known = library.observedTitles[title.id], known != title, known.conflicts(with: title) { return true }
+        return false
+    }
+
+    private func visibleTitle(_ row: KinoTitle) -> KinoTitle {
+        if isBlocked(row) {
+            var item = row
+            item.facts = KinoFacts(identityConflict: true)
+            return item
+        }
+        let known = library.observedTitles[row.id]
+        return withKnownCover(row.enriched(from: known))
+    }
+
+    private func rejectCatalogRow(_ id: String) {
+        if library.rejectedCatalogRows == nil { library.rejectedCatalogRows = [] }
+        library.rejectedCatalogRows?.insert(id)
+        if preview.key == id { preview.stop() }
+        if candidate?.id == id { candidate = nil }
+        roomChoices.removeAll { $0.id == id }
+        newEpisodes.removeAll { $0.title.id == id }
+        if playback?.title.id == id { closePlayback() }
+        if staged?.playback.title.id == id, let state = room.state {
+            readinessTask?.cancel()
+            staged = nil
+            pendingReady = false
+            preparingRoom = false
+            readinessTask = Task { await reportMissing(ambiguous: false, state: state) }
+        }
     }
 
     func poster(for title: KinoTitle) -> URL? {
-        title.poster ?? library.observedTitles[title.id]?.poster ?? library.favorites[title.id]?.poster
+        if let poster = title.poster { return poster }
+        guard !isBlocked(title) else { return nil }
+        if let poster = library.observedTitles[title.id]?.poster { return poster }
+        guard let favorite = library.favorites[title.id], !title.conflicts(with: favorite) else { return nil }
+        return favorite.poster
     }
 
     func loadCover(for title: KinoTitle) async {
-        guard let catalogID = title.catalogID else { return }
+        guard let catalogID = title.catalogID, !isBlocked(title) else { return }
         let scope = coverScope
         while !Task.isCancelled, scope == coverScope, poster(for: title) == nil,
               coverTasks[title.id] == nil, (coverRetryAfter[title.id] ?? .distantPast) <= .now,
@@ -306,11 +364,27 @@ final class KinoStore: ObservableObject {
                 await pending.value
                 continue
             }
+            let source = catalogRow(title.id) ?? title
+            let observation = library.observedTitles[title.id]
             let task = Task { [weak self, client] in
-                let result = try? await client.cover(title, in: catalog)
+                let result: URL?
+                let mismatch: Bool
+                do {
+                    result = try await client.cover(source, in: catalog)
+                    mismatch = false
+                } catch {
+                    result = nil
+                    mismatch = error is KinoCatalogConflict
+                }
                 guard let self, coverScope == scope else { return }
                 coverTasks[title.id] = nil
-                guard !Task.isCancelled, catalogs.contains(catalog) else { return }
+                guard !Task.isCancelled, catalogs.contains(catalog), !isBlocked(title),
+                      source == (catalogRow(title.id) ?? title), observation == library.observedTitles[title.id],
+                      detailChecks[title.id] == nil else { return }
+                if mismatch {
+                    quarantine(title.id)
+                    return
+                }
                 if let url = result {
                     let known = library.observedTitles[title.id] ?? title
                     if poster(for: known) == nil {
@@ -334,13 +408,37 @@ final class KinoStore: ObservableObject {
                 throw KinoStoreError("Füge den Katalog für diesen Titel hinzu.")
             }
             let scope = coverScope
-            let result = try await client.detail(title, in: catalog)
-            guard scope == coverScope, catalogs.contains(catalog) else { throw CancellationError() }
-            let observed = withKnownCover(result.title.enriched(from: library.observedTitles[title.id]))
-            if library.observedTitles[title.id] != observed {
+            let original = catalogRow(title.id)
+            let source = original ?? title
+            // A stale navigation item cannot redirect a tap to another film after refreshing the shelf.
+            var requested = title
+            if title.identityConflict { requested.facts = nil }
+            guard !requested.conflicts(with: source),
+                  original != nil || library.rejectedCatalogRows?.contains(title.id) != true else { throw KinoCatalogConflict() }
+            let check = UUID()
+            detailChecks[title.id] = check
+            defer { if detailChecks[title.id] == check { detailChecks[title.id] = nil } }
+            func current() -> Bool {
+                !Task.isCancelled && scope == coverScope && catalogs.contains(catalog) && detailChecks[title.id] == check &&
+                    original == catalogRow(title.id)
+            }
+            let result: KinoDetail
+            do {
+                result = try await client.detail(source, in: catalog)
+            } catch is KinoCatalogConflict {
+                guard current() else { throw CancellationError() }
+                quarantine(title.id)
+                throw KinoCatalogConflict()
+            }
+            guard current() else { throw CancellationError() }
+            // Only a fresh, consistent list/detail pair may supersede an earlier conflicting observation.
+            let observed = result.title
+            let restored = library.rejectedCatalogRows?.remove(title.id) != nil
+            if library.observedTitles[title.id] != observed || restored {
                 library.observedTitles[title.id] = observed
                 save()
                 rebuild()
+                catalogRevision = UUID()
             }
             return KinoDetail(title: observed, description: result.description, episodes: result.episodes)
         }
@@ -348,6 +446,14 @@ final class KinoStore: ObservableObject {
         return KinoDetail(title: title.enriched(), description: title.facts?.synopsis ?? "", episodes: [
             KinoEpisode(id: title.id, season: 1, number: 1, links: [url])
         ])
+    }
+
+    private func quarantine(_ id: String) {
+        guard library.rejectedCatalogRows?.contains(id) != true else { return }
+        rejectCatalogRow(id)
+        save()
+        rebuild()
+        catalogRevision = UUID()
     }
 
     func play(_ detail: KinoDetail, episode: KinoEpisode) async {
@@ -362,8 +468,8 @@ final class KinoStore: ObservableObject {
             let variants = try await variants(for: detail, episode: episode)
             guard let first = variants.first else { throw KinoStoreError("Keine abspielbare Quelle gefunden.") }
             guard scope == coverScope, playRequest == request, !Task.isCancelled else { return }
-            let entry = library.rows["progress:" + episode.id]?.value
-            let seconds = entry?.finished == true ? 0 : entry?.time ?? 0
+            let entry = position(episode.id)
+            let seconds = entry?.finished == true || !matches(entry?.catalog, title: detail.title) ? 0 : entry?.time ?? 0
             playback = KinoPlayback(title: detail.title, episode: episode, url: first.url, resumeTime: seconds,
                                     variants: variants)
             status = nil
@@ -398,9 +504,9 @@ final class KinoStore: ObservableObject {
     }
 
     func record(_ current: KinoPlayback, seconds: Double, duration: Double, finished: Bool) {
-        guard playback?.id == current.id, seconds.isFinite, duration.isFinite,
+        guard playback?.id == current.id, !isBlocked(current.title), seconds.isFinite, duration.isFinite,
               duration > 0, duration <= 86_400, seconds > 0, seconds <= duration + 0.5 else { return }
-        let previous = library.rows["progress:" + current.episode.id]?.value
+        let previous = position(current.episode.id)
         if previous?.finished == finished, abs((previous?.time ?? -10) - seconds) < 0.4 { return }
         let reference = current.title.catalogID == nil ? nil : KinoCatalogReference(
             url: current.title.id, title: current.title.name, season: current.episode.season,
@@ -416,14 +522,14 @@ final class KinoStore: ObservableObject {
     }
 
     func learnPlaybackFacts(_ current: KinoPlayback, duration: Double, languages: [String]) {
-        guard playback?.id == current.id, !current.title.isSeries,
+        guard playback?.id == current.id, !current.title.isSeries, !isBlocked(current.title),
               duration.isFinite, (1...86_400).contains(duration) else { return }
         var title = current.title
         var known = (library.observedTitles[title.id] ?? title).facts ?? KinoFacts()
         if known.minutes == nil || title.url?.isFileURL == true {
             known.minutes = Int(ceil(duration / 60))
         }
-        let valid = Set(languages.compactMap(KinoID.language))
+        let valid = Set(languages.compactMap(KinoID.language)).subtracting(known.excludedAudio ?? [])
         if !valid.isEmpty { known.languages = valid.sorted() }
         title.facts = known
         guard title != library.observedTitles[title.id] else { return }
@@ -503,13 +609,29 @@ final class KinoStore: ObservableObject {
         await refreshCatalogs()
     }
 
-    func toggleFavorite(_ title: KinoTitle) {
-        if library.favorites.removeValue(forKey: title.id) == nil { library.favorites[title.id] = withKnownCover(title) }
-        save()
-        rebuild()
+    func isFavorite(_ title: KinoTitle) -> Bool {
+        guard let saved = library.favorites[title.id] else { return false }
+        if title.catalogID == nil { return true }
+        // A blocked bookmark can still be removed deliberately from its own detail view.
+        if title.identityConflict { return saved.name == title.name }
+        return !saved.conflicts(with: title)
     }
 
-    private func refreshCatalogs() async {
+    @discardableResult
+    func toggleFavorite(_ title: KinoTitle) -> Bool {
+        if library.favorites[title.id] != nil {
+            guard isFavorite(title) else { return false }
+            library.favorites[title.id] = nil
+        } else {
+            guard !isBlocked(title) else { return false }
+            library.favorites[title.id] = withKnownCover(title)
+        }
+        save()
+        rebuild()
+        return true
+    }
+
+    private func refreshCatalogs(force: Bool = false) async {
         guard !refreshing else { return }
         refreshing = true
         defer { refreshing = false }
@@ -519,7 +641,7 @@ final class KinoStore: ObservableObject {
         var succeeded = false
         await withTaskGroup(of: [KinoTitle]?.self) { group in
             for catalog in snapshot {
-                group.addTask { [client] in try? await client.listing(catalog) }
+                group.addTask { [client] in try? await client.listing(catalog, refresh: force) }
             }
             for await items in group {
                 if let items {
@@ -529,10 +651,27 @@ final class KinoStore: ObservableObject {
             }
         }
         if scope == coverScope, snapshot == catalogs {
+            let previouslyRejected = library.rejectedCatalogRows ?? []
             homeTitles = result
+            listed = Dictionary(result.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            for item in result {
+                if item.identityConflict || library.observedTitles[item.id].map({ item.conflicts(with: $0) }) == true {
+                    rejectCatalogRow(item.id)
+                }
+            }
+            if previouslyRejected != (library.rejectedCatalogRows ?? []) { save() }
             rebuild()
+            catalogRevision = UUID()
             if !snapshot.isEmpty, !succeeded { status = "Die Kataloge konnten gerade nicht geladen werden." }
-        } else {
+            if force {
+                // Retry a bounded number automatically. Every blocked row can also be retried directly.
+                for item in result.filter({ previouslyRejected.contains($0.id) && !$0.identityConflict }).prefix(5) {
+                    guard !Task.isCancelled, scope == coverScope else { break }
+                    _ = try? await detail(item)
+                }
+            }
+        }
+        if scope != coverScope || snapshot != catalogs {
             Task { [weak self] in await self?.refreshCatalogs() }
         }
     }
@@ -565,6 +704,10 @@ final class KinoStore: ObservableObject {
         pendingSync = nil
         playback = nil
         homeTitles = []
+        listed = [:]
+        searchRows = [:]
+        detailChecks = [:]
+        catalogRevision = UUID()
         coverScope = UUID()
         for task in coverTasks.values { task.cancel() }
         coverTasks.removeAll()
@@ -664,7 +807,7 @@ final class KinoStore: ObservableObject {
             $0.catalogID.map(allowed.contains) == true
         }.sorted { $0.name < $1.name }
         return (titles + favoriteTitles + previouslyOpened).compactMap { item in
-            guard seen.insert(item.id).inserted else { return nil }
+            guard !item.identityConflict, !isBlocked(item), seen.insert(item.id).inserted else { return nil }
             return (library.observedTitles[item.id] ?? item).enriched(from: item)
         }
     }
@@ -673,7 +816,12 @@ final class KinoStore: ObservableObject {
         library.rows.values.filter { $0.kind == "progress" }.sorted { $0.updatedAt > $1.updatedAt }
     }
 
-    func position(_ episodeID: String) -> KinoSyncValue? { library.rows["progress:" + episodeID]?.value }
+    func position(_ episodeID: String) -> KinoSyncValue? {
+        guard let value = library.rows["progress:" + episodeID]?.value else { return nil }
+        if let reference = value.catalog, let current = listed[reference.url] ?? library.observedTitles[reference.url],
+           isBlocked(current) || !matches(reference, title: current) { return nil }
+        return value
+    }
 
     func feedback(_ message: String?) { status = message }
 
@@ -684,6 +832,13 @@ final class KinoStore: ObservableObject {
         } catch {
             status = "Änderungen konnten auf diesem Gerät nicht gespeichert werden."
         }
+    }
+
+    func matches(_ reference: KinoCatalogReference?, title: KinoTitle) -> Bool {
+        guard let reference else { return true }
+        let saved = KinoTitle(id: reference.url, name: reference.title, poster: nil, provider: "",
+                              isSeries: reference.isSeries, catalogID: title.catalogID, url: nil)
+        return saved.id == title.id && !title.conflicts(with: saved)
     }
 
     private func rebuild() {
@@ -698,16 +853,16 @@ final class KinoStore: ObservableObject {
         var order = Array(library.localItems.keys.sorted())
         for item in direct + homeTitles.filter({ $0.catalogID.map(ids.contains) == true }) {
             if byID[item.id] == nil { order.append(item.id) }
-            byID[item.id] = withKnownCover(item)
+            byID[item.id] = item.catalogID == nil ? item : visibleTitle(item)
         }
         let visibleFavorites = library.favorites.values.filter { $0.catalogID.map(ids.contains) ?? true }.map { title in
-            if let cover = byID[title.id]?.poster { return replacingPoster(of: title, with: cover) }
-            return withKnownCover(title)
+            if let current = byID[title.id], !title.conflicts(with: current) { return current }
+            return visibleTitle(title)
         }
-        favoriteTitles = visibleFavorites.map { $0.enriched(from: library.observedTitles[$0.id]) }
+        favoriteTitles = visibleFavorites
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        favorites = Set(favoriteTitles.map(\.id))
-        titles = order.compactMap { byID[$0]?.enriched(from: library.observedTitles[$0]) }
+        favorites = Set(favoriteTitles.filter { !isBlocked($0) }.map(\.id))
+        titles = order.compactMap { byID[$0] }.map { $0.catalogID == nil ? visibleTitle($0) : $0 }
 
         var resumedTitles = Set<String>()
         continueWatching = library.rows.values
@@ -722,7 +877,8 @@ final class KinoStore: ObservableObject {
                     let title = withKnownCover(byID[reference.url] ?? library.observedTitles[reference.url]
                         ?? KinoTitle(id: reference.url, name: reference.title, poster: nil, provider: catalog.name,
                                      isSeries: reference.isSeries, catalogID: catalog.id, url: url))
-                    guard resumedTitles.insert(title.id).inserted else { return nil }
+                    guard !isBlocked(title), matches(reference, title: title),
+                          resumedTitles.insert(title.id).inserted else { return nil }
                     return KinoResume(id: row.itemID, title: title, season: reference.season,
                                       episode: reference.episode, seconds: seconds)
                 }

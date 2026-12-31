@@ -1,6 +1,12 @@
 import Foundation
 import SwiftSoup
 
+struct KinoCatalogConflict: LocalizedError {
+    var errorDescription: String? {
+        "Der Katalog enthält widersprüchliche Angaben zu diesem Titel. Aktualisiere die Mediathek und versuche es erneut."
+    }
+}
+
 actor KinoCatalogClient {
     private let session: URLSession
     private var shelves: [String: (catalog: KinoCatalog, expires: Date, titles: [KinoTitle])] = [:]
@@ -13,9 +19,9 @@ actor KinoCatalogClient {
         self.session = URLSession(configuration: configuration)
     }
 
-    func listing(_ catalog: KinoCatalog) async throws -> [KinoTitle] {
+    func listing(_ catalog: KinoCatalog, refresh: Bool = false) async throws -> [KinoTitle] {
         _ = try Self.validate(catalog)
-        if let cache = shelves[catalog.id], cache.catalog == catalog, cache.expires > .now {
+        if !refresh, let cache = shelves[catalog.id], cache.catalog == catalog, cache.expires > .now {
             return cache.titles
         }
         let reply = try await fetch(catalog.origin, hosts: Self.catalogHosts(catalog), limit: 2_097_152)
@@ -25,7 +31,7 @@ actor KinoCatalogClient {
         }
         let entries = try document.select(catalog.listing["items"] ?? "").array()
         var titles: [KinoTitle] = []
-        var seen = Set<String>()
+        var seen: [String: Int] = [:]
         let available = Self.catalogHosts(catalog)
         let covers = available.union(catalog.resourceHosts).union(catalog.mediaHosts)
         for row in entries.prefix(200) {
@@ -38,8 +44,17 @@ actor KinoCatalogClient {
             guard var title = Self.title(name: name, address: address,
                                          poster: Self.listingPoster(row, name: name, address: address,
                                                                     relativeTo: reply.url, hosts: covers),
-                                         catalog: catalog), seen.insert(title.id).inserted else { continue }
+                                         catalog: catalog) else { continue }
             title.facts = Self.attributes(row)
+            if let index = seen[title.id] {
+                if titles[index].conflicts(with: title) {
+                    titles[index].facts = KinoFacts(identityConflict: true)
+                } else {
+                    titles[index] = titles[index].enriched(from: title)
+                }
+                continue
+            }
+            seen[title.id] = titles.count
             titles.append(title.enriched())
         }
         guard !titles.isEmpty else { throw CatalogError.invalidListing }
@@ -104,7 +119,26 @@ actor KinoCatalogClient {
         if let url = title.poster, Self.belongs(url, to: coverHosts) { return url }
         guard catalog.detail["poster"] != nil else { return nil }
         let reply = try await fetch(address, hosts: hosts, limit: 2_097_152)
-        return try Self.detailPoster(SwiftSoup.parse(reply.text), relativeTo: reply.url, catalog: catalog)
+        let current = try await currentEntry(for: title, in: catalog)
+        let document = try SwiftSoup.parse(reply.text)
+        return try Self.checkedTitle(current, catalog: catalog, document: document, address: reply.url, items: []).poster
+    }
+
+    /// A bookmark, room or query can open before the home screen has received its first shelf.
+    /// Consult the same short-lived shelf as search, without letting stale bookmark facts win.
+    private func currentEntry(for title: KinoTitle, in catalog: KinoCatalog) async throws -> KinoTitle {
+        let rows: [KinoTitle]
+        do {
+            rows = try await listing(catalog)
+        } catch {
+            try Task.checkCancellation()
+            // A missing shelf is not itself a contradiction. Keep any earlier evidence for this exact catalog.
+            guard let cached = shelves[catalog.id], cached.catalog == catalog else { return title }
+            rows = cached.titles
+        }
+        guard let current = rows.first(where: { $0.id == title.id }) else { return title }
+        guard !current.conflicts(with: title) else { throw KinoCatalogConflict() }
+        return current
     }
 
     func detail(_ title: KinoTitle, in catalog: KinoCatalog) async throws -> KinoDetail {
@@ -112,12 +146,10 @@ actor KinoCatalogClient {
         guard title.catalogID == catalog.id, let address = title.url,
               Self.belongs(address, to: Self.catalogHosts(catalog)) else { throw CatalogError.invalidAddress }
         let reply = try await fetch(address, hosts: Self.catalogHosts(catalog), limit: 2_097_152)
+        let current = try await currentEntry(for: title, in: catalog)
         let document = try SwiftSoup.parse(reply.text)
         let rules = catalog.detail
-        let name = try document.select(rules["title"] ?? "").first()?.text() ?? ""
-        guard !name.isEmpty else { throw CatalogError.invalidTitle }
         let description = try rules["description"].flatMap { try document.select($0).first()?.text() } ?? ""
-        let photo = try Self.detailPoster(document, relativeTo: reply.url, catalog: catalog)
         let allowed = Set(catalog.playerHosts + catalog.mediaHosts)
         let embed = Self.regularExpression(rules["embedPattern"], captures: 1)
         let extractionDeadline = Date().addingTimeInterval(0.6)
@@ -173,36 +205,43 @@ actor KinoCatalogClient {
                 for slot in matrix.links() { add(slot.season, slot.number, slot.address) }
             }
         }
-        guard !episodes.isEmpty else { throw CatalogError.noEpisodes }
         let items = episodes.keys.sorted().map { key in
             KinoEpisode(id: KinoAddress.episodeID(title.id, key.season, key.number),
                         season: key.season, number: key.number, links: episodes[key] ?? [])
         }
-        var resolved = KinoTitle(id: title.id, name: String(name.prefix(180)),
-                                 poster: photo ?? title.poster,
-                                 provider: catalog.name, isSeries: title.isSeries || items.count > 1,
-                                 catalogID: catalog.id, url: address)
-        let titleElement = try document.select(rules["title"] ?? "").first()
-        let header = titleElement.map { Self.attributes($0) }
-        let structured = Self.structuredFacts(document, name: name, hosts: allowed.union(catalog.resourceHosts),
-                                              address: reply.url, episodes: items)
-        if let headerID = header?.imdb, let structuredID = structured.imdb, headerID != structuredID {
-            throw CatalogError.invalidTitle
-        }
-        if let headerYear = header?.year, let structuredYear = structured.year, headerYear != structuredYear {
-            throw CatalogError.invalidTitle
-        }
-        var facts = structured.filling(header)
-        if header?.identityConflict == true { facts = KinoFacts(identityConflict: true) }
-        if let old = title.facts?.imdb, let new = facts.imdb, old != new { throw CatalogError.invalidTitle }
-        if let old = title.year, let new = facts.year, old != new { throw CatalogError.invalidTitle }
-        if !description.isEmpty { facts.synopsis = String(description.prefix(600)) }
-        resolved.facts = facts
-        resolved = resolved.enriched(from: title)
+        var resolved = try Self.checkedTitle(current, catalog: catalog, document: document, address: reply.url, items: items)
+        guard !items.isEmpty else { throw CatalogError.noEpisodes }
+        if !description.isEmpty { resolved.facts?.synopsis = String(description.prefix(600)) }
         if let trailer = resolved.facts?.trailer, items.contains(where: { $0.links.contains(trailer) }) {
             resolved.facts?.trailer = nil
         }
         return KinoDetail(title: resolved, description: String(description.prefix(600)), episodes: items)
+    }
+
+    /// Cover prefetches see the same page as the player. Validate it before accepting a poster, too.
+    private static func checkedTitle(_ title: KinoTitle, catalog: KinoCatalog, document: Document, address: URL,
+                                     items: [KinoEpisode]) throws -> KinoTitle {
+        guard let element = try document.select(catalog.detail["title"] ?? "").first() else { throw CatalogError.invalidTitle }
+        let name = try element.text()
+        guard !name.isEmpty else { throw CatalogError.invalidTitle }
+        let photo = try detailPoster(document, relativeTo: address, catalog: catalog)
+        var resolved = KinoTitle(id: title.id, name: String(name.prefix(180)),
+                                 poster: photo ?? title.poster,
+                                 provider: catalog.name, isSeries: title.isSeries || items.count > 1,
+                                 catalogID: catalog.id, url: title.url)
+        let header = attributes(element)
+        let hosts = Set(catalog.playerHosts + catalog.mediaHosts + catalog.resourceHosts)
+        let structured = structuredFacts(document, name: name, hosts: hosts, address: address, episodes: items)
+        if header.identityConflict == true || structured.identityConflict == true ||
+            (header.imdb != nil && structured.imdb != nil && header.imdb != structured.imdb) ||
+            (header.year != nil && structured.year != nil && header.year != structured.year) {
+            throw KinoCatalogConflict()
+        }
+        resolved.facts = structured.filling(header)
+        guard !resolved.enriched().conflicts(with: title.enriched()) else { throw KinoCatalogConflict() }
+        resolved = resolved.enriched(from: title)
+        guard !resolved.identityConflict else { throw KinoCatalogConflict() }
+        return resolved
     }
 
     func variants(_ episode: KinoEpisode, in catalog: KinoCatalog) async throws -> [KinoVariant] {
@@ -421,15 +460,17 @@ actor KinoCatalogClient {
         let primary = KinoID.imdb(value("imdb"))
         let secondary = KinoID.imdb(value("imdb-id"))
         if let primary, let secondary, primary != secondary { return KinoFacts(identityConflict: true) }
+        let audio = KinoID.audioMetadata([value("audio-language")])
         return KinoFacts(
             imdb: primary ?? secondary,
             year: KinoID.year(value("year")),
             minutes: minutes.flatMap { (1...1440).contains($0) ? $0 : nil },
             genres: Array(value("genres").components(separatedBy: ",").compactMap { KinoID.safeLabel($0) }.prefix(6)),
-            languages: KinoID.audioLanguages(value("audio-language")),
+            languages: audio.tracks,
             edition: KinoID.safeLabel(value("edition")),
             collection: collection.range(of: #"^[A-Za-z0-9_-]{1,60}$"#, options: .regularExpression) != nil ? collection : nil,
-            part: part.flatMap { (1...999).contains($0) ? $0 : nil }
+            part: part.flatMap { (1...999).contains($0) ? $0 : nil },
+            excludedAudio: audio.excluded
         )
     }
 
@@ -455,25 +496,33 @@ actor KinoCatalogClient {
                 guard list(entry["@type"]).contains(where: { ["Movie", "TVSeries"].contains($0) }),
                       let title = entry["name"] as? String,
                       KinoID.normalize(KinoID.titleAndYear(title).name) == KinoID.normalize(pair.name) else { continue }
-                let year = KinoID.year(entry["datePublished"] as? String)
-                if let year, let expected = pair.year, year != expected { continue }
                 candidates.append(entry)
             }
         }
-        guard candidates.count == 1, let record = candidates.first else { return KinoFacts() }
+        guard let record = candidates.first else { return KinoFacts() }
         var result = KinoFacts()
-        result.year = KinoID.year(record["datePublished"] as? String)
-        result.genres = Array(list(record["genre"]).compactMap { KinoID.safeLabel($0) }.prefix(6))
-        result.languages = list(record["audioLanguage"]).flatMap(KinoID.audioLanguages)
-        result.edition = (record["videoEdition"] as? String).flatMap { KinoID.safeLabel($0) }
-        for reference in list(record["sameAs"]) + list(record["url"]) {
-            guard let url = URL(string: reference),
-                  ["www.imdb.com", "imdb.com", "m.imdb.com"].contains(url.host()?.lowercased() ?? ""),
-                  url.pathComponents.count >= 3, url.pathComponents[1] == "title",
-                  let id = KinoID.imdb(url.pathComponents[2]) else { continue }
-            if let other = result.imdb, other != id { return KinoFacts(identityConflict: true) }
-            result.imdb = id
+        for candidate in candidates {
+            let printed = (candidate["name"] as? String).flatMap { KinoID.titleAndYear($0).year }
+            for year in [printed, KinoID.year(candidate["datePublished"] as? String)].compactMap({ $0 }) {
+                if let other = result.year ?? pair.year, year != other { return KinoFacts(identityConflict: true) }
+                result.year = year
+            }
+            for reference in list(candidate["sameAs"]) + list(candidate["url"]) {
+                guard let url = URL(string: reference),
+                      ["www.imdb.com", "imdb.com", "m.imdb.com"].contains(url.host()?.lowercased() ?? ""),
+                      url.pathComponents.count >= 3, url.pathComponents[1] == "title",
+                      let id = KinoID.imdb(url.pathComponents[2]) else { continue }
+                if let other = result.imdb, other != id { return KinoFacts(identityConflict: true) }
+                result.imdb = id
+            }
         }
+        let audio = KinoID.audioMetadata(candidates.flatMap { list($0["audioLanguage"]) })
+        result.excludedAudio = audio.excluded
+        // Never attach a trailer or infer positive tracks from several possible matches.
+        guard candidates.count == 1 else { return KinoFacts(excludedAudio: audio.excluded) }
+        result.languages = audio.tracks
+        result.genres = Array(list(record["genre"]).compactMap { KinoID.safeLabel($0) }.prefix(6))
+        result.edition = (record["videoEdition"] as? String).flatMap { KinoID.safeLabel($0) }
         if let raw = record["duration"] as? String, let match = raw.wholeMatch(of: #/^PT(?:(\d{1,2})H)?(?:(\d{1,3})M)?(?:(\d{1,2})S)?$/#) {
             let minutes = (Int(match.1 ?? "0") ?? 0) * 60 + (Int(match.2 ?? "0") ?? 0)
             if (1...1440).contains(minutes) { result.minutes = minutes }

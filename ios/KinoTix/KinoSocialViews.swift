@@ -297,6 +297,7 @@ private struct KinoMatchingView: View {
     @State private var reviewing = false
     @State private var candidates: [String: KinoTitle] = [:]
     @State private var seenMatches: Set<String> = []
+    @State private var verifying = false
 
     private var pending: [String] {
         state.items.filter { id in
@@ -332,7 +333,7 @@ private struct KinoMatchingView: View {
                 .rotationEffect(.degrees(offset.width / 28))
                 .offset(x: offset.width, y: offset.height / 5)
                 .gesture(DragGesture(minimumDistance: 16).onChanged { value in
-                    guard !room.sending else { return }
+                    guard !room.sending, !verifying else { return }
                     offset = value.translation
                 }.onEnded { value in
                     let translation = value.translation
@@ -348,7 +349,7 @@ private struct KinoMatchingView: View {
                     Button("Später") { vote(key, "later") }.disabled(reviewing && state.votes[key] == "later")
                     Button("Ja") { vote(key, "yes") }.tint(.mint).accessibilityIdentifier("match-yes")
                 }
-                .controlSize(.large).buttonStyle(.bordered).disabled(room.sending)
+                .controlSize(.large).buttonStyle(.bordered).disabled(room.sending || verifying)
                 Text("Links Nein · Rechts Ja · Hoch Später").font(.caption).foregroundStyle(KinoColors.muted)
             } else {
                 Text(state.matches.isEmpty ? "Noch kein gemeinsames Ja. Warte auf die zweite Stimme oder aktualisiere deine Auswahl." :
@@ -372,6 +373,8 @@ private struct KinoMatchingView: View {
         .padding(16)
         .background(KinoColors.surface, in: RoundedRectangle(cornerRadius: 20))
         .task(id: store.titles.map(\.id)) { updateChoices() }
+        .onChange(of: store.catalogRevision) { _, _ in updateChoices() }
+        .overlay { if verifying { ProgressView("Prüfe Auswahl …").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10)) } }
     }
 
     private func updateChoices() {
@@ -382,18 +385,21 @@ private struct KinoMatchingView: View {
         Button("Auswahl aktualisieren") {
             updateChoices()
             Task { await room.send(KinoRoomRequest(op: .items, room: state.room, items: store.movieChoices.map(\.key))) }
-        }.buttonStyle(.bordered).disabled(room.sending)
+        }.buttonStyle(.bordered).disabled(room.sending || verifying)
     }
 
-    private func vote(_ key: String, _ value: String) {
-        guard !room.sending, state.votes[key] != value else { return }
-        Task { await room.send(KinoRoomRequest(op: .vote, room: state.room, id: key, vote: value)) }
+    private func vote(_ key: String, _ value: String? = nil) {
+        guard !room.sending, !verifying, let title = candidates[key], value == nil || state.votes[key] != value else { return }
+        verifying = true
+        Task {
+            defer { verifying = false }
+            await store.respondToMatch(title, key: key, in: state.room, vote: value)
+        }
     }
 
     private func startMatch(_ key: String) -> some View {
         Button("Together starten", systemImage: "play.fill") {
-            store.candidate = candidates[key]
-            Task { await room.send(KinoRoomRequest(op: .watch, room: state.room, id: key)) }
-        }.buttonStyle(KinoPrimaryButton()).disabled(room.sending)
+            vote(key)
+        }.buttonStyle(KinoPrimaryButton()).disabled(room.sending || verifying)
     }
 }

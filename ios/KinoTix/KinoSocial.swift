@@ -140,6 +140,22 @@ struct KinoRoomClock {
     }
 }
 
+/// AVPlayer may report .paused while playImmediately waits for HLS. Track actual time movement
+/// before considering a drift seek, which would otherwise mask a stalled segment.
+struct KinoRoomProgress {
+    private var anchor: (wall: Double, position: Double)?
+
+    mutating func waiting(at wall: Double, position: Double, expected: Bool, changed: Bool, playerWaiting: Bool) -> Bool {
+        guard expected, wall.isFinite, position.isFinite else { anchor = nil; return false }
+        guard !changed, let previous = anchor, wall >= previous.wall,
+              abs(position - previous.position) < 0.035 else {
+            anchor = (wall, position)
+            return false
+        }
+        return playerWaiting || wall - previous.wall >= 0.32
+    }
+}
+
 struct KinoRoomFailure: LocalizedError {
     let code: String
     var errorDescription: String? {

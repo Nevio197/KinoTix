@@ -188,7 +188,7 @@ private struct KinoSearchView: View {
         }
         .background(KinoColors.background.ignoresSafeArea())
         .scrollDismissesKeyboard(.interactively)
-        .task(id: (semantic ? "ki:" : "name:") + term) {
+        .task(id: (semantic ? "ki:" : "name:") + term + store.catalogRevision.uuidString) {
             let search = term
             result = []
             suggestions = []
@@ -223,6 +223,7 @@ struct KinoDetailView: View {
     @State private var chosenSeason: Int?
     @State private var retry = 0
     @State private var launching = false
+    @State private var bookmarkConflict = false
     @State private var theme: KinoTheme?
     @State private var related = KinoDetailLists()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -265,6 +266,11 @@ struct KinoDetailView: View {
 
                 if let error {
                     KinoEmptyView(title: "Titel konnte nicht geladen werden", icon: "wifi.exclamationmark", message: error) {
+                        Button("Erneut versuchen") { retry += 1 }.buttonStyle(.bordered)
+                    }
+                } else if let detail, store.isBlocked(detail.title) {
+                    KinoEmptyView(title: "Angaben prüfen", icon: "exclamationmark.triangle",
+                                  message: KinoCatalogConflict().localizedDescription) {
                         Button("Erneut versuchen") { retry += 1 }.buttonStyle(.bordered)
                     }
                 } else if let detail {
@@ -353,14 +359,22 @@ struct KinoDetailView: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                let favorite = store.favorites.contains(title.id)
+                let item = detail?.title ?? title
+                let favorite = store.isFavorite(item)
                 Button(favorite ? "Von Merkliste entfernen" : "Auf Merkliste setzen",
                        systemImage: favorite ? "bookmark.fill" : "bookmark") {
-                    store.toggleFavorite(detail?.title ?? title)
+                    bookmarkConflict = !store.toggleFavorite(item)
                 }
+                .disabled(!favorite && store.isBlocked(item))
             }
         }
+        .alert("Anderer Titel auf der Merkliste", isPresented: $bookmarkConflict) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Der Katalog hat diese Adresse neu vergeben. Entferne den früheren Titel zuerst aus deiner Merkliste, wenn du den neuen speichern möchtest.")
+        }
         .task(id: retry) {
+            detail = nil
             error = nil
             do {
                 detail = try await store.detail(title)

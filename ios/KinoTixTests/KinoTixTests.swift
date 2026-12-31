@@ -796,6 +796,109 @@ extension KinoTixTests {
         XCTAssertEqual(stream.preferredMaximumResolution, .zero)
         XCTAssertEqual(stream.preferredPeakBitRate, 0)
         XCTAssertTrue(adaptive.automatic)
+        adaptive.stop()
+        try await checkSharedBuffer(directory, port: port)
+    }
+}
+
+private actor KinoBufferFixture {
+    let room = UUID().uuidString
+    let media: KinoRoomMedia
+    private var at = 0.0
+    private var position = 0.0
+    private var playing = false
+    private var buffering = false
+    private var revision = 1
+    private(set) var changes: [Bool] = []
+
+    init(media: KinoRoomMedia) { self.media = media }
+
+    func send(_ body: Data) throws -> Data {
+        guard let data = try JSONSerialization.jsonObject(with: body) as? [String: [String: Any]],
+              let request = data["p"], let op = request["op"] as? String else { throw URLError(.badURL) }
+        let now = Date.now.timeIntervalSince1970 * 1000
+        if op == "play" {
+            playing = true
+            at = now + 250
+            revision += 1
+        } else if op == "buffer", let value = request["buffering"] as? Bool {
+            changes.append(value)
+            if value && playing { position += max(0, now - at) / 1000 }
+            buffering = value
+            playing = !value
+            at = now + (value ? 0 : 700)
+            revision += 1
+        }
+        let answer: [String: Any] = [
+            "ok": true, "room": room, "mode": "watch", "now": now, "at": at,
+            "expires": now + 60_000, "host": true, "locked": false, "rev": revision,
+            "media": try JSONSerialization.jsonObject(with: JSONEncoder().encode(media)),
+            "position": position, "playing": playing, "started": true,
+            "members": [["seat": 1, "me": true, "host": true, "online": true, "ready": true, "buffering": buffering]],
+            "items": [], "votes": [String: String](), "matches": []
+        ]
+        return try JSONSerialization.data(withJSONObject: answer)
+    }
+}
+
+extension KinoTixTests {
+    @MainActor
+    private func checkSharedBuffer(_ directory: URL, port: UInt16) async throws {
+        let title = film("Vorspann", 2026)
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/delayed/list.m3u8"))
+        let release = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/resume"))
+        let episode = KinoEpisode(id: title.id, season: 1, number: 1, links: [url])
+        let media = try XCTUnwrap(KinoRoomMedia(title, episode))
+        let wire = KinoBufferFixture(media: media)
+        let store = KinoStore(root: directory, account: KinoAccountClient(keychainNamespace: UUID().uuidString),
+                              transport: { body, _ in try await wire.send(body) })
+        let room = store.room
+        room.didChange = nil  // Test an already prepared source without a second player.
+        room.configure(owner: UUID().uuidString, lastRoom: wire.room)
+        defer { room.forget() }
+        await room.refresh()
+        let movie = KinoPlayback(title: title, episode: episode, url: url, resumeTime: 0,
+                                 variants: [KinoVariant(url: url)], together: media)
+        let session = KinoPlayerSession(playback: movie, store: store)
+        defer { session.stop() }
+        session.start { _,_,_ in }
+        session.player.isMuted = true
+        try await waitForPlayback { !session.loading && session.duration > 15 }
+        await room.control(.play, position: 0)
+        let start = ProcessInfo.processInfo.systemUptime
+        func sample(_ phase: String) {
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            let position = session.player.currentTime().seconds
+            guard position.isFinite else { return }
+            // Only relative milliseconds, room flags and the synthetic fixture phase.
+            print("KT_BUFFER", Int((elapsed * 1000).rounded()), Int((position * 1000).rounded()),
+                  room.state?.playing == true ? 1 : 0, room.state?.me?.buffering == true ? 1 : 0, phase)
+        }
+        var peak = 0.0
+        for _ in 0..<170 {
+            if room.state?.me?.buffering == true { break }
+            let position = session.player.currentTime().seconds
+            if position.isFinite { peak = max(peak, position) }
+            sample("gesperrt")
+            try await Task.sleep(for: .milliseconds(90))
+        }
+        sample("Pufferpause")
+        XCTAssertEqual(room.state?.me?.buffering, true)
+        XCTAssertEqual(room.state?.playing, false)
+        XCTAssertGreaterThan(peak, 5)
+        XCTAssertLessThan(peak, 6.45, "Eine Driftkorrektur hat das noch fehlende HLS-Segment übersprungen.")
+        let (_, reply) = try await URLSession.shared.data(from: release)
+        XCTAssertEqual((reply as? HTTPURLResponse)?.statusCode, 204)
+        sample("Freigabe")
+        try await waitForPlayback {
+            sample("freigegeben")
+            return room.state?.playing == true && room.state?.me?.buffering == false &&
+                session.player.timeControlStatus == .playing && session.player.currentTime().seconds > 8.5
+        }
+        sample("Fortsetzung")
+        let changes = await wire.changes
+        XCTAssertEqual(changes, [true, false])
+        XCTAssertNil(session.error)
     }
 }
 #endif
@@ -1107,5 +1210,464 @@ extension KinoTixTests {
         XCTAssertTrue(try results("mit deutscher Tonspur, höchstens 1h30min").isEmpty)
         XCTAssertEqual(try results("auf Englisch, maximal 1 Stunde 30 Minuten"), ["Tonspur A"])
         XCTAssertEqual(try results("kein Deutsch"), ["Tonspur A"])
+    }
+}
+
+/// Every request is intercepted, including the detail page and the manually refreshed shelf.
+private final class KinoCatalogScenario: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var responses: [String: (String, String)] = [:]
+
+    static func set(_ catalog: KinoCatalog, list: String, detail: String) {
+        lock.withLock { responses[catalog.origin.host()!] = (list, detail) }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        guard let url = request.url, let host = url.host(),
+              let pair = Self.lock.withLock({ Self.responses[host] }),
+              let reply = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                          headerFields: ["Content-Type": "text/html"]) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let html: String
+        switch url.path {
+        case "/index.xml": html = "<urlset><url><loc>https://\(host)/same</loc></url></urlset>"
+        case "/same": html = pair.1
+        default: html = pair.0
+        }
+        client?.urlProtocol(self, didReceive: reply, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(html.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+private actor KinoMatchCatalogFixture {
+    let room = UUID().uuidString
+    private(set) var operations: [String] = []
+    private(set) var latest: [String] = ["tt0298148"]
+
+    func send(_ body: Data) throws -> Data {
+        guard let data = try JSONSerialization.jsonObject(with: body) as? [String: [String: Any]],
+              let fields = data["p"], let op = fields["op"] as? String else { throw URLError(.badURL) }
+        operations.append(op)
+        if let keys = fields["items"] as? [String] { latest = keys }
+        let now = Int64(Date.now.timeIntervalSince1970 * 1000)
+        let answer: [String: Any] = [
+            "ok": true, "room": room, "mode": "match", "now": now, "at": now,
+            "expires": now + 60_000, "host": true, "locked": false, "rev": operations.count,
+            "position": 0, "playing": false, "started": false,
+            "members": [["seat": 1, "me": true, "host": true, "online": true, "ready": false, "buffering": false]],
+            "items": latest, "votes": [String: String](), "matches": latest
+        ]
+        return try JSONSerialization.data(withJSONObject: answer)
+    }
+}
+
+extension KinoTixTests {
+    private var shrekList: String { #"<a href="/same" data-year="2004" data-audio-language="Deutsch">Shrek 2</a>"# }
+    private var shrekBare: String { #"<a href="/same" data-audio-language="Deutsch">Shrek 2 2004</a>"# }
+    private var prisonerList: String { #"<a href="/same" data-year="2004">Harry Potter und der Gefangene von Askaban</a>"# }
+    private var playable: String { #"<section><video src="https://media.example.org/fixture.mp4"></video></section>"# }
+    private var prisonerPage: String {
+        #"<h1 data-year="2004" data-imdb="tt0304141">Harry Potter und der Gefangene von Askaban</h1>"# + playable
+    }
+    private func shrekPage(_ audio: String) -> String {
+        "<h1 data-year=\"2004\" data-imdb=\"tt0298148\" data-audio-language=\"\(audio)\">Shrek 2</h1>" + playable
+    }
+
+    private func scenario() throws -> (KinoCatalog, KinoCatalogClient) {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [KinoCatalogScenario.self]
+        let origin = try XCTUnwrap(URL(string: "https://\(UUID().uuidString.lowercased()).example.org"))
+        return (KinoCatalog(id: "fixture", name: "Test", origin: origin, mediaHosts: ["media.example.org"],
+                            listing: ["items": "a"], detail: ["title": "h1", "groups": "section", "poster": "img"]),
+                KinoCatalogClient(configuration: config))
+    }
+
+    private func seedLegacyCatalog(_ catalog: KinoCatalog, in root: URL, known: KinoTitle? = nil) throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let row = KinoSyncRow(kind: "catalog", itemID: catalog.id, updatedAt: 1, value: KinoSyncValue(source: catalog))
+        func object<T: Encodable>(_ value: T) throws -> Any {
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
+        }
+        var rows = [row.key: try object(row)]
+        var observed: [String: Any] = [:]
+        if let known {
+            observed[known.id] = try object(known)
+            let reference = KinoCatalogReference(url: known.id, title: known.name, season: 1, episode: 1, isSeries: false)
+            let progress = KinoSyncRow(kind: "progress", itemID: KinoAddress.episodeID(known.id, 1, 1), updatedAt: 2,
+                                       value: KinoSyncValue(time: 27, duration: 85, finished: false, catalog: reference))
+            rows[progress.key] = try object(progress)
+        }
+        let old: [String: Any] = ["rows": rows, "outbox": [:], "localItems": [:], "favorites": observed,
+                                  "observedTitles": observed]
+        try JSONSerialization.data(withJSONObject: old).write(to: root.appending(path: "guest.json"))
+    }
+
+    func testBareYearsNeedAnIndependentMatchAndKeepNumberedTitles() throws {
+        XCTAssertEqual(KinoID.titleAndYear("Shrek 2 2004").year, 2004)
+        XCTAssertEqual(KinoID.titleAndYear("Shrek 2 2004").name, "Shrek 2")
+        XCTAssertEqual(KinoID.alias("Shrek 2 2004"), KinoID.alias("Shrek 2", year: 2004))
+        for name in ["Blade Runner 2049", "2012", "1984", "Unbekannt 2004"] {
+            XCTAssertNil(KinoID.titleAndYear(name).year)
+            XCTAssertEqual(KinoID.titleAndYear(name).name, name)
+        }
+        XCTAssertEqual(KinoID.titleAndYear("Blade Runner 2049", year: 2017).name, "Blade Runner 2049")
+        XCTAssertFalse(film("Harry Potter and the Prisoner of Azkaban", 2004)
+            .conflicts(with: film("Harry Potter und der Gefangene von Askaban", 2004)))
+        XCTAssertTrue(film("Shrek 2 2004").conflicts(with: film("Harry Potter und der Gefangene von Askaban", 2004)))
+    }
+
+    func testOneCatalogAddressCannotSupplyTwoWorksOrBorrowADifferentTrailer() async throws {
+        let (catalog, client) = try scenario()
+        let wrongYear = #"<script type="application/ld+json">{"@type":"Movie","name":"Shrek 2 (2008)"}</script>"#
+        let wrongIDs = #"<script type="application/ld+json">[{"@type":"Movie","name":"Shrek 2","sameAs":"https://www.imdb.com/title/tt0304141/"},{"@type":"Movie","name":"Shrek 2","sameAs":"https://www.imdb.com/title/tt0298148/"}]</script>"#
+        for list in [shrekList, shrekBare, #"<a href="/same">Shrek 2</a>"#] {
+            for page in [prisonerPage, prisonerPage.replacingOccurrences(of: playable, with: ""),
+                         "<h1>Harry Potter und der Gefangene von Askaban (2004)</h1>" + playable,
+                         "<h1>Anderer Film</h1>" + playable, shrekPage("Deutsch") + wrongYear,
+                         shrekPage("Deutsch") + wrongIDs] {
+                KinoCatalogScenario.set(catalog, list: list, detail: page)
+                let rows = try await client.listing(catalog, refresh: true)
+                let selected = try XCTUnwrap(rows.first)
+                do {
+                    _ = try await client.detail(selected, in: catalog)
+                    XCTFail("Eine abweichende Detailseite wurde übernommen.")
+                } catch is KinoCatalogConflict {}
+                do {
+                    _ = try await client.cover(selected, in: catalog)
+                    XCTFail("Das Cover der falschen Detailseite wurde übernommen.")
+                } catch is KinoCatalogConflict {}
+            }
+        }
+        KinoCatalogScenario.set(catalog, list: shrekList + prisonerList, detail: shrekPage("Deutsch"))
+        let duplicates = try await client.listing(catalog, refresh: true)
+        XCTAssertEqual(duplicates.count, 1)
+        XCTAssertTrue(try XCTUnwrap(duplicates.first).identityConflict)
+        XCTAssertNil(duplicates.first?.identity)
+    }
+
+    @MainActor
+    func testCoverFetchMarksAConflictingCatalogBeforeAVote() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (catalog, client) = try scenario()
+        try seedLegacyCatalog(catalog, in: root)
+        KinoCatalogScenario.set(catalog, list: shrekList, detail: prisonerPage + #"<img src="/incorrect.jpg">"#)
+        let store = KinoStore(root: root, account: KinoAccountClient(keychainNamespace: UUID().uuidString),
+                              catalogClient: client)
+        await store.start()
+        await store.refreshHome()
+        let title = try XCTUnwrap(store.movieChoices.first?.value)
+        await store.loadCover(for: title)
+        XCTAssertNil(store.poster(for: title))
+        XCTAssertTrue(store.movieChoices.isEmpty)
+        XCTAssertTrue(store.allAvailable.isEmpty)
+        XCTAssertNil(store.titles.first?.identity)
+        KinoCatalogScenario.set(catalog, list: shrekList, detail: shrekPage("Deutsch") + #"<img src="/correct.jpg">"#)
+        await store.refreshHome()
+        XCTAssertEqual(store.movieChoices.first?.key, "tt0298148")
+        XCTAssertEqual(store.poster(for: title)?.lastPathComponent, "correct.jpg")
+    }
+
+    @MainActor
+    func testStaleLegacyCacheAndBookmarksSurviveAnAddressChangeUntilCorrected() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (catalog, client) = try scenario()
+        KinoCatalogScenario.set(catalog, list: shrekList, detail: shrekPage("Deutsch"))
+        let known = try await client.listing(catalog)
+        let shrek = try XCTUnwrap(known.first)
+        try seedLegacyCatalog(catalog, in: root, known: shrek)
+        KinoCatalogScenario.set(catalog, list: prisonerList, detail: shrekPage("Deutsch"))
+        let store = KinoStore(root: root, account: KinoAccountClient(keychainNamespace: UUID().uuidString),
+                              catalogClient: client)
+        await store.start()
+        await store.refreshHome()
+        XCTAssertTrue(store.allAvailable.isEmpty)
+        XCTAssertTrue(store.movieChoices.isEmpty)
+        XCTAssertTrue(store.continueWatching.isEmpty)
+        XCTAssertEqual(store.progress.first?.value.time, 27)
+        XCTAssertEqual(store.favoriteTitles.first?.name, "Shrek 2")
+        let blocked = try XCTUnwrap(store.titles.first)
+        XCTAssertTrue(blocked.identityConflict)
+        XCTAssertNil(KinoRoomMedia(blocked, KinoEpisode(id: "test", season: 1, number: 1, links: [])))
+        XCTAssertNil(KinoIndex.shared.trailerPage(for: blocked))
+        XCTAssertFalse(KinoIntent("auf Deutsch", available: []).accepts(blocked))
+        let retry = await store.confirmedMovie(shrek, key: "tt0298148")
+        XCTAssertNil(retry)
+        let restarted = KinoStore(root: root, account: KinoAccountClient(keychainNamespace: UUID().uuidString),
+                                  catalogClient: client)
+        await restarted.start()
+        XCTAssertTrue(restarted.allAvailable.isEmpty)
+        await restarted.refreshHome()
+        XCTAssertTrue(restarted.movieChoices.isEmpty)
+        KinoCatalogScenario.set(catalog, list: shrekBare, detail: shrekPage("Deutsch"))
+        await restarted.refreshHome()
+        XCTAssertEqual(restarted.movieChoices.map(\.key), ["tt0298148"])
+        XCTAssertEqual(restarted.favoriteTitles.first?.identity, "tt0298148")
+        XCTAssertEqual(restarted.continueWatching.first?.seconds, 27)
+        let verified = await restarted.confirmedMovie(shrek, key: "tt0298148")
+        XCTAssertEqual(verified?.identity, "tt0298148")
+
+        // Even a legitimate replacement at the same path must start without the previous film's facts.
+        KinoCatalogScenario.set(catalog, list: prisonerList, detail: prisonerPage)
+        await restarted.refreshHome()
+        XCTAssertTrue(restarted.movieChoices.isEmpty)
+        let replacement = try await restarted.detail(XCTUnwrap(restarted.titles.first))
+        XCTAssertEqual(replacement.title.identity, "tt0304141")
+        XCTAssertTrue(restarted.continueWatching.isEmpty)
+        XCTAssertNil(restarted.position(try XCTUnwrap(replacement.episodes.first).id))
+        XCTAssertEqual(restarted.progress.first?.value.time, 27)
+        XCTAssertEqual(restarted.favoriteTitles.first?.name, "Shrek 2")
+        XCTAssertNil(restarted.favoriteTitles.first?.identity)
+        XCTAssertFalse(KinoIntent("auf Deutsch", available: []).accepts(replacement.title))
+        do {
+            _ = try await restarted.detail(shrek)
+            XCTFail("Der alte Favorit darf die neue Belegung nicht öffnen.")
+        } catch is KinoCatalogConflict {}
+    }
+
+    @MainActor
+    func testMatchVoteAndWatchRejectMismatchedDetailsAndRecoverInFreshProfile() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (catalog, client) = try scenario()
+        try seedLegacyCatalog(catalog, in: root)
+        let fixture = KinoMatchCatalogFixture()
+        let store = KinoStore(root: root, account: KinoAccountClient(keychainNamespace: UUID().uuidString),
+                              transport: { body, _ in try await fixture.send(body) }, catalogClient: client)
+        KinoCatalogScenario.set(catalog, list: shrekBare, detail: prisonerPage)
+        await store.start()
+        store.createProfile("Neues Profil")
+        try await waitForPlayback { store.titles.count == 1 }
+        XCTAssertNotNil(store.localProfile)
+        let shrek = try XCTUnwrap(store.movieChoices.first?.value)
+        let room = store.room
+        room.configure(owner: UUID().uuidString, lastRoom: fixture.room)
+        defer { room.forget() }
+        await room.refresh()
+        await store.respondToMatch(shrek, key: "tt0298148", in: fixture.room, vote: "yes")
+        await store.respondToMatch(shrek, key: "tt0298148", in: fixture.room)
+        let rejected = await fixture.operations
+        XCTAssertTrue(rejected.contains("items"))
+        XCTAssertFalse(rejected.contains("watch"))
+        XCTAssertFalse(rejected.contains("vote"))
+        let retained = await fixture.latest
+        XCTAssertTrue(retained.isEmpty)
+        XCTAssertTrue(store.movieChoices.isEmpty)
+        XCTAssertTrue(store.allAvailable.isEmpty)
+        XCTAssertNil(store.candidate)
+        KinoCatalogScenario.set(catalog, list: shrekBare, detail: shrekPage("English"))
+        await store.refreshHome()
+        let confirmed = try XCTUnwrap(store.movieChoices.first)
+        await room.send(KinoRoomRequest(op: .items, room: fixture.room, items: [confirmed.key]))
+        await store.respondToMatch(confirmed.value, key: confirmed.key, in: fixture.room, vote: "yes")
+        await store.respondToMatch(confirmed.value, key: confirmed.key, in: fixture.room)
+        let accepted = await fixture.operations
+        XCTAssertEqual(Array(accepted.suffix(2)), ["vote", "watch"])
+    }
+
+    @MainActor
+    func testExplicitAudioExclusionsBeatTheListAndPreviousObservationsUntilCorrected() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (catalog, client) = try scenario()
+        KinoCatalogScenario.set(catalog, list: shrekList, detail: shrekPage("Deutsch"))
+        let listed = try await client.listing(catalog)
+        let shrek = try XCTUnwrap(listed.first)
+        try seedLegacyCatalog(catalog, in: root, known: shrek)
+        let store = KinoStore(root: root, account: KinoAccountClient(keychainNamespace: UUID().uuidString),
+                              catalogClient: client)
+        await store.start()
+        await store.refreshHome()
+        let german = KinoIntent("mit deutscher Tonspur", available: [])
+        let english = KinoIntent("auf Englisch", available: [])
+        XCTAssertTrue(german.accepts(try XCTUnwrap(store.allAvailable.first)))
+        let structured = #"<script type="application/ld+json">{"@type":"Movie","name":"Shrek 2","audioLanguage":["kein Deutsch","English"]}</script>"#
+        for page in [shrekPage("kein Deutsch"), shrekPage("keine deutsche Tonspur"), shrekPage("nicht auf Deutsch"),
+                     shrekPage("no German"), shrekPage("ohne deutsche Tonspur"), shrekPage("Deutsch") + structured] {
+            KinoCatalogScenario.set(catalog, list: shrekList, detail: page)
+            let result = try await store.detail(shrek)
+            XCTAssertEqual(result.title.facts?.excludedAudio, ["de"])
+            XCTAssertFalse(german.accepts(result.title))
+            XCTAssertFalse(german.accepts(try XCTUnwrap(store.allAvailable.first)))
+            XCTAssertFalse(german.accepts(try XCTUnwrap(store.titles.first)))
+            XCTAssertFalse(german.accepts(try XCTUnwrap(store.favoriteTitles.first)))
+        }
+        XCTAssertTrue(english.accepts(try XCTUnwrap(store.allAvailable.first)))
+        XCTAssertTrue(english.accepts(try XCTUnwrap(store.titles.first)))
+        XCTAssertTrue(english.accepts(try XCTUnwrap(store.favoriteTitles.first)))
+        let restarted = KinoStore(root: root, account: KinoAccountClient(keychainNamespace: UUID().uuidString),
+                                  catalogClient: client)
+        await restarted.start()
+        await restarted.refreshHome()
+        XCTAssertFalse(german.accepts(try XCTUnwrap(restarted.allAvailable.first)))
+        KinoCatalogScenario.set(catalog, list: shrekList, detail: shrekPage("Deutsch"))
+        let corrected = try await restarted.detail(shrek)
+        XCTAssertTrue(german.accepts(corrected.title))
+        XCTAssertTrue(german.accepts(try XCTUnwrap(restarted.allAvailable.first)))
+
+        let denied = shrekList.replacingOccurrences(of: "Deutsch", with: "kein Deutsch")
+        KinoCatalogScenario.set(catalog, list: denied, detail: shrekPage("Deutsch"))
+        await restarted.refreshHome()
+        XCTAssertFalse(german.accepts(try XCTUnwrap(restarted.allAvailable.first)))
+        let contradicted = try await restarted.detail(shrek)
+        XCTAssertFalse(german.accepts(contradicted.title))
+        XCTAssertFalse(german.accepts(try XCTUnwrap(restarted.allAvailable.first)))
+    }
+}
+
+extension KinoTixTests {
+    @MainActor
+    func testBookmarkCannotBypassAnUnloadedContradictoryShelf() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (catalog, originalClient) = try scenario()
+        KinoCatalogScenario.set(catalog, list: prisonerList, detail: prisonerPage)
+        let oldRows = try await originalClient.listing(catalog)
+        let old = try XCTUnwrap(oldRows.first)
+        try seedLegacyCatalog(catalog, in: root, known: old)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [KinoCatalogScenario.self]
+        let cold = KinoCatalogClient(configuration: config)
+        KinoCatalogScenario.set(catalog, list: shrekList, detail: prisonerPage)
+        let store = KinoStore(root: root, account: KinoAccountClient(keychainNamespace: UUID().uuidString),
+                              catalogClient: cold)
+        await store.start()
+        // The guest opens a saved item while the home shelf has not yet been loaded after startup.
+        let vote = await store.confirmedMovie(old, key: "tt0304141")
+        XCTAssertNil(vote)
+        XCTAssertTrue(store.movieChoices.isEmpty)
+        XCTAssertTrue(store.allAvailable.isEmpty)
+        let rows = try await originalClient.listing(catalog, refresh: true)
+        XCTAssertEqual(rows.first?.identity, "tt0298148")
+        do {
+            _ = try await originalClient.detail(old, in: catalog)
+            XCTFail("Eine aktuelle widersprechende Katalogzeile darf nicht durch einen alten Favoriten umgangen werden.")
+        } catch is KinoCatalogConflict {}
+        KinoCatalogScenario.set(catalog, list: prisonerList, detail: prisonerPage)
+        await store.refreshHome()
+        XCTAssertEqual(store.movieChoices.first?.key, "tt0304141")
+        XCTAssertEqual(store.continueWatching.first?.seconds, 27)
+    }
+
+    @MainActor
+    func testColdCatalogListExclusionSupersedesSavedAudio() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (catalog, originalClient) = try scenario()
+        KinoCatalogScenario.set(catalog, list: shrekList, detail: shrekPage("Deutsch"))
+        let oldRows = try await originalClient.listing(catalog)
+        let old = try XCTUnwrap(oldRows.first)
+        try seedLegacyCatalog(catalog, in: root, known: old)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [KinoCatalogScenario.self]
+        let cold = KinoCatalogClient(configuration: config)
+        KinoCatalogScenario.set(catalog, list: shrekList.replacingOccurrences(of: "Deutsch", with: "kein Deutsch"),
+                                detail: shrekPage(""))
+        let store = KinoStore(root: root, account: KinoAccountClient(keychainNamespace: UUID().uuidString),
+                              catalogClient: cold)
+        await store.start()
+        let resolved = try await store.detail(old)
+        let german = KinoIntent("mit deutscher Tonspur", available: [])
+        XCTAssertFalse(german.accepts(resolved.title))
+        XCTAssertFalse(german.accepts(try XCTUnwrap(store.allAvailable.first)))
+        XCTAssertEqual(store.continueWatching.first?.seconds, 27)
+    }
+}
+
+extension KinoTixTests {
+    @MainActor
+    func testIndexOnlyTitleCanBeRetriedAfterRepairAndARestart() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (base, client) = try scenario()
+        let catalog = KinoCatalog(id: base.id, name: base.name, origin: base.origin,
+                                  index: base.origin.appending(path: "index.xml"), mediaHosts: base.mediaHosts,
+                                  listing: base.listing, detail: base.detail)
+        try seedLegacyCatalog(catalog, in: root)
+        let other = #"<a href="/other">Sonstiges</a>"#
+        KinoCatalogScenario.set(catalog, list: other, detail: prisonerPage)
+        let store = KinoStore(root: root, account: KinoAccountClient(keychainNamespace: UUID().uuidString),
+                              catalogClient: client)
+        await store.start()
+        await store.refreshHome()
+        let results = await store.search("Same")
+        let indexed = try XCTUnwrap(results.first)
+        XCTAssertEqual(indexed.name, "Same")
+        do {
+            _ = try await store.detail(indexed)
+            XCTFail("Die abweichende Detailseite wurde übernommen.")
+        } catch is KinoCatalogConflict {}
+        let restarted = KinoStore(root: root, account: KinoAccountClient(keychainNamespace: UUID().uuidString),
+                                  catalogClient: client)
+        await restarted.start()
+        await restarted.refreshHome()
+        KinoCatalogScenario.set(catalog, list: other, detail: "<h1>Same</h1>" + playable)
+        let fresh = await restarted.search("Same")
+        let retry = try XCTUnwrap(fresh.first)
+        XCTAssertNil(retry.identity)
+        let corrected = try await restarted.detail(retry)
+        XCTAssertEqual(corrected.title.identity, indexed.identity)
+        XCTAssertTrue(restarted.movieChoices.contains { $0.key == indexed.identity })
+    }
+}
+
+extension KinoTixTests {
+    @MainActor
+    func testReusedAddressDoesNotLetReplacementDeleteAnOlderBookmark() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (base, client) = try scenario()
+        let catalog = KinoCatalog(id: base.id, name: base.name, origin: base.origin,
+                                  index: base.origin.appending(path: "index.xml"), mediaHosts: base.mediaHosts,
+                                  listing: base.listing, detail: base.detail)
+        KinoCatalogScenario.set(catalog, list: shrekList, detail: shrekPage("Deutsch"))
+        let oldRows = try await client.listing(catalog)
+        let saved = try XCTUnwrap(oldRows.first)
+        try seedLegacyCatalog(catalog, in: root, known: saved)
+        KinoCatalogScenario.set(catalog, list: #"<a href="/other">Sonstiges</a>"#, detail: "<h1>Same</h1>" + playable)
+        let store = KinoStore(root: root, account: KinoAccountClient(keychainNamespace: UUID().uuidString),
+                              catalogClient: client)
+        await store.start()
+        await store.refreshHome()
+        let found = await store.search("Same")
+        let requested = try XCTUnwrap(found.first)
+        let replacement = try await store.detail(requested)
+        XCTAssertEqual(replacement.title.name, "Same")
+        XCTAssertFalse(store.favorites.contains(replacement.title.id))
+        XCTAssertTrue(store.movieChoices.contains { $0.key == replacement.title.identity })
+        XCTAssertFalse(store.isFavorite(replacement.title))
+        XCTAssertFalse(store.toggleFavorite(replacement.title))
+        let old = try XCTUnwrap(store.favoriteTitles.first)
+        XCTAssertEqual(old.name, saved.name)
+        XCTAssertEqual(store.progress.first?.value.time, 27)
+        XCTAssertTrue(store.isFavorite(old))
+        XCTAssertTrue(store.toggleFavorite(old))
+        XCTAssertTrue(store.favoriteTitles.isEmpty)
+        XCTAssertTrue(store.toggleFavorite(replacement.title))
+        XCTAssertTrue(store.isFavorite(replacement.title))
+        XCTAssertEqual(store.favoriteTitles.first?.name, "Same")
+    }
+}
+
+extension KinoTixTests {
+    func testBufferEvidencePrecedesDriftAndResetsOnIntentionalControls() {
+        var monitor = KinoRoomProgress()
+        XCTAssertFalse(monitor.waiting(at: 0, position: 6, expected: true, changed: true, playerWaiting: false))
+        XCTAssertFalse(monitor.waiting(at: 0.16, position: 6, expected: true, changed: false, playerWaiting: false))
+        for wall in [0.33, 0.5, 0.81, 1.2, 1.5, 3.2] {
+            XCTAssertTrue(monitor.waiting(at: wall, position: 6.002, expected: true, changed: false, playerWaiting: false))
+        }
+        XCTAssertFalse(monitor.waiting(at: 3.5, position: 6.002, expected: false, changed: true, playerWaiting: false))
+        XCTAssertFalse(monitor.waiting(at: 4, position: 6.002, expected: false, changed: false, playerWaiting: true))
+        XCTAssertFalse(monitor.waiting(at: 5, position: 23, expected: true, changed: true, playerWaiting: false))
+        XCTAssertTrue(monitor.waiting(at: 5.12, position: 23, expected: true, changed: false, playerWaiting: true))
+        XCTAssertFalse(monitor.waiting(at: 5.3, position: 23.2, expected: true, changed: false, playerWaiting: false))
     }
 }

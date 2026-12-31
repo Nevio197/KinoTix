@@ -43,6 +43,7 @@ final class KinoPlayerSession: ObservableObject {
     private var lastExtent: (at: Double, end: Double)?
     private var lastSeek: Double = -.infinity
     private var lastRevision: Int?
+    private var roomProgress = KinoRoomProgress()
     private var stalledAt: Double?
     private var reportedStall = false
     private var sentBuffer = false
@@ -130,6 +131,7 @@ final class KinoPlayerSession: ObservableObject {
         hint = nil
         lastReport = nil
         lastRevision = nil
+        roomProgress = KinoRoomProgress()
         lastExtent = nil
         stalledAt = nil
         reportedStall = false
@@ -387,7 +389,7 @@ final class KinoPlayerSession: ObservableObject {
     private func tick() {
         guard !stopRequested, ready, let item = player.currentItem, let store else { return }
         if item.status == .failed { failure(token); return }
-        if isShared { syncRoom() }
+        let roomWaiting = isShared && syncRoom()
         let at = now
         let position = player.currentTime().seconds
         let live = player.timeControlStatus == .playing && !didEnd && UIApplication.shared.applicationState == .active
@@ -406,7 +408,7 @@ final class KinoPlayerSession: ObservableObject {
             goodPlay += min(0.165, max(0, position))
             if goodPlay > 10 { credited = true; log(.played) }
         }
-        let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        let waiting = isShared ? roomWaiting : player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         if waiting {
             if stalledAt == nil { stalledAt = at }
             if let stalledAt, at - stalledAt > 1.4, !reportedStall {
@@ -429,8 +431,9 @@ final class KinoPlayerSession: ObservableObject {
                 return range.end.seconds
             }.max() ?? position
             let buffer = max(0, end - position)
-            if isShared && (sentBuffer || store.room.state?.me?.buffering == true) &&
-                (buffer >= 3 || item.isPlaybackLikelyToKeepUp || duration > 0 && duration - position <= buffer + 0.25) {
+            if isShared && !waiting && (sentBuffer || store.room.state?.me?.buffering == true) &&
+                (buffer >= 3 || buffer > 0.35 && item.isPlaybackLikelyToKeepUp ||
+                 duration > 0 && duration - position <= buffer + 0.25) {
                 sendBuffer(false)
             }
             autoAdjust(item: item, buffer: buffer, end: end, advancing: live)
@@ -477,12 +480,14 @@ final class KinoPlayerSession: ObservableObject {
         Task { await room.control(op, position: seconds) }
     }
 
-    private func syncRoom() {
+    @discardableResult
+    private func syncRoom() -> Bool {
         guard let room = store?.room, let state = room.state, room.fresh,
               state.media == playback.together, state.me?.ready == true else {
             player.pause()
             countdown = nil
-            return
+            roomProgress = KinoRoomProgress()
+            return false
         }
         let serverTime = room.now
         let hold = state.playing && serverTime < state.at
@@ -490,26 +495,33 @@ final class KinoPlayerSession: ObservableObject {
         if countdown != counter { countdown = counter }
         let current = player.currentTime().seconds
         let target = min(duration, state.target(now: serverTime))
-        guard current.isFinite && target.isFinite else { return }
+        guard current.isFinite && target.isFinite else { return false }
         let delta = target - current
         if !state.playing || hold || target >= duration {
             if player.timeControlStatus != .paused { player.pause() }
         }
         if didEnd, target < duration - 0.5 { didEnd = false }
-        if target >= duration && !didEnd { ended(token); return }
+        if target >= duration && !didEnd { ended(token); return false }
         let changed = lastRevision != state.rev
+        let waiting = roomProgress.waiting(at: now, position: current,
+                                           expected: state.playing && !hold && !didEnd, changed: changed,
+                                           playerWaiting: player.timeControlStatus == .waitingToPlayAtSpecifiedRate)
+        let buffering = sentBuffer || state.me?.buffering == true
         if (abs(delta) > 0.8 || (changed && !state.playing && abs(delta) > 0.12)) &&
-            (changed || now - lastSeek > 1.4) && !reportedStall {
+            (changed || now - lastSeek > 1.4) && !waiting && !reportedStall && !buffering {
             lastSeek = now
             watch.discontinuity()
             player.seek(to: CMTime(seconds: max(0, target), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         }
         if changed && !state.playing { save() }
         lastRevision = state.rev
-        guard state.playing, !hold, target < duration, !didEnd else { return }
+        guard state.playing, !hold, target < duration, !didEnd else { return false }
         let rate = abs(delta) > 0.8 ? 1 : KinoRoomClock.rate(delta: delta)
-        if player.timeControlStatus == .paused { player.playImmediately(atRate: rate) }
+        if player.timeControlStatus == .paused && (!waiting || player.currentItem?.isPlaybackBufferEmpty == false) {
+            player.playImmediately(atRate: rate)
+        }
         else if player.timeControlStatus == .playing && player.rate != rate { player.rate = rate }
+        return waiting
     }
 
     private func ended(_ active: UUID) {

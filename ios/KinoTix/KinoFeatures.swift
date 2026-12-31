@@ -46,6 +46,7 @@ final class KinoStagedPlayer {
 
 extension KinoStore {
     func variants(for detail: KinoDetail, episode: KinoEpisode) async throws -> [KinoVariant] {
+        guard !isBlocked(detail.title) else { throw KinoCatalogConflict() }
         guard let catalogID = detail.title.catalogID else {
             guard let url = episode.links.first else { return [] }
             return [KinoVariant(url: url)]
@@ -53,6 +54,7 @@ extension KinoStore {
         guard let catalog = catalogs.first(where: { $0.id == catalogID }) else { return [] }
         let snapshot = coverScope
         let candidates = try await client.variants(episode, in: catalog).filter { variant in
+            if let language = variant.language, detail.title.facts?.excludedAudio?.contains(language) == true { return false }
             if let language = variant.language, let languages = detail.title.facts?.languages,
                !languages.isEmpty, !languages.contains(language) { return false }
             if let edition = variant.edition, let expected = detail.title.facts?.edition,
@@ -60,6 +62,7 @@ extension KinoStore {
             return variant.url != detail.title.facts?.trailer
         }
         guard snapshot == coverScope, catalogs.contains(catalog) else { throw CancellationError() }
+        guard !isBlocked(detail.title) else { throw KinoCatalogConflict() }
         launches += 1
         return KinoSourceStats.ranked(candidates, stats: features.sources, now: Date.now.timeIntervalSince1970,
                                       preferred: nil, explore: launches.isMultiple(of: 12))
@@ -77,7 +80,7 @@ extension KinoStore {
         selectedTab = 3
         guard canSync else { room.notice(KinoRoomFailure(code: "login").localizedDescription); return }
         guard room.state == nil else { room.notice("Verlasse erst den aktuellen Raum."); return }
-        guard let media = KinoRoomMedia(title, episode) else {
+        guard !isBlocked(title), let media = KinoRoomMedia(title, episode) else {
             room.notice("Diesem Titel fehlt eine eindeutige Kennung.")
             return
         }
@@ -115,6 +118,42 @@ extension KinoStore {
         await room.send(KinoRoomRequest(op: .create, mode: "match", items: ids))
     }
 
+    /// Validate only the selected source. Never crawl the whole catalog to populate a room.
+    func confirmedMovie(_ title: KinoTitle, key: String) async -> KinoTitle? {
+        guard !isBlocked(title), !title.isSeries, title.identity == key,
+              let resolved = try? await detail(title), !resolved.title.isSeries,
+              resolved.episodes.count == 1, !isBlocked(resolved.title), resolved.title.identity == key else { return nil }
+        return resolved.title
+    }
+
+    func respondToMatch(_ title: KinoTitle, key: String, in id: String, vote: String? = nil) async {
+        let scope = coverScope
+        func current() -> Bool {
+            !Task.isCancelled && scope == coverScope && room.state?.room == id && room.state?.mode == "match"
+        }
+        guard current() else { return }
+        if vote == "yes" || vote == nil {
+            let checked = await confirmedMovie(title, key: key)
+            guard current() else { return }
+            guard let checked else {
+                let keys = movieChoices.map(\.key)
+                if !keys.contains(key) { await room.send(KinoRoomRequest(op: .items, room: id, items: keys)) }
+                if current() { room.notice("Der Film konnte nicht bestätigt werden. Aktualisiere deine Auswahl.") }
+                return
+            }
+            if vote == nil {
+                guard room.state?.matches.contains(key) == true else { return }
+                candidate = checked
+                await room.send(KinoRoomRequest(op: .watch, room: id, id: key))
+                if current() { candidate = nil }
+                return
+            }
+        }
+        if room.state?.items.contains(key) == true {
+            await room.send(KinoRoomRequest(op: .vote, room: id, id: key, vote: vote))
+        }
+    }
+
     func joinRoom() async {
         guard let code = KinoRoomRequest.invitation(room.invite) else {
             room.notice("Gib den zwölfstelligen Code ein oder füge einen KinoTix-Link ein.")
@@ -149,7 +188,7 @@ extension KinoStore {
             candidate = nil
             let choices = allAvailable.filter(media.matches)
             roomChoices = choices
-            if let selected, media.matches(selected) {
+            if let selected, !isBlocked(selected), media.matches(selected) {
                 checkRoomSource(selected)
             } else if choices.count == 1, let title = choices.first {
                 checkRoomSource(title)
@@ -209,6 +248,7 @@ extension KinoStore {
                                                                candidates: candidates)
                 try Task.checkCancellation()
                 guard scope == coverScope, room.state?.room == state.room, room.state?.media == media else { return }
+                guard !isBlocked(result.playback.title) else { throw KinoCatalogConflict() }
                 roomTitle = detail.title
                 staged = result
                 await signalReady(result, state: state)
@@ -232,7 +272,7 @@ extension KinoStore {
         if room.state?.me?.ready == true { roomError = nil }
     }
 
-    private func reportMissing(ambiguous: Bool, state: KinoRoomState) async {
+    func reportMissing(ambiguous: Bool, state: KinoRoomState) async {
         guard !Task.isCancelled, room.state?.room == state.room, room.state?.media == state.media else { return }
         roomError = KinoRoomFailure(code: ambiguous ? "ambiguous" : "missing").localizedDescription
         await room.send(KinoRoomRequest(op: .ready, room: state.room, media: state.media, ready: false))

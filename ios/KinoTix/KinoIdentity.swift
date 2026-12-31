@@ -15,16 +15,29 @@ struct KinoFacts: Codable, Hashable, Sendable {
     var part: Int?
     // Optional so pre-0.3.1 libraries keep decoding. A conflict must survive a second enrichment.
     var identityConflict: Bool?
+    // Keep an explicit denial distinct from a missing audio tag when merging a shelf and a detail page.
+    var excludedAudio: [String]?
+
+    var audioTracks: Set<String> {
+        Set(languages.flatMap(KinoID.audioLanguages)).subtracting(excludedAudio ?? [])
+    }
 
     func filling(_ other: Self?) -> Self {
         guard identityConflict != true, let other, other.identityConflict != true,
               !(imdb != nil && other.imdb != nil && imdb != other.imdb),
               !(year != nil && other.year != nil && year != other.year) else { return self }
+        let excluded = Set(excludedAudio ?? []).union(other.excludedAudio ?? [])
+        func allowed(_ values: [String]) -> [String] {
+            guard !excluded.isEmpty else { return values }
+            return values.filter { excluded.isDisjoint(with: KinoID.audioLanguages($0)) }
+        }
+        let tracks = allowed(languages)
         return Self(imdb: imdb ?? other.imdb, year: year ?? other.year,
                     minutes: minutes ?? other.minutes, genres: genres.isEmpty ? other.genres : genres,
-                    languages: languages.isEmpty ? other.languages : languages, edition: edition ?? other.edition,
+                    languages: tracks.isEmpty ? allowed(other.languages) : tracks, edition: edition ?? other.edition,
                     synopsis: synopsis ?? other.synopsis, trailer: trailer ?? other.trailer,
-                    collection: collection ?? other.collection, part: part ?? other.part)
+                    collection: collection ?? other.collection, part: part ?? other.part,
+                    excludedAudio: excluded.isEmpty ? nil : excluded.sorted())
     }
 }
 
@@ -53,6 +66,12 @@ enum KinoID {
             result = detected
         } else if let result, name.hasSuffix(" \(result)") {
             name = String(name.dropLast(5))
+        } else if result == nil, name.count > 5, name.dropLast(4).last == " ",
+                  let detected = Self.year(String(name.suffix(4))),
+                  KinoIndex.shared.recognizes(name: String(name.dropLast(5)), year: detected) {
+            // An unmarked number can be part of the title, as in "Blade Runner 2049".
+            name = String(name.dropLast(5))
+            result = detected
         }
         return (name.trimmingCharacters(in: .whitespacesAndNewlines), result)
     }
@@ -105,6 +124,17 @@ enum KinoID {
     static func audioLanguages(_ label: String) -> [String] {
         label.components(separatedBy: CharacterSet(charactersIn: ",/;|+")).compactMap(language)
     }
+
+    static func audioMetadata(_ labels: [String]) -> (tracks: [String], excluded: [String]?) {
+        var excluded = Set<String>()
+        let expression = #/\b(?:kein(?:e[rnms]?)?|ohne|nicht|no)\s+(?:(?:auf|in|mit)\s+)?(deutsch|englisch|französisch|italienisch|spanisch|german|english|french|spanish|italian|[a-z]{2,3})(?:e[rnms]?)?\b(?!\s+(?:untertiteln?|subtitles?|subs?|ut)\b)/#
+        for label in labels {
+            for match in label.lowercased().matches(of: expression) {
+                if let tag = language(String(match.1)) { excluded.insert(tag) }
+            }
+        }
+        return (labels.flatMap(audioLanguages).filter { !excluded.contains($0) }, excluded.isEmpty ? nil : excluded.sorted())
+    }
 }
 
 extension KinoTitle {
@@ -123,9 +153,28 @@ extension KinoTitle {
         return KinoID.sha(KinoID.normalize(raw))
     }
 
+    /// Compare the two independent records before borrowing facts, even if they share an address.
+    func conflicts(with other: KinoTitle) -> Bool {
+        if identityConflict || other.identityConflict { return true }
+        if self == other { return false }
+        if let a = year, let b = other.year, a != b { return true }
+        let release = year ?? other.year
+        func identifier(_ title: KinoTitle) -> String? {
+            KinoID.imdb(title.facts?.imdb) ??
+                KinoIndex.shared.lookup(name: title.name, imdb: nil, year: release, series: title.isSeries)?.imdb
+        }
+        if let a = identifier(self), let b = identifier(other) { return a != b }
+        let lhs = KinoID.normalize(KinoID.titleAndYear(name, year: release).name)
+        let rhs = KinoID.normalize(KinoID.titleAndYear(other.name, year: release).name)
+        if lhs.isEmpty || rhs.isEmpty {
+            return name.localizedCaseInsensitiveCompare(other.name) != .orderedSame
+        }
+        return lhs != rhs
+    }
+
     func enriched(from known: KinoTitle? = nil) -> KinoTitle {
         var item = self
-        let own = (facts ?? KinoFacts()).filling(known?.identityConflict == true ? nil : known?.facts)
+        let own = (facts ?? KinoFacts()).filling(known.flatMap { conflicts(with: $0) ? nil : $0.facts })
         if own.identityConflict == true ||
             KinoIndex.shared.conflicts(name: name, imdb: own.imdb, year: own.year, series: isSeries) {
             item.facts = KinoFacts(year: own.year, identityConflict: true)

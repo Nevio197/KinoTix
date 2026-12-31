@@ -1,5 +1,40 @@
 # KinoTix für iPhone · Stand 31. Dezember 2026
 
+## Patch 0.3.2 (9)
+
+Zehn neue Regressionstests prüfen die Filmzuordnung und das Verhalten bei wechselnden HTML-Listen, XML-Suchindizes und Detailseiten. Alle Katalogantworten kommen aus den Testdaten. Die Testprofile haben eigene temporäre Verzeichnisse. Die Tests verändern keine persönlichen Konten und keine eingerichteten Mediatheken.
+
+- Dieselbe Adresse liefert in der Liste „Shrek 2“ von 2004 und als Detailseite „Harry Potter und der Gefangene von Askaban“ von 2004. Getestet wurden ein Jahresattribut, der Text „Shrek 2 2004“, ein Eintrag ohne Jahr, doppelte Listenzeilen, widersprüchliche strukturierte Angaben und eine Detailseite ohne abspielbare Quelle. Die Prüfung umfasst auch den separaten Abruf des Covers. „Blade Runner 2049“, „1984“ und „2012“ behalten ihre Titel.
+- Bei einem Widerspruch sind die Quellen für KI-Suche, Trailer, Film-Match und Together gesperrt. Vor einer Ja-Stimme und beim Start eines Matches prüft die App die angeforderte Quelle. Die protokollierten Anfragen an den simulierten Raumdienst zeigen bei widersprüchlichen Daten die Korrektur der Auswahl und nach der Reparatur die erfolgreiche Stimme und Startanforderung.
+- Ein älteres Gastprofil mit Favorit, bereits abgerufener Titelseite und 27 Sekunden Fortschritt sowie ein frisch angelegtes Zusatzprofil prüfen die Speicherung. Die Sperre gilt über einen Neustart hinweg. Nach übereinstimmenden Angaben erscheinen Titel und bisherige Position wieder. Bei einer tatsächlich neu belegten Katalogadresse startet der andere Film ohne die frühere Position. Der alte Favorit bleibt gespeichert.
+- Zwei zusätzliche Gegenproben öffneten einen alten Favoriten, bevor die Startseite den Katalog geladen hatte. Beide schlugen zunächst fehl. Der Katalogclient prüft jetzt auch bei diesem Einstieg die aktuelle Liste und berücksichtigt eine zurückgezogene Sprachangabe.
+- Über den XML-Index gefundene Titel lassen sich auch dann erneut prüfen, wenn sie nie in der Startseitenliste vorkommen. Eine Wiederbelegung der Adresse kann den alten Favoriten nicht löschen. Erst nach dem bewussten Entfernen des alten Eintrags kann der neue Film dort gespeichert werden. Die beiden zugehörigen Tests schlugen vor diesen Korrekturen fehl.
+- Eine ausdrücklich ausgeschlossene Tonspur überschreibt widersprechende Listen- und Zwischenspeicherdaten. Geprüft wurden „kein Deutsch“, „keine deutsche Tonspur“, „nicht auf Deutsch“, „ohne deutsche Tonspur“, „no German“, strukturierte Audiodaten und die erneute Bestätigung einer deutschen Spur nach einer Korrektur.
+
+Die App prüft die beim jeweiligen Abruf verfügbaren Daten. Eine noch nie geöffnete Detailseite kann von der Liste abweichen. KinoTix ruft bei der Auswahlrunde keine komplette Mediathek über das Netz ab. Bei einer manuellen Aktualisierung prüft die App bis zu fünf zuvor gesperrte Listenzeilen erneut. Ein einzelner Titel kann auch über seine Detailansicht erneut geprüft werden.
+
+### Unterbrochene HLS-Wiedergabe in Together
+
+Eine lokale Testquelle hielt die HLS-Segmente ab Sekunde sechs zurück. Der echte AVPlayer lief mit der iPhone-Wiedergabelogik und einer simulierten Antwort des Raumdienstes. Bei der ersten Gegenprobe unter macOS sprang der Player durch die automatische Zeitkorrektur bis auf 14,418 Sekunden, ohne eine Pufferpause zu melden. Die App prüft jetzt vor einem Korrektursprung, ob die Medienzeit tatsächlich fortschreitet. Eine Pause durch die Raumsteuerung und der Countdown gelten dabei nicht als Störung.
+
+Im erfolgreichen Gegenversuch blieb der Player an der Lücke. Der Raum erhielt eine einzelne Pausenmeldung. Erst danach gab der Testserver die fehlenden Segmente frei. Der Player meldete genau einmal das Ende des Nachladens und spielte über Sekunde 8,5 hinaus weiter. Die zugehörige Prüfung ist in die lokale Medienprüfung mit dem Skript `ios/tests/verify-media.py` integriert.
+
+Der dritte erfolgreiche AVPlayer-Gegenversuch unter macOS enthält [113 relative Messpunkte](tests/together-buffer-032-mac.csv). Nach 6,301 Sekunden stand der Player bei 5,876 Sekunden Filmzeit. Der Raum bestätigte die Pufferpause nach 8,210 Sekunden. Der Testserver gab die Segmente nach 8,237 Sekunden frei. Nach 8,573 Sekunden war das Nachladen im Raum aufgehoben. Die Messung endete nach 10,123 Sekunden mit laufendem Player bei 8,552 Sekunden Filmzeit. Der Raumstatus beschreibt die serverseitige Freigabe einschließlich des gemeinsamen Countdowns. Die Wiedergabezeit misst der Player selbst.
+
+Der [iOS-Lauf auf dem iPhone-SE-Simulator mit 113 Messpunkten](tests/together-buffer-032-ios.csv) bestätigte das Verhalten mit der nativen App. Bei 6,287 Sekunden stand der Player bei 5,876 Sekunden Filmzeit. Die Pufferpause war nach 8,182 Sekunden aktiv. Der Testserver gab die Segmente nach 8,193 Sekunden frei. Nach 8,525 Sekunden war der Pufferstatus aufgehoben. Nach 10,022 Sekunden spielte der Film bei 8,516 Sekunden weiter. Die Messung belegt den Ablauf mit einer simulierten Raumantwort. Sie misst keine Latenz zwischen zwei Geräten im Internet.
+
+Zur Gegenkontrolle während der hohen Auslastung des Simulators liefen 23 ausgewählte Swift-Tests in einer getrennten macOS-Testkopie erfolgreich. Sie nutzten die gemeinsame Katalog-, Profil- und Raumlogik mit isoliertem Kontozugriff und ohne die iOS-Oberfläche. Diese Prüfung zählt nicht zusätzlich zur iOS-Suite.
+
+### Installation, Daten und Oberflächentests
+
+Auf dem isolierten iPhone SE der dritten Generation mit iOS 27.0 liefen 35 lokale Swift-Tests und die separate Medienprüfung mit dem AVPlayer fehlerfrei. Ein vorangegangener Lauf wurde bei sehr hoher Rechnerlast abgebrochen. Für den vollständigen Durchlauf liefen die einzelnen Prüfungen nacheinander. Der Test eines echten Raumdienstes und die Vorschau aus dem Internet wurden für diesen Patch ausgelassen.
+
+Die beiden fertigen Simulator-ZIPs wurden entpackt und die Apps nacheinander installiert, zuerst 0.3.1 (8), anschließend 0.3.2 (9) ohne Deinstallation. Die gespeicherten Testdaten ließen sich nach beiden Starts öffnen. Alle 14 synthetischen lokalen Videoeinträge waren erreichbar, die Prüfsummen der Dateien stimmten überein. Filmkennung, 12,5 Sekunden Fortschritt, ein Favorit, ein zusätzliches Profil, die Startseitenreihenfolge, der Reiseplan und drei Wrapped-Ereignisse blieben unverändert.
+
+Nach dem ZIP-Upgrade liefen alle neun lokalen Oberflächentests im Debug-Build aus demselben Quellstand. Sie prüften die Titelseite und Filmreihe, Empfehlungen, klassische und natürliche Suche mit Sprach- und Laufzeitgrenzen, Together als Gast, den Einladungslink, die Startseiten- und Reiseansicht, lokale Wiedergabe mit Fortsetzen, den Profilwechsel und Wrapped. Die Wiedergabe kam von 12,5 auf 20,187 Sekunden. Anschließend enthielt Wrapped vier Ereignisse. Eine weitere Kontrolle bestätigte unveränderte Videodateien, Profile und Reiseplanung. Der isolierte Simulator wurde nach Abschluss entfernt.
+
+Das Simulator-ZIP enthält ARM64 und x86_64. Die unsignierte ARM64-IPA für iOS ab 17 benötigt zur Installation eine passende Apple-Signatur. Beide Pakete sind von der privaten Entwicklungs-IPA getrennt. Ihre Kennungen und die enthaltenen Dateien wurden kontrolliert. Die Prüfsummen der sechs früheren Pakete für 0.3.0 und 0.3.1 blieben gleich. Eine Prüfung auf einem physischen iPhone oder über TestFlight erfolgte nicht.
+
 ## Patch 0.3.1 (8)
 
 Getestet mit Xcode 27.3 und iOS 27.0 auf isolierten Simulatoren für iPhone SE (3. Generation) und iPhone 17 Pro Max. Die Mindestversion bleibt iOS 17. Es erfolgte keine Installation auf einem physischen Gerät.

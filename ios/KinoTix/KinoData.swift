@@ -51,6 +51,10 @@ struct KinoIndex: Sendable {
         })
     }
 
+    func recognizes(name: String, year: Int) -> Bool {
+        byNameYear[KinoID.normalize(name) + "|\(year)"]?.count == 1
+    }
+
     /// Two independently established IDs must agree, even when both films share a release year.
     func conflicts(name: String, imdb: String?, year: Int?, series: Bool) -> Bool {
         guard !series else { return false }

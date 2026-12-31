@@ -42,15 +42,20 @@ struct KinoHomeView: View {
         .sheet(isPresented: $edit) { KinoHomeEditor(store: store) }
         .sheet(isPresented: $planning) { KinoTravelView(store: store) }
         .sheet(isPresented: $wrapped) { KinoWrappedView(store: store) }
-        .task(id: refreshKey) {
+        .task(id: refreshKey + store.catalogRevision.uuidString) {
             let titles = store.allAvailable
-            let watched = Set(store.progress.compactMap { $0.value.catalog?.url ?? $0.itemID })
-            let history = titles.filter { watched.contains($0.id) } + store.favoriteTitles
+            let watched = Set(store.progress.compactMap { row in
+                store.position(row.itemID).map { $0.catalog?.url ?? row.itemID }
+            })
+            let history = titles.filter { watched.contains($0.id) } + store.favoriteTitles.filter { !store.isBlocked($0) }
             let result = await Task.detached(priority: .utility) {
                 KinoDiscovery.recommendations(history: history, available: titles)
             }.value
             guard !Task.isCancelled else { return }
             taste = result
+        }
+        // A detail load may change catalogRevision. Never let it trigger its own network request again.
+        .task(id: refreshKey) {
             await store.updateNextEpisodes()
         }
         .refreshable {
@@ -245,7 +250,7 @@ extension KinoStore {
                 title = KinoTitle(id: reference.url, name: reference.title, poster: nil, provider: catalog.name,
                                   isSeries: true, catalogID: catalog.id, url: local)
             }
-            guard let details = try? await detail(title),
+            guard !isBlocked(title), matches(reference, title: title), let details = try? await detail(title),
                   let current = details.episodes.firstIndex(where: { $0.id == row.itemID }),
                   details.episodes.indices.contains(current + 1) else { continue }
             let next = details.episodes[current + 1]
@@ -269,6 +274,7 @@ extension KinoStore {
                 let hits = await search(collection)
                 for item in hits {
                     guard scope == coverScope && !Task.isCancelled else { return KinoDetailLists() }
+                    guard !isBlocked(item) else { continue }
                     if item.facts?.collection == collection { options.append(item); continue }
                     let label = KinoID.normalize(KinoID.titleAndYear(item.name).name)
                     guard names.contains(label), item.facts?.imdb == nil else { continue }

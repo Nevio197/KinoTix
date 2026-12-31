@@ -156,6 +156,7 @@ struct KinoIntent: Sendable {
     }
 
     func accepts(_ title: KinoTitle) -> Bool {
+        guard !title.identityConflict else { return false }
         if let series, series != title.isSeries { return false }
         if maxMinutes != nil || minMinutes != nil {
             guard let minutes = title.facts?.minutes, minutes > 0 else { return false }
@@ -165,7 +166,7 @@ struct KinoIntent: Sendable {
         if let earliest, (title.year ?? Int.min) < earliest { return false }
         if let latest, (title.year ?? Int.max) > latest { return false }
         if language != nil || !excludedLanguages.isEmpty {
-            let known = Set((title.facts?.languages ?? []).flatMap(KinoID.audioLanguages))
+            let known = title.facts?.audioTracks ?? []
             guard !known.isEmpty, known.isDisjoint(with: excludedLanguages) else { return false }
             if let language, !known.contains(language) { return false }
         }

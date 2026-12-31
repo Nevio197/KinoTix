@@ -4,7 +4,7 @@ Desktop-Videoplayer für Windows x64 und macOS. Unter **Hinzufügen** kannst du 
 
 **KinoTix herunterladen** · [Windows x64 0.5.4 (EXE)](https://github.com/Nevio197/KinoTix/releases/download/v0.5.4/KinoTix-0.5.4-Windows-x64-Setup.exe) · [Mac mit Apple Silicon oder Intel 0.5.4 (DMG)](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.5.4/KinoTix-0.5.4-macOS-universal.dmg)
 
-**Weitere Geräte** · [iPhone und Simulator](https://github.com/Nevio197/KinoTix/releases/tag/ios-v0.3.2) · [Fire TV](https://github.com/Nevio197/KinoTix/releases/tag/firetv-v0.2.4) · [Samsung TV](https://github.com/Nevio197/KinoTix/releases/tag/samsung-v0.4.4)
+**Weitere Geräte** · [iPhone und Simulator](https://github.com/Nevio197/KinoTix/releases/tag/ios-v0.3.3) · [Fire TV](https://github.com/Nevio197/KinoTix/releases/tag/firetv-v0.2.4) · [Samsung TV](https://github.com/Nevio197/KinoTix/releases/tag/samsung-v0.4.4)
 
 Für iPhone und Samsung TV müssen die öffentlichen Gerätepakete vor der Installation passend signiert werden. Android-basierte Fire-TV-Geräte brauchen bei der Aktualisierung eine Bestätigung am Fernseher.
 

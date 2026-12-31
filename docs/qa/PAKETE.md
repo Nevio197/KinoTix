@@ -6,49 +6,49 @@ Die Tabelle enthält die Veröffentlichungen der fünf Kanäle. Für jeden Eintr
 
 ## Windows x64
 
-[Release v0.5.3](https://github.com/Nevio197/KinoTix/releases/tag/v0.5.3) · [Quellstand 3ead6f0](https://github.com/Nevio197/KinoTix/tree/3ead6f0986e08661162ba340d55b1c49238049c9)
+[Release v0.5.4](https://github.com/Nevio197/KinoTix/releases/tag/v0.5.4) · [Quellstand 6b5d4db](https://github.com/Nevio197/KinoTix/tree/6b5d4db414f7c3b7e1bae4a57562aefc42ecf41f)
 
 | Datei | Byte | SHA-256 |
 |---|---:|---|
-| [KinoTix-0.5.3-Windows-x64-Setup.exe](https://github.com/Nevio197/KinoTix/releases/download/v0.5.3/KinoTix-0.5.3-Windows-x64-Setup.exe) | 150.443.119 | `0817afe4bfabead8ab227cd264e6d48067b81b8a67ea7b238cb48bd24e5a19f2` |
-| [kinotix-windows-x64.json](https://github.com/Nevio197/KinoTix/releases/download/v0.5.3/kinotix-windows-x64.json) | 263 | `1642d238575c77474b73f6e9302f0a0212197e780082b2da60514b4c5cfc5613` |
-| [kinotix-windows-x64.json.sig](https://github.com/Nevio197/KinoTix/releases/download/v0.5.3/kinotix-windows-x64.json.sig) | 89 | `f8c361d6440a0d032760a80825968ab6246c90ac1f08ce71ccf428dd7e299033` |
+| [KinoTix-0.5.4-Windows-x64-Setup.exe](https://github.com/Nevio197/KinoTix/releases/download/v0.5.4/KinoTix-0.5.4-Windows-x64-Setup.exe) | 150.443.863 | `47638f817ce8627fda25b0d0ab8b9eb3c407ca9e4b4520046c3e003c53719a7d` |
+| [kinotix-windows-x64.json](https://github.com/Nevio197/KinoTix/releases/download/v0.5.4/kinotix-windows-x64.json) | 263 | `54eae5f1cf0f118855ad517ee6cfd5bff3ffa79a5cf8605ea4239b255a896c7f` |
+| [kinotix-windows-x64.json.sig](https://github.com/Nevio197/KinoTix/releases/download/v0.5.4/kinotix-windows-x64.json.sig) | 89 | `d25330a434302477a4520483838d695c0cd1ed551a988edf2a912cb5dce1bc2b` |
 
 ## macOS Universal
 
-[Release mac-v0.5.3](https://github.com/Nevio197/KinoTix/releases/tag/mac-v0.5.3) · [Quellstand 3ead6f0](https://github.com/Nevio197/KinoTix/tree/3ead6f0986e08661162ba340d55b1c49238049c9)
+[Release mac-v0.5.4](https://github.com/Nevio197/KinoTix/releases/tag/mac-v0.5.4) · [Quellstand 6b5d4db](https://github.com/Nevio197/KinoTix/tree/6b5d4db414f7c3b7e1bae4a57562aefc42ecf41f)
 
 | Datei | Byte | SHA-256 |
 |---|---:|---|
-| [KinoTix-0.5.3-macOS-universal.dmg](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.5.3/KinoTix-0.5.3-macOS-universal.dmg) | 257.669.936 | `7f8f42f31424121bb55e6d6818e682d4e4ca78cc90ab075faaf5bbc41e8b167f` |
-| [KinoTix-0.5.3-macOS-universal.zip](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.5.3/KinoTix-0.5.3-macOS-universal.zip) | 249.187.629 | `53f2231307f9a595066ce16f1f73661240e0fbb463562442dd0d4cbd38c9645d` |
-| [kinotix-macos-universal.json](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.5.3/kinotix-macos-universal.json) | 268 | `d7ee66d214439a3fc08cca4dcf249eac664c22815974fbd3b4d1d07620608448` |
-| [kinotix-macos-universal.json.sig](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.5.3/kinotix-macos-universal.json.sig) | 89 | `9f83901addc13ac0c3257e5bf521a6616fd51754895356e3b7e89a7b72fccce8` |
+| [KinoTix-0.5.4-macOS-universal.dmg](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.5.4/KinoTix-0.5.4-macOS-universal.dmg) | 257.670.900 | `afdea62415e7a7e756919556ce78f19761c46b5c6d592289f19b3c9a2e061777` |
+| [KinoTix-0.5.4-macOS-universal.zip](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.5.4/KinoTix-0.5.4-macOS-universal.zip) | 249.189.168 | `3963c3394412cac1fe431c32524c18a5105ae8c9f4f58dc129a86c550e7e9ea1` |
+| [kinotix-macos-universal.json](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.5.4/kinotix-macos-universal.json) | 268 | `1c6b6bfe1fab0138923686fd6806ccb5baab12890fb901a285ddf9d12e094125` |
+| [kinotix-macos-universal.json.sig](https://github.com/Nevio197/KinoTix/releases/download/mac-v0.5.4/kinotix-macos-universal.json.sig) | 89 | `480b6fa48812952c3bb63e1eb42a244a856a9917f8bb8198e19078f1d8aa63a8` |
 
 ## iPhone
 
-[Release ios-v0.3.2](https://github.com/Nevio197/KinoTix/releases/tag/ios-v0.3.2) · [Quellstand a9653ec](https://github.com/Nevio197/KinoTix/tree/a9653ecb840d7545c9af9c3a5a22fd38c42fea33)
+[Release ios-v0.3.3](https://github.com/Nevio197/KinoTix/releases/tag/ios-v0.3.3) · [Quellstand 1653c6e](https://github.com/Nevio197/KinoTix/tree/1653c6e0b406cfcf5fe8c9e863833eb95e67607c)
 
 | Datei | Byte | SHA-256 |
 |---|---:|---|
-| [KinoTix-0.3.2-iPhone-unsigned.ipa](https://github.com/Nevio197/KinoTix/releases/download/ios-v0.3.2/KinoTix-0.3.2-iPhone-unsigned.ipa) | 23.018.487 | `4e723118790a0bdcf88c2ee125086cc4bbfca542be12b3dbc411aaf431733278` |
-| [KinoTix-0.3.2-iOS-Simulator.zip](https://github.com/Nevio197/KinoTix/releases/download/ios-v0.3.2/KinoTix-0.3.2-iOS-Simulator.zip) | 25.684.213 | `85a7efe30bb72429231c01de2f836a054ff7dff8fcdffb4979d272d09842bf52` |
+| [KinoTix-0.3.3-iPhone-unsigned.ipa](https://github.com/Nevio197/KinoTix/releases/download/ios-v0.3.3/KinoTix-0.3.3-iPhone-unsigned.ipa) | 23.019.660 | `49c5a527630bdf54d7d82c576bd201fe506cf75a016720e5222c8b34f868711b` |
+| [KinoTix-0.3.3-iOS-Simulator.zip](https://github.com/Nevio197/KinoTix/releases/download/ios-v0.3.3/KinoTix-0.3.3-iOS-Simulator.zip) | 25.686.305 | `7e83d3f6d5fc335c71f5f08ef7486e464ab81f62e74b21d81e3fc7a87e2473f8` |
 
 ## Fire TV
 
-[Release firetv-v0.2.3](https://github.com/Nevio197/KinoTix/releases/tag/firetv-v0.2.3) · [Quellstand 1501f01](https://github.com/Nevio197/KinoTix/tree/1501f01144b62f89749da1035687910ad40bdb3d)
+[Release firetv-v0.2.4](https://github.com/Nevio197/KinoTix/releases/tag/firetv-v0.2.4) · [Quellstand 8354913](https://github.com/Nevio197/KinoTix/tree/8354913d8d0bb7818d6d4c8bee9b647deea1b1bb)
 
 | Datei | Byte | SHA-256 |
 |---|---:|---|
-| [KinoTix-0.2.3-FireTV.apk](https://github.com/Nevio197/KinoTix/releases/download/firetv-v0.2.3/KinoTix-0.2.3-FireTV.apk) | 21.329.100 | `1a6bb42dcd79f9ba7753fdb4046ab26a6ac3d198a1ae58dc38d42ba534555d90` |
+| [KinoTix-0.2.4-FireTV.apk](https://github.com/Nevio197/KinoTix/releases/download/firetv-v0.2.4/KinoTix-0.2.4-FireTV.apk) | 21.329.100 | `97d42e8009aab6b41c956ad613fdad803f21dafd0f75813917ba61cfce3eb69f` |
 
 ## Samsung TV
 
-[Release samsung-v0.4.3](https://github.com/Nevio197/KinoTix/releases/tag/samsung-v0.4.3) · [Quellstand 0cc47eb](https://github.com/Nevio197/KinoTix/tree/0cc47eb293b1967512d8ce53a6e34919ec8890b1)
+[Release samsung-v0.4.4](https://github.com/Nevio197/KinoTix/releases/tag/samsung-v0.4.4) · [Quellstand ed03d66](https://github.com/Nevio197/KinoTix/tree/ed03d661b5e409012f42e077f85b675ee1e6e28b)
 
 | Datei | Byte | SHA-256 |
 |---|---:|---|
-| [KinoTix-0.4.3-Samsung-unsigned.wgt](https://github.com/Nevio197/KinoTix/releases/download/samsung-v0.4.3/KinoTix-0.4.3-Samsung-unsigned.wgt) | 22.738.661 | `b9e64ceb3245c1c044a7bcdbdfc483424603d90ba66a8ff38a30088db4c060d2` |
+| [KinoTix-0.4.4-Samsung-unsigned.wgt](https://github.com/Nevio197/KinoTix/releases/download/samsung-v0.4.4/KinoTix-0.4.4-Samsung-unsigned.wgt) | 22.739.629 | `72a302d11ff174d9fe0218b26f9ede4994bc03abc350ae867cfcc1ff94cb1937` |
 
 ## Gemeinsame Filmdaten und Suche
 

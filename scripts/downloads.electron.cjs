@@ -215,7 +215,9 @@ async function test(){
     await shot('empty')
     console.log('PASS offline next, removal, zero leftover files, zero remote media requests')
   }
-  console.log('OK',process.platform,process.versions.electron)
+  const result = ['OK',process.platform,process.versions.electron].join(' ')
+  if (process.env.QA_RESULT) require('node:fs').writeFileSync(process.env.QA_RESULT,result,{flag:'wx'})
+  console.log(result)
 }
 const deadline=setTimeout(()=>app.exit(2),85000)
 test().then(()=>{clearTimeout(deadline);server.close();app.quit()}).catch(error=>{console.error(error);app.exit(1)})

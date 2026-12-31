@@ -43,7 +43,9 @@ async function check() {
   await assert.rejects(get('/headers', 500), {name:'TimeoutError'})
   const incomplete = await get('/incomplete', 1000)
   await assert.rejects(incomplete.text(), {name:'TimeoutError'})
-  console.log('Katalogtest bestanden', process.platform, process.versions.electron)
+  const result = ['Katalogtest bestanden',process.platform,process.versions.electron].join(' ')
+  if (process.env.QA_RESULT) require('node:fs').writeFileSync(process.env.QA_RESULT,result,{flag:'wx'})
+  console.log(result)
 }
 
 app.dock?.hide()

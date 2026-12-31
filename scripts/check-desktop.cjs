@@ -34,17 +34,21 @@ async function check(qa) {
     const zip = await downloadArtifact({version:electronVersion,artifactName:'electron',arch:'x64'})
     const runtime = path.join(qa,'runtime')
     fs.mkdirSync(runtime)
-    execFileSync('tar.exe',['-xf',zip,'-C',runtime],{stdio:'inherit'})
+    // Git Bash also provides GNU tar, which treats a drive letter as a remote host.
+    const tar = path.join(process.env.SystemRoot, 'System32', 'tar.exe')
+    execFileSync(tar,['-xf',zip],{cwd:runtime,stdio:'inherit'})
     electron = path.join(runtime,'electron.exe')
   }
   assert(electron, 'Set ELECTRON to the matching Electron executable.')
   function run(script, profile, expected) {
-    const log = execFileSync(electron, [
+    env.QA_RESULT = path.join(qa,script+(env.QA_RESTART ? '-restart' : '')+'.txt')
+    execFileSync(electron, [
       '--user-data-dir='+path.join(qa,profile),'--mute-audio','--disable-gpu',
       path.join(__dirname,script+'.electron.cjs'),
-    ],{cwd:root,env,encoding:'utf8',timeout:110000,stdio:['ignore','pipe','inherit']})
-    console.log(log)
-    assert(log.includes(expected+' '+process.platform+' '+electronVersion),'Missing Electron test result: '+expected)
+    ],{cwd:root,env,timeout:110000,stdio:'inherit'})
+    const result = fs.readFileSync(env.QA_RESULT,'utf8')
+    assert.equal(result,expected+' '+process.platform+' '+electronVersion)
+    console.log('Verified',script,env.QA_RESTART ? 'after restart' : 'first run',result)
   }
   run('catalog-fetch','network','Katalogtest bestanden')
   run('downloads','profile','OK')

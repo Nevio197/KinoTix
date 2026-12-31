@@ -106,6 +106,28 @@ test('An incompatible duration reverts without a switch loop',async()=>{
   await close()
 })
 
+test('A real quality change rolls back if the track adapter reports a missing chosen audio or caption language',async t=>{
+  for(const kind of ['audio','text']) {
+    const {page,tap,requests,close}=await start([initial[0],initial[2]])
+    t.after(close)
+    await page.evaluate(kind=>{
+      // The listing supplied identical language data. Simulate a decoder
+      // discovering a different embedded track only after opening the file.
+      KinoTracks.tracks=(video,field)=>field!==kind ? [] : [{
+        index:0,lang:video.currentSrc.endsWith('/480.webm')?'de':'en',active:true
+      }]
+    },kind)
+    await tap('quality')
+    await tap('quality:auto')
+    const lower=page.waitForRequest(url('480'))
+    await wait(page)
+    await lower
+    await played(page,url('1080'))
+    assert.equal(requests.filter(file=>file==='480.webm').length,1)
+    assert.equal(requests.filter(file=>file==='1080.webm').length,2)
+  }
+})
+
 test('The player retains manual quality and pause, even across the stall deadline',async()=>{
   const {page,tap,key,requests,close}=await start()
   await tap('pause')

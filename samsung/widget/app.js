@@ -917,7 +917,7 @@
       detailRequest = new AbortController()
       const raw = route.detail || await (KinoProvider.playableDetail || KinoProvider.detail)(hint, last, detailRequest.signal)
       await KinoTVGuide.ready
-      const title = raw && KinoTVGuide.enrich(raw)
+      const title = raw && KinoTVGuide.preferredTracks(KinoTVGuide.enrich(raw), selected)
       if (id !== generation) return
       if (!title || typeof title.title !== 'string') throw new Error('Es sind keine Titelangaben verfügbar.')
       route.detail = title
@@ -1084,7 +1084,7 @@
     }
     updateStats()
     playbackOptions.append(analytics)
-    root.append(playbackOptions, el('p', 'caption', 'KinoTix 0.4.4 · Samsung TV'))
+    root.append(playbackOptions, el('p', 'caption', 'KinoTix 0.4.5 · Samsung TV'))
     root.append(el('p', 'caption', 'Zeitmarken von IntroDB · ODbL. Serieninformationen von TVmaze · CC BY-SA.'))
     focusKey(route.focus, row.querySelector('button'))
   }
@@ -1325,6 +1325,8 @@
     const { title, episode } = route
     const excluded = new Set(route.excluded || [])
     const pref = store.playback?.(title.url) || {}
+    if (title.preferredAudio) pref.audio = title.preferredAudio + '/1'
+    if (title.preferredSubtitle) pref.text = title.preferredSubtitle + '/1'
     const rememberQuality = title.isSeries && preferences.rememberQuality
     const nextActiveID = KinoFormats.decodeTitle(title.url) ?
       await KinoFormats.episodeID(title.url, episode.season, episode.episode) : title.url
@@ -1425,6 +1427,7 @@
     let seekGesture = null
     const session = playing = {
       video, panel, title, episode, variants: [], tried: [], selected: null, qualityMode: 'best', ready: false, finished: false,
+      preferredAudio:KinoMetadata.language(pref.audio?.split('/')[0]) || title.language,
       lastSave: -5, position: 0, deadline: null, countdownId: null, controlsTimer: null, playing: false,
       showControls, handleMediaKey, setPlayback, seekTo, beginSeek, finishSeek, cancelSeek, closeMenu,
       seeking: () => Boolean(seekGesture), armDeadline, clearLoading: () => { clearDeadline(); overlay.hidden = true },
@@ -1629,7 +1632,9 @@
       session.variants = (Array.isArray(received) ? received : []).map((item, index) => ({
         url: safeURL(item.url), height: Number(item.height) || 0,
         source: Number.isInteger(item.source) ? item.source : 0,
-        group:item.group || 'default', language:item.language || title.language || '',
+        group:item.group || 'default',
+        language:item.language || (item.languages ? '' : title.language) || '',
+        languages:item.languages || (item.language ? [item.language] : title.languages),
         edition:item.edition || title.edition || '', bitrate:Number(item.bitrate) || 0, adaptive:item.adaptive === true,
         sourceName: item.sourceName || 'Quelle ' + (index + 1)
       })).filter(item => item.url).sort((a,b) => b.height - a.height || a.source - b.source)
@@ -1654,6 +1659,7 @@
       const preferredHeight = manual ? route.manualHeight ?? pref.height : 0
       const received = await window.KinoProvider.sources(episode, {
         signal:session.requests.signal, preferredHeight, preferredSource:manual ? pref.source : suggested,
+        preferredAudio:session.preferredAudio, preferredEdition:title.edition,
         onUpdate:updateVariants, onFailure:adaptive.noteFailure,
       })
       if (id !== generation || playing !== session) return
@@ -1726,8 +1732,9 @@
       clearDeadline()
       if (!session.waitingForSource) adaptive.failure()
       if (session.ready && Number.isFinite(video.duration)) session.expectedLength = video.duration
+      const version = activeVersion()
       const compatible = session.variants.filter(variant => !session.tried.includes(variant.url) && !adaptive.rejected(variant) &&
-        KinoAdaptive.compatible(session.selected || title,variant) &&
+        KinoAdaptive.compatible(version,variant) &&
         (session.qualityMode !== 'manual' || variant.height === session.manualHeight))
       const candidate = adaptive.first(compatible)
       if (candidate) {
@@ -1742,6 +1749,12 @@
         'Die verfügbaren Quellen konnten nicht abgespielt werden.')
     }
 
+    function activeVersion() {
+      const selected = session.selected || title
+      const language = selected.languages?.includes(session.preferredAudio) ? session.preferredAudio : selected.language
+      return {language, edition:selected.edition}
+    }
+
     async function tryCatalog(reason) {
       if (session.recovering || playing !== session) return
       const primary = KinoFormats.decodeTitle(title.url)
@@ -1753,13 +1766,14 @@
       if (session.ready && video.currentTime > 0) session.position = video.currentTime
       savePosition(session)
       session.ready = false
+      const version = activeVersion()
       session.selected = null
       session.room?.loadingMedia()
       video.pause()
       overlay.hidden = false
       overlay.textContent = 'Weitere Kataloge werden geprüft …'
       let alternative
-      try { alternative = await KinoProvider.alternate(title, episode, [...excluded], session.requests.signal) }
+      try { alternative = await KinoProvider.alternate({...title,...version}, episode, [...excluded], session.requests.signal) }
       catch { /* Preserve the original playback failure. */ }
       if (id !== generation || playing !== session) return
       const match = alternative?.episodes.find(row => episodeKey(row) === episodeKey(episode))
@@ -1768,7 +1782,8 @@
         showPlaybackError(reason)
         return
       }
-      navigate({name:'player', title:alternative, episode:match, position:session.position, together:route.together,
+      navigate({name:'player', title:{...alternative,preferredAudio:version.language,preferredSubtitle:title.preferredSubtitle},
+        episode:match, position:session.position, together:route.together,
         manualHeight:session.qualityMode === 'manual' ? session.manualHeight : undefined, expectedLength:session.expectedLength,
         startPlaying:session.playing, excluded:[...excluded]}, {replace:true})
     }
@@ -2057,6 +2072,7 @@
           const option = button(row.label, () => {
             try {
               KinoTracks.select(video, kind, row.index)
+              if (audio && row.lang) session.preferredAudio = row.lang
               rememberTracks({[kind]:row.key})
               if (native && video.pending[kind] != null) {
                 buildTracks()
@@ -2138,7 +2154,10 @@
           (mode !== 'manual' || session.selected?.url === variant.url)))
         quality.append(option)
       }
-      if (!session.variants.every(KinoAdaptive.adaptive)) choice('Beste Qualität', 'best', session.variants[0])
+      if (!session.variants.every(KinoAdaptive.adaptive)) {
+        const best = session.variants.find(row=>KinoAdaptive.compatible(activeVersion(),row))
+        choice('Beste Qualität', 'best', best || session.selected || adaptive.first(session.variants))
+      }
       choice('Automatisch', 'auto', autoVariant())
       for (const variant of session.variants) {
         if (KinoAdaptive.adaptive(variant) && session.variants.length === 1) continue
@@ -2152,7 +2171,9 @@
     }
 
     function qualityLabel(variant) {
-      const label = variant.height ? variant.height + 'p' : 'Original'
+      const differing = field => session.variants.some(row=>row[field] !== variant[field])
+      const label = [variant.height ? variant.height + 'p' : 'Original',
+        differing('language') && variant.language?.toUpperCase(),differing('edition') && variant.edition].filter(Boolean).join(' · ')
       const same = session.variants.filter(row => row.height === variant.height)
       if (same.length < 2) return label
       const siblings = same.filter(row => row.source === variant.source)

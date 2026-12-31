@@ -534,7 +534,7 @@
       }
 
       async function begin(position) {
-        if (command || !state.host || !member(state)?.ready || !approved || !prepared || state.started || !hasData()) return
+        if (command || !state.host || !member(state)?.ready || !approved || !checkedDuration || !prepared || state.started || !hasData()) return
         await send('start', {position})
       }
 
@@ -545,8 +545,8 @@
         if (!Number.isFinite(duration) || duration <= 0) return
         working = true
         const update = {media:state.media, duration, ready:true}
-        if (title.edition) update.edition = await KinoFormats.sha256(title.edition.toLowerCase().normalize('NFD')
-          .replace(/ß/g,'ss').replace(/[^a-z0-9]/g,''))
+        const edition = KinoCore.norm(variant?.edition || title.edition)
+        if (edition) update.edition = await KinoFormats.sha256(edition)
         if (!current()) return
         if (session.selected !== variant || !prepared || !hasData()) {
           working = false
@@ -555,6 +555,14 @@
         }
         const success = await send('ready', update)
         if (!current()) return
+        // A provider can fail over even while the server is handling a ready
+        // message. Never apply the old duration or edition to its replacement.
+        if (session.selected !== variant || !prepared || !hasData()) {
+          working = false
+          refresh()
+          if (prepared && hasData()) void confirm()
+          return
+        }
         approved = Boolean(success && member(state)?.ready)
         working = false
         if (approved) {
@@ -588,7 +596,7 @@
         ready.hidden = Boolean(me?.ready && approved)
         ready.disabled = !prepared || working || !state.host && !hostReady
         start.hidden = !state.host || state.started
-        start.disabled = !me?.ready || !allReady || !approved || !prepared
+        start.disabled = !me?.ready || !allReady || !approved || !checkedDuration || !prepared
         const progress = historyFor(title)?.positions[episode.season + ':' + episode.episode]
         resume.hidden = start.hidden || !progress || progress.finished || progress.seconds < 1
         if (!resume.hidden) resume.textContent = 'Ab ' + timeLabel(progress.seconds) + ' starten'

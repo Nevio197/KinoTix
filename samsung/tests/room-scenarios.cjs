@@ -325,6 +325,29 @@ async function run(transport, actors, selection = 'all') {
       assert.equal(await a.key('room-start').isDisabled(),true)
       assert.equal(await time(b),0)
     })
+    let guestCut='Director’s Cut'
+    const listing=html=>html().replace('<a href','<a data-edition="Kinofassung" href')
+    await scenario('edition',[
+      {catalogPage:(_url,html)=>listing(html)},
+      {catalogPage:(_url,html)=>listing(html).replace('<button data-source','<button data-edition="'+guestCut+'" data-source')}
+    ], async(a,b)=>{
+      // Same card and duration. Only the guest's selected video names a
+      // different cut. Then correct that video and explicitly verify again.
+      await start(a)
+      await action(a,'room-ready')
+      await join(a,b)
+      await action(b,'room-ready')
+      await visible(b,'Die Laufzeit oder Fassung passt nicht zum Raum.')
+      await visible(a,'Andere Fassung')
+      assert.equal(await a.key('room-start').isDisabled(),true)
+      const duration=env=>env.page.locator('.player video').evaluate(v=>v.duration)
+      assert.equal(await duration(a),await duration(b))
+      guestCut='Kino-Fassung'
+      await action(b,'room-resolve')
+      await action(b,'room-ready')
+      await enabled(a,'room-start')
+      assert.equal(await time(b),0)
+    })
     await scenario('missing',[{}, {noSource:true}],async(a,b)=>{
       await start(a)
       await action(a,'room-ready')

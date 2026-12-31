@@ -35,26 +35,40 @@
     return total < 86400 ? total : 0
   }
 
+  function edition(raw) {
+    if (typeof raw !== 'string') return ''
+    const text = raw.trim().replace(/\s+/g,' ')
+    return /^[\p{L}\p{N}][\p{L}\p{N}\s.'’&+()/–-]{0,79}$/u.test(text) ? text : ''
+  }
+
   function spokenTracks(raw) {
     if (raw == null || raw === '') return {}
     // An explicit but unrecognised or negative statement must override a
     // positive card. Absence of the field alone may inherit catalog audio.
-    const included = new Set(), excluded = new Set()
+    const values = list(raw).slice(0,12).map(entry => typeof entry === 'string' ? entry : entry?.name)
+      .filter(value => typeof value === 'string' && value.length < 240)
+    const split = window.KinoCore?.trackLanguages?.(values)
+    const included = new Set(split?.audio || []), excluded = new Set()
     for (const track of labels(raw)) {
       const negative = track.match(/^(?:kein(?:e|en|er|es)?|ohne|nicht(?: auf)?|no|not(?: in)?)\s+(.+)$/i)
       const code = language(negative ? negative[1] : track)
       if (code) (negative ? excluded : included).add(code)
     }
     const languages = [...included].filter(code => !excluded.has(code))
-    return {languages,language:languages.includes('de') ? 'de' : languages[0] || ''}
+    return {languages,language:languages.includes('de') ? 'de' : languages[0] || '',
+      ...(split?.subtitles.length && {subtitleLanguages:split.subtitles})}
   }
 
   function combineDetails(...sources) {
     const result = Object.assign({}, ...sources)
-    const tracks = sources.map(item => item.languages).filter(Array.isArray)
-    // Two explicit statements on the detail page must corroborate each other.
-    if (tracks.length > 1) Object.assign(result,spokenTracks(tracks[0].filter(code =>
-      tracks.every(values => values.includes(code)))))
+    // Audio and subtitle declarations are independent. If the heading and
+    // structured metadata disagree, keep only the corroborated tracks.
+    for (const field of ['languages','subtitleLanguages']) {
+      const tracks = sources.map(item => item[field]).filter(Array.isArray)
+      if (tracks.length < 2) continue
+      result[field] = tracks[0].filter(code => tracks.every(values => values.includes(code)))
+      if (field === 'languages') Object.assign(result,spokenTracks(result[field]))
+    }
     return result
   }
 
@@ -68,8 +82,10 @@
     const genres = labels(raw.genres)
     if (genres.length) result.genres = [...new Set(genres)]
     Object.assign(result,spokenTracks(raw.languages ?? raw.audioLanguages ?? raw.language))
-    const edition = labels(raw.edition)[0]
-    if (edition) result.edition = edition
+    const captions = spokenTracks(raw.subtitleLanguages ?? raw.subtitleLanguage)
+    if (captions.languages) result.subtitleLanguages = captions.languages
+    const cut = edition(raw.edition)
+    if (cut) result.edition = cut
     return result
   }
 
@@ -77,7 +93,8 @@
     if (!node) return {}
     const get = name => node.getAttribute('data-kt-' + name) || node.getAttribute('data-' + name)
     return properties({imdb:get('imdb'), year:get('year'), genres:get('genres'), runtime:get('runtime'),
-      languages:get('audio-languages') || get('audio-language'), edition:get('edition')})
+      languages:get('audio-languages') || get('audio-language'),
+      subtitleLanguages:get('subtitle-languages') || get('subtitle-language'), edition:get('edition')})
   }
 
   // Keep the conflict marker through caches and profile changes. A playable
@@ -170,7 +187,7 @@
     // an explicit audio track is evidence for a hard playback-language filter.
     const result = combineDetails(properties({imdb:externalIDs(info)[0], year:info.datePublished, genres:info.genre,
       runtime:seconds(info.duration || info.timeRequired) / 60, languages:info.audioLanguage,
-      edition:info.version}),fields)
+      subtitleLanguages:info.subtitleLanguage ?? info.subtitleLanguages, edition:info.version}),fields)
     const trailers = []
     for (const entry of list(info.trailer).slice(0, 8)) {
       if (!isType(entry, 'VideoObject')) continue
@@ -186,5 +203,5 @@
     return result
   }
 
-  window.KinoMetadata = {listing, detail, properties, language, disagree}
+  window.KinoMetadata = {listing, detail, properties, language, edition, spokenTracks, disagree}
 })()

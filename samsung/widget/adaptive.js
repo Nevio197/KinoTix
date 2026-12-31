@@ -2,10 +2,13 @@
   'use strict'
 
   const adaptive = row => row?.adaptive || /\.(?:m3u8|mpd)(?:$|[?#])/i.test(row?.url || '')
-  const compatible = (left,right) => (!left?.language || !right?.language || left.language === right.language) &&
-    (!left?.edition || !right?.edition || left.edition === right.edition)
+  const includes = (row,code) => !code || row?.language === code || row?.languages?.includes(code)
+  const sameEdition = (left,right) => KinoCore.norm(left?.edition) === KinoCore.norm(right?.edition)
+  const compatible = (left,right) => includes(right,left?.language) && (!left?.edition || sameEdition(left,right))
+  const sameLanguages = (a,b) => (a?.languages || []).every(code => includes(b,code))
   const sameCut = (left,right) => left.source === right.source && left.group === right.group &&
-    left.language === right.language && left.edition === right.edition && !adaptive(left) && !adaptive(right)
+    left.language === right.language && sameLanguages(left,right) && sameLanguages(right,left) &&
+    sameEdition(left,right) && !adaptive(left) && !adaptive(right)
   const factor = (height) => height >= 2160 ? 20 : height >= 1440 ? 12 : height >= 1080 ? 6 :
     height >= 720 ? 3 : height >= 480 ? 1.5 : .7
 
@@ -93,8 +96,10 @@
     }
 
     function first(variants, preferred) {
-      const compatibleRows = variants.filter(row=>compatible(row,title))
-      const rows = compatibleRows.length ? compatibleRows : variants
+      const cuts = variants.filter(row=>!title.edition || sameEdition(title,row))
+      const versions = cuts.length ? cuts : variants
+      const matching = versions.filter(row=>includes(row,session.preferredAudio || title.language))
+      const rows = matching.length ? matching : versions
       if (preferred != null) {
         const explicit = rows.find(variant=>variant.source===preferred)
         if (explicit) return explicit
@@ -170,11 +175,24 @@
       if (previous?.variant.source !== variant.source) switches = []
       if (previous?.variant.source !== variant.source && !choosing) validating = null
     }
+    function activeTrack(kind) {
+      try { return window.KinoTracks?.tracks(video,kind).find(row=>row.active)?.lang }
+      catch { return '' }
+    }
+    function retains(kind,language) {
+      if (!language) return true
+      let available
+      try { available = window.KinoTracks?.tracks(video,kind).filter(row=>row.lang) } catch { return true }
+      // Some Tizen streams announce tracks only after loadedmetadata. A
+      // positive contradiction is actionable, a missing list is not proof.
+      return !available?.length || available.some(row=>row.lang === language)
+    }
     function validate() {
       if (!validating) return true
-      const {variant,duration,paused} = validating
+      const {variant,duration,paused,audio,text} = validating
       validating = null
-      if (Number.isFinite(video.duration) && Math.abs(video.duration-duration) <= Math.min(2, Math.max(.5,duration*.001))) return true
+      if (Number.isFinite(video.duration) && Math.abs(video.duration-duration) <= Math.min(2, Math.max(.5,duration*.001)) &&
+          retains('audio',audio) && retains('text',text)) return true
       rejected.add(current.variant.url)
       swap(variant,!paused)
       return false
@@ -187,7 +205,8 @@
       switches = switches.filter(stamp => now-stamp < 120000)
       if (switches.length >= 3) return
       switches.push(now)
-      validating = {duration, variant:current.variant, paused:!session.playing}
+      validating = {duration, variant:current.variant, paused:!session.playing,
+        audio:activeTrack('audio'),text:activeTrack('text')}
       choosing = true
       try { swap(next, session.playing) } finally { choosing = false }
     }

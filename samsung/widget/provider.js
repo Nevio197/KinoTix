@@ -636,7 +636,18 @@
     return slots
   }
 
-  function addEpisode(records, source, base, season, episode, raw) {
+  function sourceFields(node) {
+    if (!node || !window.KinoMetadata) return {}
+    const meta = KinoMetadata.listing(node)
+    if (!meta.languages) Object.assign(meta,KinoMetadata.spokenTracks(node.getAttribute('data-language')))
+    const result = {}
+    for (const key of ['language','languages','subtitleLanguages','edition','runtime']) {
+      if (meta[key] !== undefined) result[key] = meta[key]
+    }
+    return result
+  }
+
+  function addEpisode(records, source, base, season, episode, raw, node) {
     if (!Number.isInteger(season) || season < 1 || season > 999 ||
       !Number.isInteger(episode) || episode < 1 || episode > 9999) return
     const url = F.safeAddress(raw, base, playbackHosts(source))
@@ -644,10 +655,15 @@
     const key = season + ':' + episode
     if (!records.has(key)) {
       if (records.size >= 500) return
-      records.set(key, {season, episode, sources: []})
+      const row = {season, episode, sources: []}
+      records.set(key,row)
+      episodeSources.set(row,{source,links:row.sources,fields:[]})
     }
     const row = records.get(key)
-    if (row.sources.length < 6 && !row.sources.includes(url.href)) row.sources.push(url.href)
+    if (row.sources.length < 6 && !row.sources.includes(url.href)) {
+      row.sources.push(url.href)
+      episodeSources.get(row).fields.push(sourceFields(node))
+    }
   }
 
   const disputed = id => disputes.has(id)
@@ -710,6 +726,33 @@
     } catch { /* Continue enforcing this session's conflicts in memory. */ }
   }
 
+  function episodeFields(item) {
+    const entries = item.episodes.map(episode => episodeSources.get(episode)?.fields || [])
+    const union = (rows,field,fallback) => {
+      const explicit = rows.filter(row => Array.isArray(row[field]))
+      return explicit.length ? [...new Set(explicit.flatMap(row => row[field]))] : fallback || []
+    }
+    if (entries.some(rows => rows.some(row => row.languages || row.subtitleLanguages))) {
+      // Link declarations are narrower than a title-wide claim. A series
+      // must satisfy the user's request for every episode, separately.
+      item.trackLanguages = entries.map(rows => ({
+        audio:union(rows,'languages',item.languages),subtitles:union(rows,'subtitleLanguages',item.subtitleLanguages)
+      }))
+      const common = key => item.trackLanguages[0][key].filter(code => item.trackLanguages.every(row=>row[key].includes(code)))
+      item.languages = common('audio')
+      item.language = item.languages.includes('de') ? 'de' : item.languages[0] || ''
+      item.subtitleLanguages = common('subtitles')
+    }
+    if (entries.some(rows => rows.some(row => row.runtime))) {
+      item.episodeRuntimes = entries.flatMap(rows => {
+        const durations = rows.map(row=>row.runtime).filter(Boolean)
+        return durations.length ? durations : [item.runtime || 0]
+      })
+      if (item.episodeRuntimes.every(Boolean)) item.runtime = Math.max(...item.episodeRuntimes)
+    }
+    return item
+  }
+
   function forSelection(item, entry) {
     // Keep details independent from profile hints and reject contradictory
     // evidence even when the URL is cached from a previous selection.
@@ -728,12 +771,14 @@
       delete extra.language
       delete extra.languages
     }
+    if (!card && !entry.subtitleLanguages) delete extra.subtitleLanguages
+    if (!card && !entry.runtime) delete extra.runtime
     const result = {...extra,...entry, isSeries:entry.isSeries || item.isSeries === true,
       poster:entry.poster || F.safeAddress(item.poster)?.href || ''}
     if (!result.imdb && extra.imdb) result.imdb=extra.imdb
     if (!result.year && extra.year) result.year=extra.year
     if (conflict) result.identityConflict = true
-    return result
+    return episodeFields(result)
   }
 
   async function detail(item, {background = false, signal, refresh = false, fromInventory = false} = {}) {
@@ -789,12 +834,12 @@
         const decoded = literalSource(raw)
         if (decoded) raw = decoded
         if (raw.trim().startsWith('<')) raw = pick(safeTree(raw), 'iframe[src],video[src],source[src]')?.getAttribute('src') || ''
-        addEpisode(records, source, url, numbers[0], numbers[1], raw)
+        addEpisode(records, source, url, numbers[0], numbers[1], raw, button)
       }
       if (!buttons.length) {
         const iframe = pick(group, rules.iframe) || pick(group, 'video[src],source[src]')
         const address = F.safeAddress(iframe?.getAttribute('src'), url, playbackHosts(source))
-        if (address) addEpisode(records, source, url, 1, 1, address.href)
+        if (address) addEpisode(records, source, url, 1, 1, address.href, iframe)
         else {
           const scripts = find(group, 'script:not([src])').map(script => script.textContent || '')
           for (const row of matrixSlots(scripts)) addEpisode(records, source, url, row.season, row.episode, row.url)
@@ -807,7 +852,6 @@
       episode.id = await F.episodeID(id, episode.season, episode.episode)
       episode.catalogId = source.id
       episode.titleURL = id
-      episodeSources.set(episode, {source, links: episode.sources})
     }
     const desc = pick(page, rules.description)?.cloneNode(true)
     for (const node of find(desc || document.createElement('div'), 'script,style,img')) node.remove()
@@ -905,9 +949,11 @@
         video.getAttribute('label') || '0').replace(/[pP]$/, ''))
       const parent = video.closest('video')
       const field = name => video.getAttribute(name) || parent?.getAttribute(name)
+      const tracks = window.KinoMetadata?.spokenTracks(field('data-audio-languages') ||
+        field('data-audio-language') || field('data-language') || field('srclang'))
       addVariant(variants, seen, source, base, video.getAttribute('src'), height, {
-        group:'video-' + containers.indexOf(parent), language:window.KinoMetadata?.language(field('data-language') || field('srclang')),
-        bitrate:Number(field('data-bitrate')) || 0, edition:field('data-edition')?.slice(0,64) || ''
+        group:'video-' + containers.indexOf(parent), ...tracks,
+        bitrate:Number(field('data-bitrate')) || 0, edition:window.KinoMetadata?.edition(field('data-edition')) || ''
       })
     }
     if (!variants.length) {
@@ -916,7 +962,8 @@
     return variants.sort((a, b) => b.height - a.height)
   }
 
-  async function sources(episode, {signal, onUpdate, onFailure, preferredHeight, preferredSource} = {}) {
+  async function sources(episode, {signal, onUpdate, onFailure, preferredHeight, preferredSource,
+      preferredAudio, preferredEdition} = {}) {
     let entry = episodeSources.get(episode)
     if (!entry && F.isMediaID(episode?.titleURL)) {
       const item = media.get(episode.titleURL)
@@ -969,7 +1016,9 @@
           for (const variant of variants) {
             const existing = result.get(variant.url)
             if (!existing || !started && priority(variant.height,index) > priority(existing.height,existing.source)) {
-              result.set(variant.url, {...variant, source:index, sourceName:'Quelle ' + (index + 1)})
+              const defaults = entry.fields?.[index] || {}
+              result.set(variant.url, {...defaults,...variant,edition:variant.edition || defaults.edition || '',
+                source:index, sourceName:'Quelle ' + (index + 1)})
             }
           }
         } catch (error) {
@@ -981,7 +1030,11 @@
         remaining--
         if (!current() || !remaining || started) publish()
         else if (result.size) {
-          if (pending.has(preferred) || preferredHeight && ![...result.values()].some(row => row.height === preferredHeight)) {
+          const suitable = [...result.values()].some(row =>
+            (!preferredHeight || row.height === preferredHeight) &&
+            (!preferredAudio || !row.languages || row.languages.includes(preferredAudio)) &&
+            (!preferredEdition || !row.edition || KinoCore.norm(row.edition) === KinoCore.norm(preferredEdition)))
+          if (pending.has(preferred) || !suitable) {
             grace ??= setTimeout(publish, 180)
           } else publish()
         }

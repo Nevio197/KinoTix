@@ -126,7 +126,7 @@
     const episode = item.episodes?.find(row => row.season === wanted.season && row.episode === wanted.episode)
     const ref = await identity(item)
     if (!episode || !agrees(ref, remote) || await contradictoryAlias(remote,ref) || signal.aborted) return null
-    return {title:item, episode}
+    return {title:preferredTracks(item,candidate), episode}
   }
 
   // Resolve against one's own catalog only. A title guessed from a sitemap
@@ -168,6 +168,16 @@
   }
 
   function matchingIMDb(title, remote) { return title.imdb && title.imdb === remote.id }
+
+  function preferredTracks(item, source) {
+    if (!item || item.identityConflict) return item
+    const audio = source?.preferredAudio
+    const text = source?.preferredSubtitle
+    if (!audio && !text) return item
+    return {...item,
+      ...(audio && item.languages?.includes(audio) && {preferredAudio:audio}),
+      ...(text && item.subtitleLanguages?.includes(text) && {preferredSubtitle:text})}
+  }
 
   async function related(title, signal) {
     await ready
@@ -253,22 +263,22 @@
     const active = await ready
     if (!active?.model || !logic?.search) throw Error('Das lokale Modell fehlt.')
     const intent = KinoCore.intent(query)
-    const languageRequested = Boolean(intent.lang || intent.excludedLang)
-    const runtimeRequested = Boolean(intent.min || intent.max)
+    const requiresDetail = Boolean(intent.filterTracks || intent.min || intent.max)
     // Refresh the catalog once per search, then check selected details only.
-    const availableRows = (await available(4500,{refresh:languageRequested})).filter(item => !item.isSeries)
+    const availableRows = await available(4500,{refresh:requiresDetail})
     if (signal.aborted) return []
     const rows = new Map(availableRows.map(item=>[item.url,item]))
-    if (languageRequested || runtimeRequested) {
-      // Reconfirm the strongest candidates against their actual detail page,
-      // including entries that already advertise a language on the card.
-      const candidates = availableRows.filter(item => languageRequested || runtimeRequested && !item.runtime)
-      if (languageRequested) rows.clear()
+    if (requiresDetail) {
+      // Cards, cached details and sitemap hints can all be stale. Only
+      // reinsert results after a fresh detail response for this search.
+      const candidates = availableRows.filter(item => intent.series === intent.film || Boolean(item.isSeries) === intent.series)
+      rows.clear()
       // Rank plausible matches before spending time loading missing details.
       // The unmodified query is applied again only after facts are available.
       const possible = intent.q.replace(/\b(?:(?:auf|kein(?:e|en|er|es)?|ohne|nicht(?: auf)?) )?(deutsch|englisch|franzosisch|spanisch|italienisch|german|english|french|spanish|italian)\b/g,'')
+        .replace(/\b(?:untertitel\w*|subtitles?|tonspur\w*)\b/g,'')
         .replace(/\b\d+(?:\.\d+)?\s*(?:(?:stunden?|std|h)(?:\s*(?:und\s+)?\d{1,2}\s*(?:minuten?|min|m)?)?|minuten?|min|m)\b/g,'')
-      const preferred = languageRequested ? logic.search(query,candidates) : []
+      const preferred = logic.search(query,candidates)
       const ranked = [...preferred, ...logic.search(possible,candidates)]
       const pending = [...new Map(ranked.map(match=>[match.item.url,match.item])).values()].slice(0,12)
       const resolving = new Set(pending.map(item=>item.url))
@@ -280,17 +290,25 @@
         while (pending.length && !signal.aborted) {
           const row = pending.shift()
           try {
-            const detail = enrich(await KinoProvider.detail(row, {signal,refresh:languageRequested,fromInventory:true}))
-            if (!detail.isSeries && !KinoMetadata.disagree(row,detail)) rows.set(row.url,detail)
+            const detail = enrich(await KinoProvider.detail(row, {signal,refresh:true,fromInventory:true}))
+            const lengths = detail.episodeRuntimes
+            const suitable = !(intent.min || intent.max) || !lengths || lengths.every(value =>
+              value > 0 && (!intent.min || (intent.minExclusive ? value > intent.min : value >= intent.min)) &&
+              (!intent.max || (intent.maxExclusive ? value < intent.max : value <= intent.max)))
+            if (suitable && !KinoMetadata.disagree(row,detail)) rows.set(row.url,detail)
             else rows.delete(row.url)
           } catch { rows.delete(row.url) }
         }
       }
       await Promise.all([worker(),worker()])
     }
-    return signal.aborted ? [] : logic.search(query,[...rows.values()])
+    if (signal.aborted) return []
+    const results = logic.search(query,[...rows.values()])
+    if (!intent.lang && !intent.subtitles?.length) return results
+    return results.map(match => ({...match, item:preferredTracks(match.item,
+      {preferredAudio:intent.lang,preferredSubtitle:intent.subtitles?.[0]})}))
   }
 
   window.KinoTVGuide = {ready, core:() => logic, search, hasTrailer, trailers, enrich, identity, media, available, matching, resolve, verify, related,
-    clear:() => references.clear()}
+    preferredTracks, clear:() => references.clear()}
 })()

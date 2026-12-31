@@ -1084,7 +1084,7 @@
     }
     updateStats()
     playbackOptions.append(analytics)
-    root.append(playbackOptions, el('p', 'caption', 'KinoTix 0.4.2 · Samsung TV'))
+    root.append(playbackOptions, el('p', 'caption', 'KinoTix 0.4.3 · Samsung TV'))
     root.append(el('p', 'caption', 'Zeitmarken von IntroDB · ODbL. Serieninformationen von TVmaze · CC BY-SA.'))
     focusKey(route.focus, row.querySelector('button'))
   }
@@ -1427,7 +1427,7 @@
       video, panel, title, episode, variants: [], tried: [], selected: null, qualityMode: 'best', ready: false, finished: false,
       lastSave: -5, position: 0, deadline: null, countdownId: null, controlsTimer: null, playing: false,
       showControls, handleMediaKey, setPlayback, seekTo, beginSeek, finishSeek, cancelSeek, closeMenu,
-      seeking: () => Boolean(seekGesture), clearLoading: () => { clearDeadline(); overlay.hidden = true },
+      seeking: () => Boolean(seekGesture), armDeadline, clearLoading: () => { clearDeadline(); overlay.hidden = true },
       requests: new AbortController(), more:false, waitingForSource:false, recovering:false,
       markers: {}, usedMarkers: new Set(), activeMarker: null, undo: null, manualSeekTarget: null,
     }
@@ -1732,6 +1732,7 @@
       savePosition(session)
       session.ready = false
       session.selected = null
+      session.room?.loadingMedia()
       video.pause()
       overlay.hidden = false
       overlay.textContent = 'Weitere Kataloge werden geprüft …'

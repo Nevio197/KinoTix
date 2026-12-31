@@ -99,6 +99,7 @@
     close() {
       this.serial++
       this.paused = true
+      this.buffering = false
       clearTimeout(this.seeking?.timer)
       this.seeking = null
       this.pending = {}
@@ -132,10 +133,15 @@
         api.setDisplayMethod('PLAYER_DISPLAY_MODE_LETTER_BOX')
         try { api.setSilentSubtitle(true) } catch {}
         api.setListener({
-          onbufferingstart: () => { if (valid() && !this.paused) this.emit('waiting') },
+          onbufferingstart: () => {
+            if (!valid()) return
+            this.buffering = true
+            if (!this.paused) this.emit('waiting')
+          },
           onbufferingprogress: () => {},
           onbufferingcomplete: () => {
             if (!valid()) return
+            this.buffering = false
             this.emit('canplay')
             if (!this.paused) this.emit('playing')
           },
@@ -212,7 +218,7 @@
       for (const [kind,index] of Object.entries(this.pending)) {
         try { this.select(kind,index) } catch { delete this.pending[kind] }
       }
-      this.emit('playing')
+      if (!this.buffering) this.emit('playing')
     }
     pause() {
       if (this.paused) return

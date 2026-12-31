@@ -46,7 +46,9 @@ Widersprechen sich Filmkarte und Detailseite, lässt sich der Titel weiterhin ei
 
 **Mediathek → Wrapped** zeigt Jahreskarten ab dem ersten gemessenen Wiedergabeintervall. Blättere mit **←**, **→** oder **OK**. **Abschlusskarte teilen** zeigt auf Wunsch einen QR-Code mit der Zusammenfassung. Frühere Abspielpositionen liefern keine verlässliche Sehdauer. Unter **Einstellungen → Wrapped-Statistik** schaltest du die Erfassung für das aktuelle Profil ab. Messwerte aus dem Hauptprofil werden beim nächsten erfolgreichen Abgleich nachgetragen.
 
-## Wiedergabe in Version 0.4.2
+## Wiedergabe in Version 0.4.3
+
+**Ladepause in Together.** Bei einem leeren Videopuffer wartet dein TV auf neue Daten. Hält der Aussetzer mindestens 600 Millisekunden an, bittet KinoTix den Raum um eine gemeinsame Pause. Die Meldung enthält keine Filmposition. Nach dem Laden richtet sich dein Player an der vom Raumdienst bestätigten Stelle aus. Ein kleiner Teil bis zum Eintreffen der Pause beim Server kann fehlen. Wenn der TV auf eine Ersatzquelle wechselt, prüft er deren Laufzeit erneut. Eine ausdrücklich gewählte neue Abspielstelle der gastgebenden Person bleibt gültig.
 
 **Schneller starten.** KinoTix lädt Videoquellen unabhängig von Covern. Sobald eine passende Variante verfügbar ist, kann der Player starten. Weitere Varianten erscheinen nach und nach im Menü. **Zurück** schließt zuerst die offene Auswahl für Qualität, Ton, Untertitel oder Schlaftimer. Ein weiterer Druck führt aus dem Player.
 
@@ -74,7 +76,7 @@ patch -d "$sdk/fastcomp/emscripten" -p1 < samsung/samsung-sdk-cxx17.patch
 EMCC="$sdk/fastcomp/emscripten/emcc.py" PYTHON=python3 \
   samsung/build-transport.sh '/Pfad/zur/cacert.pem'
 python3 samsung/package-widget.py --unsigned \
-  dist/samsung/KinoTix-0.4.2-Samsung-unsigned.wgt
+  dist/samsung/KinoTix-0.4.3-Samsung-unsigned.wgt
 ```
 
 `package-widget.py` übernimmt aus `app/supabase.json` ausschließlich Projektadresse und öffentlichen Publishable Key. `KINOTIX_SAMSUNG_ACCOUNT_CONFIG` kann eine andere Konfigurationsdatei auswählen. Ohne Konfiguration ist der Gastmodus verfügbar. Der Netzwerk-Worker entsteht unter `samsung/build/transport`. [Transport-Schnittstelle](TRANSPORT.md)
@@ -84,11 +86,11 @@ Erstelle im Samsung Certificate Manager ein Profil mit Autoren- und Distribution
 ```sh
 python3 samsung/package-widget.py --profile 'Mein-TV-Profil' \
   --tizen '/Pfad/zu/tizen-studio/tools/ide/bin/tizen' \
-  dist/samsung/private/KinoTix-0.4.2-Samsung.wgt
-tizen install -n KinoTix-0.4.2-Samsung.wgt -t '<TV-Ziel>' -- dist/samsung/private
+  dist/samsung/private/KinoTix-0.4.3-Samsung.wgt
+tizen install -n KinoTix-0.4.3-Samsung.wgt -t '<TV-Ziel>' -- dist/samsung/private
 ```
 
-Der Fernseher muss über den Entwicklermodus als autorisiertes Ziel verbunden sein. Für das Upgrade der bisherigen KinoGER-Installation bleiben Paket- und App-ID erhalten. Der Anzeigename ist KinoTix, die Versionsnummer ist 0.4.2. [Samsung Zertifikate](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/creating-certificates.html) · [Samsung TV als Testgerät](https://developer.samsung.com/smarttv/develop/getting-started/using-sdk/tv-device.html)
+Der Fernseher muss über den Entwicklermodus als autorisiertes Ziel verbunden sein. Für das Upgrade der bisherigen KinoGER-Installation bleiben Paket- und App-ID erhalten. Der Anzeigename ist KinoTix, die Versionsnummer ist 0.4.3. [Samsung Zertifikate](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/creating-certificates.html) · [Samsung TV als Testgerät](https://developer.samsung.com/smarttv/develop/getting-started/using-sdk/tv-device.html)
 
 ## Updates
 
@@ -96,9 +98,9 @@ Das öffentliche WGT ist unsigniert. Persönliche Samsung-Entwicklerzertifikate 
 
 ```sh
 mkdir -p privat
-tizen package -t wgt -s 'Mein-TV-Profil' -o "$PWD/privat" -- "$PWD/KinoTix-0.4.2-Samsung-unsigned.wgt"
-mv privat/KinoTix-0.4.2-Samsung-unsigned.wgt privat/KinoTix-0.4.2-Samsung.wgt
-tizen install -n KinoTix-0.4.2-Samsung.wgt -t '<TV-Ziel>' -- "$PWD/privat"
+tizen package -t wgt -s 'Mein-TV-Profil' -o "$PWD/privat" -- "$PWD/KinoTix-0.4.3-Samsung-unsigned.wgt"
+mv privat/KinoTix-0.4.3-Samsung-unsigned.wgt privat/KinoTix-0.4.3-Samsung.wgt
+tizen install -n KinoTix-0.4.3-Samsung.wgt -t '<TV-Ziel>' -- "$PWD/privat"
 ```
 
 Ein neues WGT aus GitHub wird bei dieser Entwicklerinstallation über einen verbundenen Rechner installiert. Die App besitzt keine öffentliche Berechtigung, ihr eigenes WGT zu installieren. Ein Download oder eine Versionsprüfung allein führt deshalb noch keine Installation durch. Für Updates unmittelbar am Fernseher bietet Samsung seinen Store oder ein genehmigtes Beta-Programm. [Samsung Package API](https://developer.samsung.com/smarttv/develop/api-references/tizen-web-device-api-references/package-api.html) · [Samsung Beta-FAQ](https://developer.samsung.com/tv-seller-office/faq/beta-test.html)

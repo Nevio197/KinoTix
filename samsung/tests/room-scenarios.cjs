@@ -1,6 +1,7 @@
 'use strict'
 
 const {launch,setup,movie,fixture} = require('./harness.cjs')
+const {interruptMovie,starved,assertStationary,resumeMovie}=require('./buffer-harness.cjs')
 const assert = require('node:assert/strict')
 const sleep = ms => new Promise(done=>setTimeout(done,ms))
 const enabled = (env, key) => env.page.waitForFunction(id => {
@@ -264,19 +265,21 @@ async function run(transport, actors, selection = 'all') {
       await paused(b)
     })
     await scenario('buffer',[],async(a,b,_,latest)=>{
+      await interruptMovie(b)
       await start(a)
       await action(a,'room-ready')
       await join(a,b)
       await action(b,'room-ready')
       await action(a,'room-start')
       await Promise.all([watch(a),watch(b)])
-      await b.page.locator('.player video').evaluate(video=>video.dispatchEvent(new Event('waiting')))
+      await starved(b)
       await paused(a)
       // The safety pause can precede the authoritative server notification
       // on a slow network. Wait for the room's explicit buffering state.
       await visible(a,'Eine Quelle lädt. Der Raum wartet')
       assert.ok(latest.get(0).members.some(member=>member.buffering))
-      await b.page.locator('.player video').evaluate(video=>video.dispatchEvent(new Event('canplay')))
+      await assertStationary(b)
+      await resumeMovie(b)
       await Promise.all([watch(a),watch(b)])
       await sleep(1400)
       const difference=Math.abs((await time(a))-(await time(b)))

@@ -484,7 +484,8 @@
       if (!state || state.room !== route().together || state.mode !== 'watch') return null
       const {video, panel, title, episode} = session
       let prepared = false, approved = false, started = false, disconnected = false
-      let stalled, resetting, requested = false, clearing = false, checkedDuration = 0, working = false, blocked = false
+      let stalledAt = null, pendingBuffer = false, retryBufferAt = 0, observed = state
+      let checkedDuration = 0, working = false, blocked = false
       const current = () => active === controller && !!client && session.panel.isConnected
       const lobby = el('section','party party-two room-overlay')
       const main = el('div')
@@ -568,9 +569,6 @@
         const me = member(state)
         const wasStarted = started
         started = Boolean(state.started && approved && prepared && checkedDuration > 0 && me?.ready)
-        // A dropped request may have left our own buffering flag on the
-        // server. Clear it once we reconnect with a playable local source.
-        if (me?.buffering && !requested && !working && !command && prepared && client.online) releaseBuffer()
         const available = state.members.filter(row => row.online)
         const allReady = available.length >= 2 && available.every(person => person.ready)
         const hostReady = Boolean(state.members.find(person => person.host)?.ready)
@@ -610,16 +608,87 @@
         if (!video.paused || session.playing) session.setPlayback(false, true)
       }
 
+      function hasData(recovering = true) {
+        if (!session.ready || video.seeking || video.error) return false
+        if (video.native) return !video.buffering
+        if (video.readyState < 3) return false
+        if (!recovering) return true
+        // A canplay event can refer to a short remnant just before a hole.
+        // Require a useful interval at this position before resuming the room.
+        const ranges = video.buffered
+        if (!ranges?.length) return video.readyState >= 4
+        const time = video.currentTime
+        const needed = Math.min(.25,Math.max(0,video.duration - time - .05))
+        for (let i=0; i<ranges.length; i++) {
+          if (ranges.start(i) <= time + .05 && ranges.end(i) >= time + needed) return true
+        }
+        return false
+      }
+
+      function reportBuffer(value) {
+        if (!current() || !client.online || pendingBuffer || working || command || performance.now() < retryBufferAt) return
+        // Buffering is not a seek. The server alone freezes and advances its
+        // clock, also for a guest who cannot control a locked room.
+        pendingBuffer = true
+        void send('buffer', {buffering:value}).then(ok => {
+          if (!ok) retryBufferAt = performance.now() + 850
+        }).finally(() => { pendingBuffer = false })
+      }
+
       function apply() {
         if (!current()) return
         const lost = Date.now() - lastSeen > 5500
         if (lost !== disconnected) { disconnected = lost; refresh() }
+        const me = member(state)
+        const loaded = hasData(!prepared || stalledAt !== null || pendingBuffer || me?.buffering)
+        if (!prepared && !blocked && loaded) playable()
+        // Only a new, explicit room position may interrupt a pending load.
+        // A buffering pause merely freezes the projected position at its time.
+        const jump = observed.rev !== state.rev && observed.started && state.started &&
+          Math.abs(state.position - KinoCore.target(observed,state.at)) > 2
+        if (!command && !session.seeking() && (!video.seeking || jump) && !lost && !document.hidden &&
+            prepared && started && session.ready) {
+          observed = state
+          if (jump && Math.abs(state.position-video.currentTime) > .15) {
+            session.seekTo(KinoCore.target(state,client.now()),false,true)
+            return
+          }
+        }
+        const activeRoom = state.started && me?.ready && !lost && !document.hidden
+        const ended = session.ready && (session.finished || video.ended || video.duration - video.currentTime < .05)
+        if (activeRoom && !blocked && !loaded && !ended && (approved || me.buffering)) {
+          // Keep the original deadline through repeated waiting, seeking and
+          // source changes. Drift correction must never create a new seek here.
+          if (state.playing || me.buffering) stalledAt ??= performance.now()
+          if (stalledAt !== null && performance.now() - stalledAt >= 600 && !me.buffering && state.playing) {
+            reportBuffer(true)
+          }
+          if (stalledAt !== null && session.ready && !session.recovering) session.armDeadline(9500)
+          if (!state.playing && !me.buffering) setPaused()
+          return
+        }
+        if (loaded && stalledAt !== null) session.clearLoading()
+        if (loaded || ended || blocked) stalledAt = null
+        if (activeRoom && me.buffering && (blocked || ended || loaded && started)) {
+          setPaused()
+          if (!command && !working && !pendingBuffer) {
+            // Return to the authoritative pause point. If that requires more
+            // data, wait for the local seek to finish before clearing our flag.
+            if (!blocked && !ended && Math.abs(video.currentTime-state.position) > .12) {
+              session.seekTo(state.position,false,true)
+              return
+            }
+            if (!blocked) session.clearLoading()
+            reportBuffer(false)
+          }
+          return
+        }
         if (!started || !prepared || document.hidden || lost) {
           timer.hidden = true
           setPaused()
           return
         }
-        if (command || session.seeking() || video.seeking || requested || !session.ready) return
+        if (command || pendingBuffer || session.seeking() || video.seeking || !session.ready) return
         const correction = KinoCore.correction(state, client.now(), Number(video.currentTime) || 0)
         if (correction.countdown > 0) {
           const text = String(Math.ceil(correction.countdown))
@@ -638,22 +707,11 @@
         else if (!session.finished && !session.playing) session.setPlayback(true, true)
       }
 
-      function releaseBuffer() {
-        if (clearing || !current()) return
-        clearing = true
-        void send('buffer', {buffering:false, position:video.currentTime}).finally(()=>{ clearing = false })
-      }
-
-      function clearBuffer() {
-        clearTimeout(stalled)
-        if (!requested || !current()) return
-        requested = false
-        releaseBuffer()
-      }
-
       function playable() {
-        if (!current() || !session.ready || !Number.isFinite(video.duration) || video.duration <= 0) return
-        clearBuffer()
+        if (!current() || !hasData() || !Number.isFinite(video.duration) || video.duration <= 0) return
+        if (pendingBuffer || member(state)?.buffering) setPaused()
+        if (stalledAt !== null) session.clearLoading()
+        stalledAt = null
         if (prepared) return
         prepared = true
         blocked = false
@@ -666,32 +724,22 @@
       function loadingMedia() {
         if (!current()) return
         prepared = false
+        blocked = false
         checkedDuration = 0
-        clearTimeout(resetting)
-        clearTimeout(stalled)
         timer.hidden = true
-        if (approved && state.started) {
-          // Re-validate after a quality or source change, before any playback.
-          resetting = setTimeout(wait, 350)
-        }
+        // Reconfirm the replacement's duration even if its first frame is
+        // already loaded. A successful ready call clears the server flag.
+        wait()
         refresh()
       }
 
       function wait() {
-        if (!current() || !approved || !state.started || requested || session.seeking() || video.seeking) return
-        clearTimeout(stalled)
-        stalled = setTimeout(() => {
-          if (!current() || requested || !state.playing || session.seeking()) return
-          requested = true
-          void send('buffer', {buffering:true, position:video.currentTime}).then(ok=>{
-            if (!ok && current()) requested = false
-          })
-        }, 1150)
+        if (current() && approved && state.started && state.playing) stalledAt ??= performance.now()
       }
 
       function failed() {
         if (!current()) return
-        clearBuffer()
+        stalledAt = null
         prepared = approved = false
         blocked = true
         void send('ready', {media:state.media, ready:false})
@@ -709,8 +757,6 @@
 
       function close() {
         clearInterval(interval)
-        clearTimeout(stalled)
-        clearTimeout(resetting)
         if (!video.native) try { video.playbackRate = 1 } catch {}
         if (active === controller) active = null
       }
@@ -726,7 +772,7 @@
         refresh, close, loadingMedia, failed, wait, direct, next,
         canSave: () => current() && started && checkedDuration > 0,
         show:openMenu, closeMenu, visible:() => !lobby.hidden, isHost:() => state?.host,
-        playable() { clearTimeout(resetting); playable() },
+        playable,
         key(event, key) {
           if (key === 'Back' || key === 'Escape' || key === 'GoBack' || key === 'BrowserBack') {
             if (lobby.hidden) return false

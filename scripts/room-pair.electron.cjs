@@ -22,11 +22,33 @@ app.setPath('sessionData',folder)
 app.dock?.hide()
 const media=require(path.join(root,'media.cjs')).openMedia(folder)
 const short=process.env.QA_SHORT==='1'
+const series=auth.scenario==='series'
+const replay=series && auth.replay===true
+let titleRecord, writes=0, offlineStats=false, withheld=0, sentStats=0
+// The same test account can subsequently read the handoff on a third,
+// freshly started client. The two players use separate temporary accounts.
+const seriesName='KinoTix Serienprobe '+String(auth.round || '')
 const title='KinoTix Netzwerktest'
 let release,waiting=false,reported=0
 const gate=new Promise(resolve=>{release=resolve})
 const drive=path.join(folder,'removable.mp4')
-if (!host) {
+if(series) {
+  assert(/^[a-zA-Z0-9]{6}$/.test(auth.round))
+  const list=path.join(folder,'input.json')
+  fs.writeFileSync(list,'{}',{flag:'wx'})
+  const episodes=[1,2].map(episode=>{
+    const file=(host?'left-':replay?'check-':'right-')+episode+'.mp4'
+    fs.copyFileSync(path.join(__dirname,'clock-24.mp4'),path.join(folder,file),fs.constants.COPYFILE_EXCL)
+    const source=(name,edition)=>({name,variants:[{file,height:360,language:'de',edition}]})
+    // Identical length and timecode. Only the edition differs. A comparison
+    // of duration alone must not let the first Windows source pass.
+    const sources=[source('Vorführung','Kino')]
+    if(episode===1 && !host && !replay) sources.unshift(source('Alternative','Verlängert'))
+    return {season:1,episode,sources}
+  })
+  titleRecord=media.addList(list,{id:'clock-'+auth.round+(host?'-left':replay?'-check':'-right'),
+    title:seriesName,year:2026,episodes,genres:['Drama']})
+} else if (!host) {
   fs.copyFileSync(path.join(__dirname,'clock-24.mp4'),drive,fs.constants.COPYFILE_EXCL)
   media.addFile(drive,{title})
 } else {
@@ -82,6 +104,15 @@ account.createAccountSync=options=>{
     safeStorage:{isAsyncEncryptionAvailable:async()=>true,encryptStringAsync:async()=>Buffer.alloc(0)},
     fetcher:async(url,params)=>{
       if(url.endsWith('/auth/v1/token?grant_type=pkce')) return Response.json({access_token:auth.access,refresh_token:'',expires_in:1600})
+      if(series && /kinotix_(?:profile|room)/.test(url)) {
+        assert(!params.body.includes('Serienprobe') && !params.body.includes('Vorführung') &&
+          !params.body.includes('Verlängert') && !params.body.includes('.mp4') && !params.body.includes('file:'))
+        if(url.includes('kinotix_profile')) {
+          const events=JSON.parse(params.body).p?.events
+          if(offlineStats){withheld+=events?.length||0;throw Error('Profile sync currently offline')}
+          sentStats+=events?.length||0
+        }
+      }
       if(url.includes('kinotix_room')){
         assert(!params.body.includes('demo.invalid') && !params.body.includes('clock-24') && !params.body.includes('Testrunde') && !params.body.includes('fallback.mp4') && !params.body.includes('Ersatzquelle') && !params.body.includes('removable.mp4'))
         const msg=JSON.parse(params.body).p
@@ -90,7 +121,7 @@ account.createAccountSync=options=>{
       if(url.includes('kinotix_room') && drop) throw Error('Simulated offline')
       return fetch(url,params)
     }})
-  return {...instance,start:()=>instance.signIn()}
+  return {...instance,record:(...args)=>{writes++;return instance.record(...args)},start:()=>instance.signIn()}
 }
 require(path.join(root,'segments.js')).markerService=()=>async()=>[]
 app.on('web-contents-created',(_,c)=>c.setAudioMuted(true))
@@ -149,6 +180,11 @@ async function test(){
   await ui("document.querySelector('#startup-intro button')?.click();status(m=>{if(m.type==='community')window.testDelta=m.delta});true")
   await until(()=>ui("request('experience').then(r=>r.linked)"),'account')
   await pause(350)
+  if(series)return await require('./room-episodes.cjs')({
+    folder,app,auth,win,short,host,replay,ui,view,video,until,room,record,persist,samples,seriesName,titleRecord,
+    drop:x=>{drop=x}, statsDown:x=>{offlineStats=x}, counts:()=>({writes,withheld,sentStats}),
+    finish:()=>{finished=true}
+  })
   if(host) {
     await ui("showTogether().then(()=>document.querySelector('.match-start').click())")
     await room("party.s.code && party.s.mode==='match'",'private film selection')

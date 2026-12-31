@@ -42,11 +42,13 @@ function openTravel({location,profile,media,jobs,options,inspect,playback,assert
     if(!mediaID(row.url)) return
     const ep=media.episode(row.url,row.season,row.episode)
     const files=[]
-    for(const file of ep?.sources.flatMap(s=>s.variants) || []) {
+    for(const [index,file] of (ep?.sources.flatMap(s=>s.variants) || []).entries()) {
+      if(row.localIndex!=null && row.localIndex!==index) continue
       if(!file.url.startsWith('file:')) continue
       const stat=fs.lstatSync(fileURLToPath(file.url),{throwIfNoEntry:false})
-      if(stat?.isFile() && stat.size>0) files.push({url:file.url,height:file.height,bytes:stat.size})
+      if(stat?.isFile() && stat.size>0) files.push({url:file.url,height:file.height,bytes:stat.size,index})
     }
+    files.sort((a,b)=>a.bytes-b.bytes)
     return choose(files,height) || files[0]
   }
   async function candidates(payload,discover,signal,notes) {
@@ -140,7 +142,7 @@ function openTravel({location,profile,media,jobs,options,inspect,playback,assert
       const watched=profile.history[row.url]?.episodes?.[row.season+':'+row.episode]
       const minutesKnown=episode.runtime || title.runtime
       row.seconds=watched?.duration || (minutesKnown?minutesKnown*60:0)
-      if(!remote && row.seconds>minutes*60) {
+      if(!remote && !mediaID(row.url) && !existing && row.seconds>minutes*60) {
         if(row.isSeries) blocked.add(identity)
         continue
       }
@@ -151,16 +153,25 @@ function openTravel({location,profile,media,jobs,options,inspect,playback,assert
         const local=localSource(row,requested)
         if(existing || local) {
           row.local=!!local
+          if(local) row.localIndex=local.index
           row.state=local?'local':existing.state
           row.bytes=local?.bytes || existing.total || 0
           row.quality=local?.height ?? existing?.height ?? 0
           if(!local) row.seconds=existing.duration || row.seconds
           if(!local && ['paused','failed'].includes(existing.state))
             notes.push(label(row)+' · Bitte in den Downloads fortsetzen oder erneut starten.')
-          if(local && !row.seconds) {
-            const info=await inspect(local.url,signal)
+          if(local || existing.state==='ready') {
+            const url=local?.url || playback(row)?.episode.sources[0].variants[0].url
+            if(!url?.startsWith('file:')) throw Error()
+            const info=await inspect(url,signal)
+            if(!Number.isFinite(info.duration) || info.duration<=0 || !info.height) throw Error()
             row.seconds=info.duration
             row.quality=info.height
+            if (row.seconds>minutes*60 || row.bytes>bytes) {
+              notes.push(label(row)+' · Die geprüfte Datei überschreitet die Reisedauer oder das Speicherbudget.')
+              if(row.isSeries) blocked.add(identity)
+              continue
+            }
           }
         } else {
           const {files,title:resolved}=await options(row,signal)
@@ -201,7 +212,7 @@ function openTravel({location,profile,media,jobs,options,inspect,playback,assert
   }
   async function check(plan,signal) {
     if(!plan?.items?.length) fail('Stelle zuerst ein Paket zusammen.')
-    const list=[]
+    const list=[],warnings=[]
     const previous=new Map(),missing=new Set()
     for(const row of plan.items) {
       signal.throwIfAborted()
@@ -211,7 +222,7 @@ function openTravel({location,profile,media,jobs,options,inspect,playback,assert
       try {
         const job=jobs.get(row.key)
         const local=localSource(row)
-        const url=local?.url || playback(row)?.episode.sources[0].variants[0].url
+        const url=local?.url || (!row.local && playback(row)?.episode.sources[0].variants[0].url)
         if(!url) {
           current.issue=job?.state==='failed'?'Download fehlgeschlagen':job?'Download nicht abgeschlossen':'Datei fehlt'
         } else {
@@ -219,6 +230,9 @@ function openTravel({location,profile,media,jobs,options,inspect,playback,assert
           if (!Number.isFinite(data.duration) || data.duration<=0 || !data.height) throw Error()
           current.ready=true
           current.duration=data.duration
+          current.bytes=local?.bytes || job?.total || row.bytes
+          current.quality=data.height
+          if(row.quality && data.height!==row.quality) warnings.push(current.label+' · Geprüfte Auflösung '+data.height+'p statt '+row.quality+'p.')
           current.issue=''
         }
       } catch { current.issue='Datei nicht abspielbar' }
@@ -236,7 +250,10 @@ function openTravel({location,profile,media,jobs,options,inspect,playback,assert
     }
     assertCurrent()
     signal.throwIfAborted()
-    return {list,ready:list.every(item=>item.ready),seconds:sum(list,row=>row.duration || 0)}
+    const seconds=sum(list,row=>row.duration || 0),bytes=sum(list,row=>row.bytes || 0)
+    if (seconds>plan.minutes*60) warnings.push('Die geprüfte Laufzeit überschreitet die Reisedauer. Passe das Paket an.')
+    if (bytes>plan.budget) warnings.push('Die geprüften Dateien überschreiten das Speicherbudget. Passe das Paket an.')
+    return {list,ready:list.every(item=>item.ready) && seconds<=plan.minutes*60 && bytes<=plan.budget,seconds,bytes,warnings}
   }
   async function handle(action,payload,env) {
     const {features}=env

@@ -23,7 +23,8 @@ function localReference(value) {
 const itemFor=(title,episode)=>{
   const item=localReference({...title,season:episode.season,episode:episode.episode})
   if (!item) return null
-  if (/^tt\d{7,12}$/.test(title.imdb)) item.imdb=title.imdb
+  if (title.identityConflict) item.identityConflict=true
+  else if (/^tt\d{7,12}$/.test(title.imdb)) item.imdb=title.imdb
   if (Number.isInteger(title.year)) item.year=title.year
   if (mediaID(title.url) && mediaID(episode.id)) item.progressID=episode.id
   if (Array.isArray(title.genres)) item.genres=title.genres.filter(g=>typeof g==='string' && /^[\p{L}0-9 &+–-]{1,40}$/u.test(g)).slice(0,6)
@@ -163,7 +164,8 @@ function openDownloads({location,library,catalog,media,network,inspect,notify,pl
         changed(job,'resolving')
         const {files}=await options(job,signal)
         const best=job.ceiling && Math.max(0,...files.filter(f=>f.height<=job.ceiling).map(f=>f.height))
-        if (job.height!==null) selected=files.find(f=>f.height===job.height)
+        const requested=job.sourceHeight ?? job.height
+        if (requested!==null) selected=files.find(f=>f.height===requested)
         else if (job.ceiling) selected=best && files.find(f=>f.height===best)
         else selected=files[0]
         if (!selected) throw new DownloadError('Die gewählte Auflösung ist nicht mehr verfügbar.')
@@ -197,7 +199,12 @@ function openDownloads({location,library,catalog,media,network,inspect,notify,pl
     }
     signal.throwIfAborted()
     job.duration=info.duration
-    job.height ||= info.height
+    // Keep the advertised height only for locating the same URL on retry.
+    // A verified local file can differ from a provider's quality label.
+    if (Number.isInteger(info.height) && info.height>0 && job.height!==info.height) {
+      job.sourceHeight ??= job.height
+      job.height=info.height
+    }
     if (info.still?.startsWith('data:image/jpeg;base64,') && info.still.length<100000) {
       fs.writeFileSync(file(job,'jpg'),Buffer.from(info.still.split(',')[1],'base64'),{mode:0o600})
     }
@@ -265,7 +272,7 @@ function openDownloads({location,library,catalog,media,network,inspect,notify,pl
     const next=jobs.get(episodeID(url,season,episode+1))
     const episodes=[current]
     if (job.isSeries && next?.state==='ready') episodes.push({id:next.progressID || next.id,season,episode:episode+1})
-    return {title:{url,title:job.title,isSeries:job.isSeries,episodes,offline:true,downloadID:job.id,imdb:job.imdb,year:job.year,genres:job.genres},
+    return {title:{url,title:job.title,isSeries:job.isSeries,episodes,offline:true,downloadID:job.id,imdb:job.imdb,year:job.year,genres:job.genres,...(job.identityConflict && {identityConflict:true})},
       episode:{...current,sources:[{name:'Auf diesem Gerät',variants:[{height:job.height,url:pathToFileURL(final(job)).href}]}]}}
   }
   const travel=require('./travel.cjs').openTravel({location,profile,media,jobs,options,inspect,playback,assertCurrent,enqueue})

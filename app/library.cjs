@@ -66,8 +66,8 @@ function openLibrary(folder) {
     save()
     return snapshot()
   }
-  function display({ title, url, poster, isSeries, year, genres, language, runtime, imdb }) {
-    return { title, url, poster, isSeries, year, genres, language, runtime, imdb }
+  function display({ title, url, poster, isSeries, year, genres, language, runtime, imdb, identityConflict }) {
+    return { title, url, poster, isSeries, year, genres, language, runtime, imdb, ...(identityConflict && {identityConflict:true}) }
   }
   function record(p, title, episode, {time,duration,ended,finished:explicit}, options = {}) {
     const key = episode.season + ':' + episode.episode

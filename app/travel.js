@@ -70,10 +70,11 @@ async function showTravel() {
     button.disabled=true
     container.replaceChildren(make('p','Öffne jede Datei im Offline-Player …'))
     try {
-      const {list,ready,seconds}=await request('travel-check',{token})
+      const {list,ready,seconds,bytes,warnings}=await request('travel-check',{token})
       const ok=list.filter(x=>x.ready).length
       container.replaceChildren(make('h3',ready?'Offline bereit':ok+' von '+list.length+' Dateien abspielbar',ready?'travel-ready':'travel-warning'),
-        make('p','Geprüfte Laufzeit · '+durationText(seconds)))
+        make('p','Geprüfte Laufzeit · '+durationText(seconds)+' · '+spaceText(bytes)))
+      for (const warning of warnings) container.append(make('p',warning,'travel-warning'))
       for(const row of list.filter(x=>!x.ready)) container.append(make('p',row.label+' · '+row.issue,'travel-warning'))
       if(ready) container.append(make('p','Alle '+ok+' Dateien ließen sich lokal öffnen und dekodieren.'))
     } catch(e) {container.replaceChildren(make('p',cleanError(e),'inline-error'))}

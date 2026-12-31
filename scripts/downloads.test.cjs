@@ -66,7 +66,7 @@ function fixture(t,custom={}) {
 }
 
 test('smallest measured file wins even if its resolution is higher, no remote URL leaks, no duplicate',async t=>{
-  const f=fixture(t,{fetch:({method,height})=>{
+  const f=fixture(t,{inspect:async()=>({duration:12,height:720,still:'data:image/jpeg;base64,YQ=='}),fetch:({method,height})=>{
     const bytes={360:55,720:40,1080:80}[height]
     return video(method==='HEAD'?null:Buffer.alloc(bytes),bytes)
   }})
@@ -194,13 +194,25 @@ test('abort a queue, restore paused work across restart and resume at the byte o
   assert.equal(f.play().title.episodes.length,1)
 })
 test('a season respects the quality cap, selected episodes and existing files',async t=>{
-  const f=fixture(t)
+  let verified=0
+  const f=fixture(t,{inspect:async()=>({duration:12,height:++verified===1?360:720})})
   await f.start()
   await f.wait('ready')
   const plan=await f.prepare({seasonOnly:true})
   assert.deepEqual(plan.episodes.map(ep=>ep.number),[2,3])
   await f.handle('start',{token:plan.token,ceiling:720,episodes:[1,2,2,4]})
   assert.deepEqual((await f.wait('ready',2)).map(job=>job.height),[360,720])
+})
+test('a completed download records the decoded resolution without losing its catalog lookup level',async t=>{
+  const f=fixture(t,{inspect:async()=>({duration:88,height:1080})})
+  await f.start()
+  await f.wait('ready')
+  await f.reopen()
+  const [job]=await f.wait('ready')
+  assert.equal(job.sourceHeight,360)
+  assert.equal(job.height,1080)
+  assert.equal(job.duration,88)
+  assert.equal(f.play().episode.sources[0].variants[0].height,1080)
 })
 test('downloaded movies are profile-local and unavailable for deletion during playback',async t=>{
   const f=fixture(t,{playing:()=>true})

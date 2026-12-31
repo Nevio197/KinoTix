@@ -54,6 +54,38 @@ function planning(t,state,extra={}) {
   return (action,payload={},more={})=>travel.handle('travel-'+action,payload,{...env,...more})
 }
 
+test('travel measures local files even with metadata and rechecks duration, resolution and size before departure',async t=>{
+  const state=setup(t)
+  const file=path.join(state.dir,'clip.mp4')
+  fs.writeFileSync(file,Buffer.alloc(500))
+  const url=require('node:url').pathToFileURL(file).href
+  const local={...film,url:'media:'+sha('example'),runtime:70}
+  const env={discover:discoverFor([local])}
+  let actual=125*60,quality=1080
+  const act=planning(t,state,{media:{episode:()=>({sources:[{variants:[{url,height:720}]}]})},
+    inspect:async path=>{assert.equal(path,url);return {duration:actual,height:quality}},
+    options:()=>assert.fail('never download a local file')})
+  const config={minutes:80,bytes:600,chosen:[local.url]}
+  const tooLong=await act('prepare',config,env)
+  assert.equal(tooLong.items.length,0)
+  assert.match(tooLong.notes.join(' '),/Reisedauer/)
+  local.runtime=125
+  actual=70*60
+  const plan=await act('prepare',config,env)
+  assert.equal(plan.items[0].quality,1080)
+  assert.equal(plan.seconds,4200)
+  assert.equal(plan.bytes,500)
+  assert.equal((await act('check',{token:plan.token})).ready,true)
+  actual=125*60
+  quality=480
+  fs.writeFileSync(file,Buffer.alloc(620))
+  const snapshot=await act('check',{token:plan.token})
+  assert.equal(snapshot.ready,false)
+  assert.equal(snapshot.seconds,7500)
+  assert.equal(snapshot.bytes,620)
+  assert.equal(snapshot.list[0].quality,480)
+  assert.match(snapshot.warnings.join(' '),/480p statt 1080p.*Reisedauer.*Speicherbudget/)
+})
 test('existing profiles, lists, progress, guest audio and old download IDs survive first sync and restart',async t=>{
   const dir=folder(t)
   const p={id:'primary',name:'Profil',history:{[film.url]:{title:film.title,url:film.url,

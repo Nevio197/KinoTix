@@ -68,7 +68,7 @@ const previewPlayer=(()=>{
     if(!valid()) return stop(ctx)
     ctx.started=true
     try {
-      const trailer=await request('preview-open',{item:{title:item.title,year:item.year,imdb:item.imdb,isSeries:item.isSeries},token})
+      const trailer=await request('preview-open',{item:{title:item.title,year:item.year,imdb:item.imdb,isSeries:item.isSeries,identityConflict:item.identityConflict},token})
       if(!trailer || !valid()) return stop(ctx)
       const video=ctx.video=make('video','','inline-preview')
       video.muted=true

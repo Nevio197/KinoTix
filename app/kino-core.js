@@ -22,7 +22,7 @@
   }
   async function identity(row,sha256) {
     const name=norm(titleOf(row))
-    if (!name && !imdb(row.imdb)) throw Error('Keine eindeutige Titelkennung.')
+    if (row.identityConflict || !name && !imdb(row.imdb)) throw Error('Keine eindeutige Titelkennung.')
     const alias=name ? 'n'+await sha256(name+'|'+yearOf(row)) : row.imdb
     return {id:imdb(row.imdb) || alias,alias}
   }
@@ -175,32 +175,81 @@
     })
   }
   const languages={de:['de','deu','ger','deutsch','german'],en:['en','eng','englisch','english'],fr:['fr','fra','franzosisch','french'],es:['es','spa','spanisch','spanish'],it:['it','ita','italienisch','italian']}
-  const hasLanguage=(r,lang)=>!lang || words([r.language,r.languages,r.audioLanguages].filter(Boolean).join(' ')).split(' ').some(s=>languages[lang].includes(s))
+  // An audio field can also contain subtitle or unavailability annotations.
+  // Accept a positive language declaration at the start of a track. A
+  // language mentioned only inside a caveat is never evidence for a dub.
+  const spoken=(track,lang)=>{
+    const text=words(track).replace(/^(?:audio|tonspur|sprache|ton|dubbed in|auf) /,'')
+    if (!text || /\b(?:kein(?:e|en|er|es)?|ohne|nicht|not|no|nur untertitel|fehlt|unbekannt|unknown)\b/.test(text)) return false
+    const [first,second]=text.split(' ')
+    return languages[lang].includes(first) && !/^(?:ut|omu|sub|subs|untertitel\w*|subtitles?|cc)$/.test(second)
+  }
+  const hasLanguage=(r,lang)=>!lang || [r.language,r.languages,r.audioLanguages].flat()
+    .some(field=>typeof field==='string' && clean(field).split(/[,;/|+&]|\s+(?:und|and)\s+/).some(track=>spoken(track,lang)))
+  const audioMatches=(r,f)=>hasLanguage(r,f.lang) && (!f.excludedLang ||
+    !hasLanguage(r,f.excludedLang) && Object.keys(languages).some(k=>hasLanguage(r,k)))
+  function durationBounds(q) {
+    let min=null,max=null,minExclusive=false,maxExclusive=false
+    const set=(bound,value,strict)=>{
+      if (!Number.isFinite(value) || value<=0) return
+      if(bound==='min' && (min==null || value>min || value===min && strict)) {
+        min=value
+        minExclusive=strict
+      }
+      if(bound==='max' && (max==null || value<max || value===max && strict)) {
+        max=value
+        maxExclusive=strict
+      }
+    }
+    const range=q.match(/\b(?:zwischen|von)\s+(\d{1,3})\s+(?:und|bis)\s+(\d{1,3})\s*(stunden?|std|h|minuten?|min|m)\b/)
+    if (range) set('min',Number(range[1])*(/^(st|h)/.test(range[3])?60:1),false)
+    const unit=/\b(\d{1,3}(?:\.\d{1,2})?)\s*(?:(?:stunden?|std|h)(?:\s*(?:und\s+)?(\d{1,2})\s*(?:minuten?|min|m)?)?|(minuten?|min|m))\b/g
+    for (const match of q.matchAll(unit)) {
+      const amount=match[3]?Number(match[1]):Number(match[1])*60+Number(match[2]||0)
+      const before=q.slice(0,match.index).trimEnd()
+      if (/\b(?:nicht mehr als|nicht langer als|maximal|hochstens|bis zu|bis|max)$/.test(before)) set('max',amount,false)
+      else if (/\b(?:mindestens|nicht weniger als|nicht kurzer als|ab|min)$/.test(before)) set('min',amount,false)
+      else if (/\b(?:langer als|uber|mehr als)$/.test(before)) set('min',amount,true)
+      else set('max',amount,/\b(?:unter|kurzer als|weniger als)$/.test(before))
+    }
+    return {min,max,minExclusive,maxExclusive}
+  }
   function intent(text) {
-    const q=words(text).replace(/\b(ein|eine|einer|eins|zwei|drei|vier|funf|sechs|neunzig|hundertzwanzig|anderthalb)\b/g,
-      w=>({ein:1,eine:1,einer:1,eins:1,zwei:2,drei:3,vier:4,funf:5,sechs:6,neunzig:90,hundertzwanzig:120,anderthalb:1.5})[w])
-    const lang=Object.keys(languages).find(k=>languages[k].some(w=>w.length>2 && new RegExp('\\b'+w+'\\b').test(q)))
-    const match=q.match(/(?:^|\s)(\d{1,3}(?:[. ]\d)?)\s*(stunden?|std|h|minuten?|min|m)\b/)
-    const amount=match ? parseFloat(match[1].replace(' ','.'))*(/^(st|h)/.test(match[2]) ? 60 : 1) : null
-    const min=/mindestens|langer als|ab \d{1,3} (?:min|st)/.test(q)
-    const less=/\bunter\b|kurzer als|weniger als/.test(q)
-    const year=q.match(/\b(19\d\d|20\d\d)\b/)?.[0]
-    return {q,lang,max:amount && !min ? amount-(less?1:0):null,min:amount && min?amount:null,
-      since:year && /\b(?:ab|seit|nach)\b/.test(q)?Number(year)+Number(/\bnach\b/.test(q)):null,
-      before:year && /\bvor\b/.test(q)?Number(year):null,
+    const q=clean(text).replace(/(\d),(?=\d)/g,'$1.').replace(/\.(?!\d)|[^a-z0-9.]+/g,' ').replace(/\s+/g,' ').trim()
+      .replace(/\b(ein|eine|einer|eins|zwei|drei|vier|funf|sechs|neunzig|hundertzwanzig|anderthalb|eineinhalb|zweieinhalb)\b/g,
+        w=>({ein:1,eine:1,einer:1,eins:1,zwei:2,drei:3,vier:4,funf:5,sechs:6,neunzig:90,hundertzwanzig:120,anderthalb:1.5,eineinhalb:1.5,zweieinhalb:2.5})[w])
+      .replace(/\b(deutsch|englisch|franzosisch|italienisch|spanisch)(?:e|er|es|en|em|sprachig(?:e|er|es|en|em)?)\b/g,'$1')
+    const excludedLang=Object.keys(languages).find(k=>languages[k].some(w=>w.length>2 &&
+      new RegExp('\\b(?:kein(?:e|en|er|es)?|ohne|nicht(?: auf)?) '+w+'\\b').test(q)))
+    const lang=Object.keys(languages).find(k=>k!==excludedLang && languages[k].some(w=>w.length>2 && new RegExp('\\b'+w+'\\b').test(q)))
+    const since=q.match(/\b(ab|seit|nach)\s+((?:19|20)\d\d)\b/)
+    const before=q.match(/\bvor\s+((?:19|20)\d\d)\b/)
+    return {q,lang,excludedLang,...durationBounds(q),
+      since:since?Number(since[2])+Number(since[1]==='nach'):null,
+      before:before?Number(before[1]):null,
       simple:/weniger (?:kompliziert|komplex|verwirrend)|nicht (?:so )?(?:kompliziert|komplex)|einfacher|unkompliziert|leicht verstandlich/.test(q),
       noHorror:/ohne (?:horror|grusel)|kein(?:en)? horror|nicht gruselig/.test(q),
       series:/\b(?:serie|serien)\b/.test(q),film:/\b(?:film|filme|kinofilm)\b/.test(q)}
   }
   function create(data=[],model={}) {
     const films=Array.isArray(data)?data:[]
-    const byId=new Map(films.map(row=>[row.imdb,row])), byYear=new Map()
+    const byId=new Map(films.map(row=>[row.imdb,row])), byYear=new Map(), byName=new Map()
     for (const f of films) for (const n of [f.title,...f.names||[]]) {
-      const k=norm(n)+'|'+f.year,old=byYear.get(k)
+      const name=norm(n),k=name+'|'+f.year,old=byYear.get(k)
       byYear.set(k,old===undefined || old?.imdb===f.imdb ? f : null)
+      if (!byName.has(name)) byName.set(name,new Set())
+      byName.get(name).add(f.imdb)
+    }
+    const conflict=row=>{
+      if(row?.identityConflict) return true
+      if(!row || row.isSeries || !imdb(row.imdb)) return false
+      const name=norm(titleOf(row)),year=yearOf(row)
+      const titled=byYear.get(name+'|'+year), hit=byId.get(row.imdb)
+      if (titled && titled.imdb!==row.imdb) return true
+      return !!(hit && ((year && year!==hit.year) || (byName.has(name) && !byName.get(name).has(hit.imdb))))
     }
     const get=row=>{
-      if (!row || row.isSeries) return null
+      if (!row || row.isSeries || conflict(row)) return null
       if (imdb(row.imdb)) {
         const hit=byId.get(row.imdb)
         return hit && (!yearOf(row) || yearOf(row)===hit.year) ? hit : null
@@ -208,6 +257,10 @@
       return byYear.get(norm(titleOf(row))+'|'+yearOf(row)) || null
     }
     const enrich=row=>{
+      if (conflict(row)) {
+        const {imdb,collection,part,trailer,trailerPage,trailers,...local}=row
+        return {...local,identityConflict:true}
+      }
       const meta=get(row)
       if (!meta) return row
       return {...meta,...row,imdb:meta.imdb,year:meta.year,collection:meta.collection,part:meta.part,
@@ -217,6 +270,7 @@
     }
     const trailer=row=>{
       const r=enrich(row)
+      if (r.identityConflict || r.isSeries) return null
       const candidates=[...Array.isArray(r.trailers)?r.trailers:[],r.trailer,get(row)?.trailer].filter(Boolean)
       const allowed=candidates.filter(t=>/^https:\/\/[^@\s/?#]+\/[^\s?#]*\.(mp4|webm|m4v|mov)$/i.test(t.url) &&
         t.url!==row.url && (!t.imdb || t.imdb===r.imdb) && (t===get(row)?.trailer || t.type==='Trailer' && t.verified===true))
@@ -279,9 +333,11 @@
       for (const r of available) {
         const runtime=Number(r.runtime)
         if (ref && same(ref,r) || (f.series&&!f.film&&!r.isSeries) || (f.film&&!f.series&&r.isSeries) ||
-            (f.min && !(runtime>=f.min)) || (f.max && !(runtime>0 && runtime<=f.max)) ||
+            ((f.min || f.max) && !(runtime>0 && Number.isFinite(runtime))) ||
+            (f.min && (runtime<f.min || f.minExclusive && runtime===f.min)) ||
+            (f.max && (runtime>f.max || f.maxExclusive && runtime===f.max)) ||
             (f.since && yearOf(r)<f.since) || (f.before && !(yearOf(r)>0 && yearOf(r)<f.before)) ||
-            !hasLanguage(r,f.lang) || (f.noHorror && genresOf(r).some(g=>/horror|grusel/i.test(g)))) continue
+            !audioMatches(r,f) || (f.noHorror && genresOf(r).some(g=>/horror|grusel/i.test(g)))) continue
         const text=textOf(r)
         const common=ref?shared(ref,r):[]
         const simple=f.simple ? /einfach|geradlinig|leicht|humorvoll|komodie/.test(words(text)) ? .42 :
@@ -293,7 +349,8 @@
         else if (ref && cosine(refVec,vector(text))>.13) reasons.push('Ähnliche Themen wie „'+titleOf(ref)+'“')
         else if (genresOf(r).length) reasons.push(genresOf(r).slice(0,2).join(' und '))
         if (simple>0) reasons.push('leichter zugänglich')
-        if (f.lang) reasons.push(({de:'Deutsch',en:'Englisch',fr:'Französisch',it:'Italienisch',es:'Spanisch'})[f.lang])
+        const audio=f.lang || (f.excludedLang && Object.keys(languages).find(k=>hasLanguage(r,k)))
+        if (audio) reasons.push(({de:'Deutsch',en:'Englisch',fr:'Französisch',it:'Italienisch',es:'Spanisch'})[audio])
         if (runtime>0) reasons.push(runtime+' Min.')
         if (!reasons.length && semantic>.12) reasons.push('Die Beschreibung passt zu deiner Suche')
         if (reasons.length && (rank>.08 || (!ref && !desired))) matches.push({item:r,reason:reasons.join(' · '),score:rank})

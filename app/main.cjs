@@ -322,6 +322,7 @@ function bindDownloads(location=accountFolder) {
 }
 
 function bindAccount(id) {
+  if(library!==deviceLibrary) forgetInvitation()
   sourceWindow?.view.destroy()
   tv.close()
   ++playbackRequest
@@ -798,10 +799,17 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
   }
   if (action==='community-open') return community.open(payload)
   if (action==='community-action') {
+    const activeRoom=community,session=activeRoom.session()
     if (payload.op==='leave') await checkpoint()
-    return community.act(payload.op,payload)
+    if(community!==activeRoom || session!==activeRoom.session()) return false
+    return activeRoom.act(payload.op,payload)
   }
-  if (action==='community-suspend') { await checkpoint();return community.suspend() }
+  if (action==='community-suspend') {
+    const activeRoom=community,session=activeRoom.session()
+    if(playback?.request.together) await checkpoint()
+    if(community===activeRoom && session===activeRoom.session()) activeRoom.suspend()
+    return
+  }
   if (action==='community-code') {const code=pendingInvite;pendingInvite='';return code}
   if (action==='community-copy') {
     const link=inviteText(community.state()?.code)
@@ -1004,7 +1012,7 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
     setSleep(null)
     const previous=library.profile()
     const snapshot=action==='profile-new'?library.addProfile(String(payload.name).trim()):library.select(payload.id)
-    if (previous!==library.profile()) bindDownloads()
+    if (previous!==library.profile()) {forgetInvitation();bindDownloads()}
     return snapshot
   }
   if (action === 'list-add') return library.addList(String(payload.name).trim())
@@ -1087,6 +1095,10 @@ function createWindow() {
   const options = firstWindow ? {query:{intro:'1'}} : {}
   firstWindow = false
   win.loadFile(path.join(__dirname,'index.html'), options).catch(console.error)
+}
+function forgetInvitation() {
+  pendingInvite=''
+  notify({type:'clear-invitation'})
 }
 function handleInvite(arg) {
   if (!/^kinotix:\/\/join\//i.test(arg || '')) return

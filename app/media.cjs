@@ -242,6 +242,12 @@ function mediaView(find, visible) {
   function detail(id) {
     const item=requireItem(id)
     const {source,episodes,segments,captions,...metadata}=item
+    // A concrete track declaration supersedes title-level audio information.
+    // Never return the location or access parameters of a source to the UI.
+    if (!item.isSeries && episodes?.length) {
+      const languages=new Set(episodes[0].sources.flatMap(s=>s.variants.map(v=>v.language || s.language || item.language)).filter(Boolean))
+      if (languages.size) metadata.language=[...languages].join(', ')
+    }
     return {...metadata,episodes:episodeEntries(item).map(({id,season,episode,runtime})=>({id,season,episode,...(runtime?{runtime}:{})}))}
   }
   return {

@@ -2,7 +2,13 @@
 // update only remounts a player if the film, episode or local source changed.
 let party=null
 let invitation=''
-const roomAction=(op,payload={})=>request('community-action',{op,...payload})
+let inviteEpoch=0
+const roomAction=(op,payload={})=>request('community-action',{op,room:party?.s?.room,...payload})
+function clearInvitation() {
+  inviteEpoch++
+  invitation=''
+  document.querySelector('#together').classList.remove('has-invite')
+}
 const roomKey=media=>[media.id,media.alias,media.season,media.episode].join(':')
 const ourSeat=s=>s.members.find(entry=>entry.me)
 const isCurrentParty=ctx=>party===ctx && ctx.id===viewId
@@ -99,7 +105,7 @@ async function joinParty(payload) {
   try {
     const reply=await request('community-open',payload)
     if (!isCurrentParty(ctx)) return
-    invitation=''
+    clearInvitation()
     ctx.selection=new Map(reply.items.map(x=>[x.id,x.item]))
     ctx.ready=true
     renderParty(ctx,reply.room)
@@ -266,7 +272,7 @@ async function mountParty(ctx,item) {
     })
     observePlayer.observe(stage)
     await request('play',{...titleRequest(title),season:episode.season,episode:episode.episode,
-      bounds:bounds(stage),offline:context.offline,together:key})
+      bounds:bounds(stage),offline:context.offline,together:key,room:ctx.s.room})
     if(valid()) {stage.replaceChildren();ctx.loaded=true;renderParty(ctx,ctx.s)}
   } catch(e) {
     if (!valid()) return
@@ -341,13 +347,15 @@ function drawMatch(ctx) {
 function setupParty() {
   document.querySelector('#together').addEventListener('click',()=>void showTogether())
   const receive=async()=>{
+    const epoch=inviteEpoch
     const value=await request('community-code')
-    if (!value) return
+    if (!value || epoch!==inviteEpoch) return
     invitation=value
     if (!active && !settings.open && !linkDialog.open) await showTogether(value)
     else document.querySelector('#together').classList.add('has-invite')
   }
   status(message=>{
+    if (message.type==='clear-invitation') {clearInvitation();return}
     if (message.type==='invitation') {void receive();return}
     if (!party) return
     if(message.type==='community') renderParty(party,message.room)

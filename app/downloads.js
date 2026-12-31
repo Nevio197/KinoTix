@@ -1,7 +1,7 @@
-function setupMacDownloads() {
+function setupDownloads() {
   const style=make('link')
   style.rel='stylesheet'
-  style.href='mac-downloads.css'
+  style.href='downloads.css'
   document.head.append(style)
   const tab=iconAction('download','Downloads',()=>show())
   tab.dataset.section='downloads'
@@ -176,7 +176,7 @@ function setupMacDownloads() {
           choices.append(btn)
         }
         toggleAll(false)
-        note.textContent='Bereits geladene Folgen sind ausgeblendet. '+bytes(result.free)+' frei auf diesem Mac.'
+        note.textContent='Bereits geladene Folgen sind ausgeblendet. '+bytes(result.free)+' frei auf diesem Gerät.'
       } else {
         const variants=result.variants
         const largest=Math.max(...variants.map(v=>v.bytes))
@@ -189,7 +189,7 @@ function setupMacDownloads() {
           start.replaceChildren(icon('download'),v.bytes ? bytes(v.bytes)+' laden' : 'Jetzt laden')
           note.textContent=start.disabled ? 'Zu wenig Speicher frei.' : v.bytes && saved>0 ?
             'Du sparst '+bytes(saved)+' ('+Math.round(100*saved/largest)+' %) gegenüber der größten Datei.' :
-            !v.bytes ? 'Die Quelle meldet die Dateigröße erst beim Laden.' : 'Auf diesem Mac sind '+bytes(result.free)+' frei.'
+            !v.bytes ? 'Die Quelle meldet die Dateigröße erst beim Laden.' : 'Auf diesem Gerät sind '+bytes(result.free)+' frei.'
         }
         for (const [i,v] of variants.entries()) {
           const btn=action('',()=>select(i),'download-choice')
@@ -237,7 +237,7 @@ function setupMacDownloads() {
     const cancel=action('Abbrechen',()=>settings.close())
     controls.append(cancel,confirm)
     dialog(ready?'Downloads löschen':'Download entfernen',
-      make('p',message+' von diesem Mac entfernen? '+(size?bytes(size)+' werden frei. ':'')+'Der Wiedergabestand bleibt erhalten.'),controls)
+      make('p',message+' von diesem Gerät entfernen? '+(size?bytes(size)+' werden frei. ':'')+'Der Wiedergabestand bleibt erhalten.'),controls)
     cancel.focus()
   }
   function buildRow(job) {
@@ -351,7 +351,7 @@ function setupMacDownloads() {
       if (!visible.length) {
         const empty=make('div','','download-empty')
         empty.append(icon('download'),make('h2',rows.length?'Keine passenden Downloads':'Dein Kino für unterwegs'),
-          make('p',rows.length?'Wähle einen anderen Filter.':'Öffne einen Film oder eine Serie in der Mediathek. Mit dem Download-Pfeil speicherst du Filme, Folgen oder eine ganze Staffel auf diesem Mac.'))
+          make('p',rows.length?'Wähle einen anderen Filter.':'Öffne einen Film oder eine Serie in der Mediathek. Mit dem Download-Pfeil speicherst du Filme, Folgen oder eine ganze Staffel auf diesem Gerät.'))
         if (!rows.length) empty.append(action('Zur Mediathek',()=>showHome(),'primary'))
         list.append(empty)
       }

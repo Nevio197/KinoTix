@@ -18,7 +18,7 @@ async function inspect(url, signal) {
   })
   try {
     limit.throwIfAborted()
-    await Promise.race([contents.loadFile(path.join(__dirname,'mac-download-check.html')),aborted])
+    await Promise.race([contents.loadFile(path.join(__dirname,'download-check.html')),aborted])
     return await Promise.race([contents.executeJavaScript('inspectVideo('+JSON.stringify(url)+')'),aborted])
   } finally {
     limit.removeEventListener('abort',stop)

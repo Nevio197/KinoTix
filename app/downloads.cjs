@@ -3,7 +3,7 @@ const path = require('node:path')
 const {pathToFileURL} = require('node:url')
 const {createHash,randomUUID} = require('node:crypto')
 const {reference,episodeID} = require('./catalog-format.cjs')
-const {downloadNetwork,DownloadError,safeMessage,available,reserve} = require('./mac-download-network.cjs')
+const {downloadNetwork,DownloadError,safeMessage,available,reserve} = require('./download-network.cjs')
 
 const extensions=new Set(['mp4','m4v','mov','webm','ogv'])
 const size=file=>{
@@ -106,7 +106,7 @@ function openDownloads({location,library,catalog,network,inspect,notify,playing=
     if (plan.variants && (!Number.isInteger(quality) || !selected)) throw new DownloadError('Wähle eine verfügbare Qualität.')
     const items=plan.episodes.filter(ep=>!jobs.has(idFor(ep)) && (selected || (Array.isArray(episodes) && episodes.includes(ep.episode))))
     if (!items.length) throw new DownloadError('Wähle mindestens eine neue Folge.')
-    if (available(location)<reserve+(selected?.bytes || 0)) throw new DownloadError('Auf dem Mac ist zu wenig Speicher frei.')
+    if (available(location)<reserve+(selected?.bytes || 0)) throw new DownloadError('Auf diesem Gerät ist zu wenig Speicher frei.')
     const largest=Math.max(0,...(plan.variants || []).map(v=>v.bytes))
     plan=undefined
     // A brand new guest profile may not have a persisted ID yet.
@@ -238,7 +238,7 @@ function openDownloads({location,library,catalog,network,inspect,notify,playing=
     const episodes=[current]
     if (job.isSeries && next?.state==='ready') episodes.push({id:next.id,season,episode:episode+1})
     return {title:{url,title:job.title,isSeries:job.isSeries,episodes,offline:true},
-      episode:{...current,sources:[{name:'Auf diesem Mac',variants:[{height:job.height,url:pathToFileURL(final(job)).href}]}]}}
+      episode:{...current,sources:[{name:'Auf diesem Gerät',variants:[{height:job.height,url:pathToFileURL(final(job)).href}]}]}}
   }
   async function close() {
     closed=true

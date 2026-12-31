@@ -21,8 +21,8 @@ export QA_VIDEO="$qa/clip.mp4" QA_OUT="$qa"
 export KT_PACKAGE="$PWD/dist/mac-universal/KinoTix.app/Contents/Resources/app.asar"
 ffmpeg -v error -f lavfi -i "testsrc2=s=640x360:r=24:d=25" -f lavfi -i "sine=f=430:d=25" \
   -c:v libx264 -preset fast -crf 22 -movflags +faststart -c:a aac -b:a 64k "$QA_VIDEO"
-"$ELECTRON" --user-data-dir="$qa/profile" scripts/mac-downloads.electron.cjs
-QA_RESTART=1 "$ELECTRON" --user-data-dir="$qa/profile" scripts/mac-downloads.electron.cjs
+"$ELECTRON" --user-data-dir="$qa/profile" scripts/downloads.electron.cjs
+QA_RESTART=1 "$ELECTRON" --user-data-dir="$qa/profile" scripts/downloads.electron.cjs
 ```
 
 ## Stand vom 20. Dezember 2026 · Desktop 0.4.10

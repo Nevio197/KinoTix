@@ -3,10 +3,10 @@ const assert=require('node:assert/strict')
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os')
 const {fileURLToPath}=require('node:url')
 const {setTimeout:pause}=require('node:timers/promises')
-const {openDownloads}=require('../app/mac-downloads.cjs')
+const {openDownloads}=require('../app/downloads.cjs')
 const {openLibrary}=require('../app/library.cjs')
 const {titleID,episodeID}=require('../app/catalog-format.cjs')
-const {downloadNetwork,reserve}=require('../app/mac-download-network.cjs')
+const {downloadNetwork,reserve}=require('../app/download-network.cjs')
 
 const url=titleID('demo','/serie/urlaub')
 const item={url,season:1,episode:1}

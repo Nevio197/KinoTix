@@ -19,6 +19,7 @@ module.exports = {
   forceCodeSigning:Boolean(repository),
   files:privateMac ? ['**/*','!**/*.{pem,key,p8,p12,pfx}'] : ['**/*','!mac-update.json'],
   publish:repository ? [{provider:'github',owner,repo,private:false}] : null,
+  extraResources:[{from:'../assets/startup-intro.mp4',to:'assets/startup-intro.mp4'}],
   win:{
     icon:'../assets/KinoTix.png',
     target:'nsis',
@@ -28,7 +29,6 @@ module.exports = {
   nsis:{oneClick:false,allowElevation:false,createDesktopShortcut:false,deleteAppDataOnUninstall:false},
   mac:{
     icon:'../assets/KinoTix.icns',
-    extraResources:[{from:'../assets/startup-intro.mp4',to:'assets/startup-intro.mp4'}],
     target:['dmg','zip'],
     category:'public.app-category.entertainment',
     extendInfo:{NSLocalNetworkUsageDescription:'KinoTix sucht auf Wunsch nach Fernsehern in deinem lokalen Netzwerk, um Videos dort abzuspielen.'},

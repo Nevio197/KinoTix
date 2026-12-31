@@ -10,11 +10,11 @@ const folder=app.commandLine.getSwitchValue('user-data-dir')
 const root=process.env.KT_PACKAGE || path.resolve('app')
 const output=process.env.QA_OUT
 const restart=Boolean(process.env.QA_RESTART)
-assert(folder && !folder.includes('Application Support') && process.platform==='darwin')
+assert(folder && path.isAbsolute(folder) && !folder.includes('Application Support') && ['darwin','win32'].includes(process.platform))
 fs.mkdirSync(folder,{recursive:true})
 app.setPath('userData',folder)
 app.setPath('sessionData',folder)
-app.dock.hide()
+app.dock?.hide()
 const clip=process.env.QA_VIDEO
 const length=fs.statSync(clip).size
 const stats={requests:0,ranges:[],playing:0,peak:0}
@@ -46,7 +46,7 @@ const server=createServer((req,res)=>{
   stats.peak=Math.max(stats.peak,++stats.playing)
   res.on('close',()=>stats.playing--)
   ;(async()=>{
-    for await(const chunk of fs.createReadStream(clip,{start:offset,highWaterMark:65536})) {
+    for await(const chunk of fs.createReadStream(clip,{start:offset,highWaterMark:length>8000000 ? 262144 : 65536})) {
       if(res.destroyed) break
       res.write(chunk)
       await pause(40)
@@ -80,6 +80,7 @@ async function test(){
   }
   require(path.join(root,'source-check.cjs')).blockedHost=async()=>false
   let win
+  app.on('web-contents-created',(_,contents)=>contents.setAudioMuted(true))
   app.on('browser-window-created',(_,window)=>{
     win=window
     win.webContents.setBackgroundThrottling(false)
@@ -111,7 +112,8 @@ async function test(){
     fs.writeFileSync(path.join(output,name+'.png'),frame.toPNG())
   }
   const state=()=>ui("window.kino.request('download-list')")
-  await ui("document.querySelector('#startup-intro button').click()")
+  await until("document.querySelector('#startup-intro[open] video')?.currentTime>0")
+  await click('#startup-intro button')
   await until("!!document.querySelector('#downloads')")
   if (!restart) {
     await until("document.querySelectorAll('.card').length===2")

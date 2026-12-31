@@ -87,7 +87,6 @@ function openDesktopCatalog(location, ownerLibrary) {
       ]
     },
   })
-  if (process.platform !== 'darwin') return raw
   const knownTitle = url => {
     const profile = ownerLibrary.profile()
     return profile.history[url] || profile.lists.map(list => list.items[url]).find(Boolean) ||
@@ -260,12 +259,11 @@ function applyProgress(records) {
 }
 
 function bindDownloads(location=accountFolder) {
-  if (process.platform!=='darwin') return
   void downloads?.close()
   if (win && !win.isDestroyed()) win.setProgressBar(-1)
   accountFolder=location
   let progressId
-  downloads=require('./mac-downloads.cjs').openDownloads({
+  downloads=require('./downloads.cjs').openDownloads({
     location,library,catalog,network:catalogOptions,
     notify(message) {
       if (win && !win.isDestroyed()) {
@@ -280,7 +278,7 @@ function bindDownloads(location=accountFolder) {
       }
       notify(message)
     },
-    inspect:require('./mac-download-inspect.cjs').inspect,
+    inspect:require('./download-inspect.cjs').inspect,
     playing:id=>playback?.title.offline && playback.episode.id===id,
   })
 }
@@ -372,7 +370,7 @@ function recoverVariant(info, mediaFailed = false) {
   }
   clearInterval(timer)
   info.failed=true
-  const primary=process.platform==='darwin' && !info.title.offline && decodeTitle(info.title.url)
+  const primary=!info.title.offline && decodeTitle(info.title.url)
   if (primary) {
     const excluded=new Set(info.excludedCatalogs)
     excluded.add(info.title.playbackCatalogId || primary.id)
@@ -508,7 +506,7 @@ function mountVariant(title,episode,profile,selection,details,requestID) {
   stop(false)
   player = new WebContentsView({webPreferences:{...webOptions,enableBlinkFeatures:'AudioVideoTracks',
     partition:'kino-public-player',preload:path.join(__dirname,'preload.cjs'),
-    ...(process.platform==='darwin' ? {backgroundThrottling:false} : {})}})
+    backgroundThrottling:false}})
   player.setBackgroundColor('#000000')
   const view = player.webContents
   view.setWindowOpenHandler(()=>({action:'deny'}))
@@ -537,7 +535,7 @@ function mountVariant(title,episode,profile,selection,details,requestID) {
   fullscreen.attach(player,{title:title.title+(title.isSeries?' · S'+episode.season+' F'+episode.episode:''),audio,
     sources:episode.sources.map(value=>({name:value.name,heights:value.variants.map(item=>item.height)})),
     ...selection,next:Boolean(nextEpisode(info)),sleep:sleepAtEnd?'episode':sleepMinutes,segments:[],
-    notice:details.notice ?? (title.offline ? 'Offline · Auf diesem Mac' : title.playbackProvider ? 'Wiedergabe über '+title.playbackProvider : null),
+    notice:details.notice ?? (title.offline ? 'Offline · Auf diesem Gerät' : title.playbackProvider ? 'Wiedergabe über '+title.playbackProvider : null),
     audioChoice:info.audioChoice,audioLanguage:deviceLibrary.audioLanguage(),
     macOS:process.platform==='darwin'})
   void view.loadFile(path.join(__dirname,'media.html'),{hash:encodeURIComponent(variant.url)})
@@ -673,7 +671,7 @@ ipcMain.handle('kino', async (event, action, payload = {}) => {
   if (action === 'catalog-browse') return catalog.browse(payload.id,payload.page)
   if (action === 'catalog-cover') return catalog.cover(payload.url)
   if (action === 'catalog-state') return {sources:catalog.list(),available:catalog!==deviceCatalog && catalog.missingFrom(deviceCatalog).length>0}
-  if (action === 'catalog-open-browser' && process.platform === 'darwin') {
+  if (action === 'catalog-open-browser') {
     const address = catalog.browserAddress(payload.id, payload.title)
     await shell.openExternal(address)
     return
@@ -840,7 +838,7 @@ function createWindow() {
       if (!win.isDestroyed()) win.close()
     })
   })
-  const options = firstWindow && process.platform === 'darwin' ? {query:{intro:'1'}} : {}
+  const options = firstWindow ? {query:{intro:'1'}} : {}
   firstWindow = false
   win.loadFile(path.join(__dirname,'index.html'), options).catch(console.error)
 }

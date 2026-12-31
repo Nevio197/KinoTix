@@ -49,3 +49,23 @@ node scripts/compare-rooms.cjs docs/qa/mac-4.json docs/qa/windows-4.json --pictu
 ```
 
 Die Dateien enthalten ausschließlich relative Zeitstempel, Abspielzustände, Bildnummern und numerische Messwerte. Im Bildmodus ist die Position die Nummer `pic` geteilt durch 24. Im normalen Modus bleibt sie die vom Player gemeldete Zeit `pos`.
+
+## Auswahlrunde und Wiedergabe mit den öffentlichen Updates auf 0.5.1
+
+Im [fünften Lauf](https://github.com/Nevio197/KinoTix/actions/runs/53025224502) kamen die Programmarchive aus den tatsächlich von 0.5.0 auf 0.5.1 aktualisierten Installationen zum Einsatz. Im [automatisierten Ablauf](https://github.com/Nevio197/KinoTix/blob/94aa2e80c5b8fa5b4443468f5ce5f86382976b58/scripts/room-pair.electron.cjs) eröffnete die Mac-App über die Schaltfläche eine Auswahlrunde. Der Gast trat unter Windows per Einladungslink im Eingabefeld bei. Die Pfeiltasten lösten die Abstimmung aus. Nur ein Film war auf beiden Seiten vorhanden. Das Ja des Macs blieb verborgen. Windows stellte den Film zurück, wechselte zur Startseite und öffnete die Runde erneut. „Später“ blieb erhalten. Erst das zweite Ja erzeugte den Treffer, von dem der Gast beide Player zur Quellenprüfung führte.
+
+Nach dem Countdown liefen die gleichen Steuerungs- und Ausfallprüfungen wie im vierten Lauf. Ein gesperrter Gastbefehl wurde abgewiesen. Nach Rücksprung und Wiederverbindung lief die Messung noch 609,8 Sekunden. Beim Verlassen des Macs wurde der Windows-Gast zum Gastgeber. Die Zeitmessung las auf dem Mac 2.549 von 2.549 Bildnummern, auf Windows 2.550 von 2.551. Einmal war beim Sprung im Windows-Player gerade kein Bild verfügbar. Insgesamt gab es 1.525 Paare, davon 1.407 stabil. 1.398 stabile Paare lagen in laufender Wiedergabe, neun in Pausen.
+
+| Vergleich nach dem Einpendeln | Median | 95. Perzentil | Maximum |
+|---|---:|---:|---:|
+| Playerposition mit Zeitkorrektur | 2 ms | 9 ms | 31 ms |
+| Bildnummer mit Zeitkorrektur | 56 ms | 91 ms | 113 ms |
+| Bildnummer ohne Zeitkorrektur | 42 ms | 125 ms | 167 ms |
+| Nach Wiederverbindung, 1.355 stabile Bildpaare mit Zeitkorrektur | 58 ms | 91 ms | 113 ms |
+
+Der beobachtete ungefilterte Abstand zwischen den Bildern erreichte während des absichtlichen Ausfalls und Rücksprungs 17,833 Sekunden. Während des Sprungübergangs betrug der Abstand bei noch als online gemeldeten Antworten bis zu 14,875 Sekunden. Beide Größen beziehen sich auf die absichtliche Änderung der Position während des laufenden Tests. Der größte Abstand der Abfragezeitpunkte stabiler Paare war 79,9 ms.
+
+```sh
+node scripts/compare-rooms.cjs docs/qa/mac-5.json docs/qa/windows-5.json
+node scripts/compare-rooms.cjs docs/qa/mac-5.json docs/qa/windows-5.json --pictures
+```

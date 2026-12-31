@@ -8,6 +8,8 @@ Die unmodifizierte Mac-App 0.5.0 aus dem ersten automatischen Update erhielt ein
 
 Auf dem Mac wechselte der Player bei gedrosseltem Datentransfer nach 6,7 Sekunden von 720p zu 360p und bei stabiler Verbindung nach 46,8 Sekunden zurück. Englischer Ton und deutsche WebVTT-Untertitel blieben erhalten. Ein unpassender Schnitt wurde beim Probeladen verworfen. Ein separater HLS-Test prüfte die Automatik, die manuelle Stufenwahl und das Rückgängigmachen eines unpassenden Quellenwechsels.
 
+Im [Windows-Updatetest](https://github.com/Nevio197/KinoTix/actions/runs/53025224502) wurde 0.5.0 auf einem frischen Windows-x64-Rechner installiert. Die alte App lud 0.5.1 selbst herunter und aktualisierte sich beim Schließen. Nach dem Wiederöffnen bestätigte der Test beide Profile, die Merkliste, die Abspielposition und alle drei Offline-Dateien. Die aktualisierte App bestand anschließend den privaten Film-Match- und [Together-Test](qa/README.md) mit dem Mac über getrennte Netze sowie getrennte HLS- und Dateiversuche mit 720p, 360p und erneuter Hochstufung auf 720p.
+
 Die Windows-Version wird über das [stabile Release](https://github.com/Nevio197/KinoTix/releases/tag/v0.5.1) und die Universal-App über das [separate Mac-Release](https://github.com/Nevio197/KinoTix/releases/tag/mac-v0.5.1) verteilt. Der Mac-Test lief auf Apple Silicon. Beide Architekturen sind im Paket enthalten. Authenticode für Windows, Apple-Notarisierung und ein Test auf einem Intel-Mac bleiben offen.
 
 ## 31. Dezember 2026 · Veröffentlichung von 0.5.0

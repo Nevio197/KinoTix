@@ -79,7 +79,9 @@ download_jar "$zxing" 'https://repo.maven.apache.org/maven2/com/google/zxing/cor
 download_jar "$re2j" 'https://repo.maven.apache.org/maven2/com/google/re2j/re2j/1.8/re2j-1.8.jar' \
     7b52c72156dd7f98b3237a5b35c1d34fba381b21048c89208913ad80a45dfbd7
 
-mkdir -p "$work/generated" "$work/classes" "$work/dex" "$work/assets/licenses"
+mkdir -p "$work/generated" "$work/classes" "$work/dex" "$work/assets/licenses" "$work/res/raw"
+cp -R "$src/res/." "$work/res/"
+cp "$project/assets/startup-intro.mp4" "$work/res/raw/startup_intro.mp4"
 unzip -p "$jsoup" META-INF/jsoup/LICENSE > "$work/assets/licenses/jsoup.txt"
 cp "$project/firetv/licenses/zxing.txt" "$project/firetv/licenses/zxing-notice.txt" \
     "$project/firetv/licenses/re2j.txt" "$work/assets/licenses/"
@@ -99,9 +101,9 @@ with open(sys.argv[2], 'w') as target:
     json.dump({'url': url.rstrip('/'), 'publishableKey': key}, target)
 PY
 fi
-"$tools/aapt2" compile --dir "$src/res" -o "$work/resources.zip"
+"$tools/aapt2" compile --dir "$work/res" -o "$work/resources.zip"
 "$tools/aapt2" link -I "$platform" --manifest "$src/AndroidManifest.xml" \
-    --java "$work/generated" -A "$work/assets" --min-sdk-version 25 --target-sdk-version 34 \
+    --java "$work/generated" -A "$work/assets" -0 mp4 --min-sdk-version 25 --target-sdk-version 34 \
     --version-code "$version_code" --version-name "$version" -o "$work/unsigned.apk" "$work/resources.zip"
 sources=()
 while IFS= read -r -d '' filename; do sources+=("$filename"); done < <(find "$src/java" "$work/generated" -name '*.java' -print0)

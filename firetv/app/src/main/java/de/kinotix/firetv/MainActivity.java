@@ -25,11 +25,13 @@ import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.VideoView;
 
 import com.google.zxing.BarcodeFormat;
 import com.google.zxing.WriterException;
@@ -62,7 +64,7 @@ public final class MainActivity extends Activity {
     private static final int MUTED = 0xffc2b8d0;
     private static final int PICK_FILE = 18;
     private static final int POSTER_LIMIT = 3 * 1024 * 1024;
-    private enum Page { HOME, SAVED, SEARCH, DETAIL, SOURCES, PROFILES, SETTINGS, ACCOUNT, PLAYER }
+    private enum Page { INTRO, HOME, SAVED, SEARCH, DETAIL, SOURCES, PROFILES, SETTINGS, ACCOUNT, PLAYER }
     private interface Task<T> { T run() throws Exception; }
     private interface Result<T> { void accept(T result); }
     private static final class Choice {
@@ -106,6 +108,8 @@ public final class MainActivity extends Activity {
     private TextView updateReport;
     private ProgressBar updateProgress;
     private TvPlayer player;
+    private VideoView startupIntro;
+    private final Runnable endIntro = this::finishStartupIntro;
     private TvLibrary.Episode playingEpisode;
     private List<Choice> choices = Collections.emptyList();
     private int choiceIndex;
@@ -135,7 +139,8 @@ public final class MainActivity extends Activity {
         account = new TvAccount(this, this::onAccount);
         sync = new TvSync(account, this::onSync);
         updates = new TvUpdates(this, this::renderUpdate);
-        showHome();
+        if (savedState == null) showStartupIntro();
+        else showHome();
         account.start();
         updates.check();
     }
@@ -144,6 +149,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         foreground = true;
         enterImmersive();
+        if (startupIntro != null) startupIntro.start();
         if (player != null) player.resumeFromBackground();
         if (sync != null) sync.now();
     }
@@ -159,19 +165,66 @@ public final class MainActivity extends Activity {
                 | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
     }
 
+    private void showStartupIntro() {
+        page = Page.INTRO;
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(Color.BLACK);
+        VideoView clip = new VideoView(this);
+        startupIntro = clip;
+        clip.setFocusable(false);
+        frame.addView(clip, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        Button skip = button("Überspringen", this::finishStartupIntro);
+        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.RIGHT);
+        corner.setMargins(0, 0, dp(32), dp(20));
+        frame.addView(skip, corner);
+        setContentView(frame);
+        skip.requestFocus();
+        clip.setOnCompletionListener(media -> finishStartupIntro());
+        clip.setOnErrorListener((media, what, extra) -> {
+            finishStartupIntro();
+            return true;
+        });
+        clip.setOnPreparedListener(media -> {
+            if (startupIntro != clip) return;
+            handler.removeCallbacks(endIntro);
+            handler.postDelayed(endIntro, Math.max(0, media.getDuration()) + 5000L);
+        });
+        handler.postDelayed(endIntro, 10000);
+        clip.setVideoURI(Uri.parse("android.resource://" + getPackageName() + "/" + R.raw.startup_intro));
+    }
+
+    private void finishStartupIntro() {
+        if (startupIntro == null) return;
+        releaseStartupIntro();
+        showHome();
+    }
+
+    private void releaseStartupIntro() {
+        handler.removeCallbacks(endIntro);
+        if (startupIntro == null) return;
+        startupIntro.setOnCompletionListener(null);
+        startupIntro.setOnErrorListener(null);
+        startupIntro.setOnPreparedListener(null);
+        startupIntro.stopPlayback();
+        startupIntro = null;
+    }
+
     @Override protected void onPause() {
         foreground = false;
+        if (startupIntro != null) startupIntro.pause();
         cancelNextEpisode();
         if (player != null) player.pauseForBackground();
         super.onPause();
     }
 
     @Override protected void onStop() {
+        if (startupIntro != null) finishStartupIntro();
         if (player != null) player.stopForBackground();
         super.onStop();
     }
 
     @Override protected void onDestroy() {
+        releaseStartupIntro();
         cancelNextEpisode();
         if (player != null) player.release();
         if (sync != null) sync.close();
@@ -190,7 +243,9 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (player != null) {
+        if (startupIntro != null) {
+            finishStartupIntro();
+        } else if (player != null) {
             closePlayer();
         } else if (page == Page.DETAIL) {
             backFromDetail();
@@ -956,7 +1011,7 @@ public final class MainActivity extends Activity {
             library = owner == null ? guestLibrary : new TvLibrary(this, owner);
             sync.bind(owner, library);
             if (page == Page.ACCOUNT) showAccount();
-            else showHome();
+            else if (page != Page.INTRO) showHome();
         } else if (page == Page.ACCOUNT) showAccount();
     }
 

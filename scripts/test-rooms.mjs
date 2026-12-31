@@ -85,8 +85,43 @@ export async function check({invoke,admin}) {
   assert.equal(yes(await call(2,'state')).members.length,3)
   yes(await call(2,'leave'))
   fail(await call(2,'state'),'denied')
+  // Verify a blocked decoder can pause at its actual frame. Exercise the
+  // public time base with real RPCs, or advance only the test room locally.
+  let probe=quiet
+  const stall=async (seat,lockedRoom,offset,expected,revision='current',lag=0.45)=>{
+    if (probe.locked!==lockedRoom)
+      probe=yes(await call(0,'lock',{locked:lockedRoom,rev:probe.rev}))
+    const play=yes(await call(0,'play',{position:20,rev:probe.rev}))
+    assert.equal(play.playing,true)
+    if (admin) {
+      await admin("update kinotix_social.rooms set at_ms=floor(extract(epoch from clock_timestamp())*1000)-"+
+        Math.round(lag*1000)+" where id='"+room+"'")
+    } else await new Promise(resolve=>setTimeout(resolve,play.at-play.now+lag*1000))
+    const payload={buffering:true,position:20+offset}
+    if (revision!=='legacy') payload.rev=play.rev-(revision==='current'?0:1)
+    const paused=yes(await call(seat,'buffer',payload))
+    assert.equal(paused.playing,false)
+    if(expected) assert.equal(paused.position,payload.position)
+    else {
+      assert.ok(paused.position>=20+lag-.05)
+      assert.notEqual(paused.position,payload.position)
+      assert.ok(paused.position<=20+lag+2)
+    }
+    probe=yes(await call(seat,'buffer',{buffering:false}))
+    assert.equal(probe.playing,true)
+    assert.equal(probe.position,paused.position)
+  }
+  await stall(0,true,.125,true)
+  await stall(1,true,.125,false)
+  await stall(1,false,.125,true)
+  await stall(1,false,.125,false,'old')
+  await stall(1,false,.125,false,'legacy')
+  await stall(1,false,-.1,false)
+  await stall(1,false,10,false)
+  await stall(1,false,.125,false,'current',3.3)
+  console.log('Buffer anchors: current frame, lock, stale revision, legacy, last command and time bounds OK')
   const other={...media,season:1,episode:2}
-  const next=yes(await call(0,'change',{media:other,rev:quiet.rev}))
+  const next=yes(await call(0,'change',{media:other,rev:probe.rev}))
   assert.deepEqual(next.media,other);assert.ok(next.members.every(m=>!m.ready));assert.equal(next.started,false)
   fail(await call(1,'ready',ready),'conflict')
   yes(await call(0,'leave'))

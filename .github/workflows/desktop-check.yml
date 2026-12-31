@@ -1,0 +1,29 @@
+name: KinoTix Windows upgrade and playback
+on:
+  push:
+    branches: ['qa/desktop-0.5.0']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install original 0.4.11 on clean runner
+        shell: pwsh
+        run: |
+          $file = "$env:RUNNER_TEMP\old.exe"
+          Invoke-WebRequest "https://github.com/Nevio197/KinoTix/releases/download/v0.4.11/KinoTix-0.4.11-Windows-x64-Setup.exe" -OutFile $file
+          if ((Get-FileHash $file -Algorithm SHA256).Hash -ne 'dad349c42153ae823abb86ffcf07fadf9b136b2e23b8241f829847eaed0b4596') { throw 'Unexpected previous installer hash' }
+          $process = Start-Process -FilePath $file -ArgumentList '/S', '/currentuser' -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw 'Cannot install 0.4.11' }
+          $app = "$env:LOCALAPPDATA\Programs\KinoTix\KinoTix.exe"
+          if (!(Test-Path -LiteralPath $app)) { throw 'Missing 0.4.11 app' }
+          Write-Host "Installed $((Get-Item $app).VersionInfo.ProductVersion)"

@@ -1,3 +1,4 @@
+const {filmFields,trackData,runtime}=require('./film-fields.cjs')
 const fs = require('node:fs')
 const path = require('node:path')
 const { createHash } = require('node:crypto')
@@ -58,6 +59,20 @@ function videoURL(value) {
   return url
 }
 
+function captions(rows,folder) {
+  if (!Array.isArray(rows)) return []
+  return rows.slice(0,8).map((value,index)=>{
+    const file=typeof value?.file==='string'?value.file:''
+    if(!/^[^/\\:\x00-\x1f]{1,140}\.vtt$/i.test(file)) throw Error('Untertitel müssen als VTT im Ordner der Medienliste liegen.')
+    const target=path.join(folder,file)
+    const stat=fs.lstatSync(target,{throwIfNoEntry:false})
+    if(!stat?.isFile() || stat.size>1024*1024 || stat.nlink!==1) throw Error('Untertitel fehlen oder sind zu groß.')
+    const content=fs.readFileSync(target,'utf8').replace(/^\uFEFF/,'')
+    if(!/^WEBVTT(?:\s|$)/.test(content)) throw Error('Untertitel sind kein gültiges WebVTT.')
+    const language=/^[a-z]{2,3}(?:-[a-zA-Z]{2,8})?$/.test(value.language)?value.language:'und'
+    return {language,label:String(value.label || value.language || 'Untertitel '+(index+1)).slice(0,60),content}
+  })
+}
 function localSource(value, folder) {
   const parts=value.split(/[\\/]/)
   if (value.includes(':') || path.isAbsolute(value) || parts.some(part=>!part || part==='.' || part==='..') ||
@@ -96,7 +111,7 @@ function sidecar(filename) {
   try { data=JSON.parse(fs.readFileSync(name,'utf8').replace(/^\uFEFF/,'')) }
   catch { throw Error('Die begleitende KinoTix-Datei ist kein gültiges JSON.') }
   if (!data || typeof data!=='object' || Array.isArray(data)) throw Error('Die begleitende KinoTix-Datei braucht ein JSON-Objekt.')
-  return {...data,segments:segments(data.segments)}
+  return {...data,captions:captions(data.subtitles,parsed.dir),segments:segments(data.segments)}
 }
 
 function sources(input, folder) {
@@ -106,14 +121,15 @@ function sources(input, folder) {
     const variants = source?.variants ?? [source]
     if (!Array.isArray(variants) || !variants.length || variants.length > 10) throw Error('Eine Quelle braucht eine bis zehn Qualitätsstufen.')
     const seen = new Set()
-    return {name,variants:variants.map(variant => {
+    return {name,...trackData(source),variants:variants.map(variant => {
       const {url,file,height=0} = variant ?? {}
       if ((typeof url === 'string') === (typeof file === 'string') || !Number.isInteger(height) || height < 0 || height > 4320) {
         throw Error('Eine Variante braucht entweder url oder file und optional height.')
       }
       if (seen.has(height)) throw Error('Gib jede Auflösung pro Quelle einmal an.')
       seen.add(height)
-      return {url:typeof url==='string' ? videoURL(url).href : localSource(file,folder),height,segments:segments(variant.segments)}
+      return {...trackData(variant),...(variant.hls===true && typeof url==='string' && {hls:true}),
+        url:typeof url==='string' ? videoURL(url).href : localSource(file,folder),height,segments:segments(variant.segments)}
     }).sort((a,b)=>b.height-a.height)}
   })
 }
@@ -139,7 +155,8 @@ function openMedia(folder) {
     const previous = items[url]
     const title = typeof metadata.title === 'string' && metadata.title.trim() || previous?.title || fallback
     const imdb = typeof metadata.imdb === 'string' && /^tt\d{7,12}$/.test(metadata.imdb.trim()) ? metadata.imdb.trim() : previous?.imdb
-    return save({title:title.slice(0,150),url,imdb,source,isSeries:false,segments:metadata.segments})
+    return save({...filmFields(previous),...filmFields(metadata),title:title.slice(0,150),url,imdb,source,isSeries:false,
+      ...(metadata.hls===true && source.startsWith('https:') && {hls:true}),captions:metadata.captions,segments:metadata.segments})
   }
 
   function addURL(value, metadata) {
@@ -180,7 +197,7 @@ function openMedia(folder) {
     const folder = path.dirname(fs.realpathSync(filename))
     const url=mediaHash('list:'+input.id)
     const isSeries=Array.isArray(input.episodes)
-    const raw=isSeries ? input.episodes : [{season:1,episode:1,sources:input.sources,segments:input.segments}]
+    const raw=isSeries ? input.episodes : [{season:1,episode:1,sources:input.sources,segments:input.segments,subtitles:input.subtitles}]
     if (!raw.length || raw.length>500) throw Error('Die Medienliste braucht eine bis 500 Folgen.')
     const seen=new Set()
     const episodes=raw.map(value=>{
@@ -190,10 +207,10 @@ function openMedia(folder) {
         throw Error('Jede Staffel- und Folgennummer muss eindeutig und größer als null sein.')
       }
       seen.add(key)
-      return {id:isSeries?mediaHash(url+':'+key):url,season,episode,sources:sources(value.sources,folder),segments:segments(value.segments)}
+      return {id:isSeries?mediaHash(url+':'+key):url,season,episode,...(runtime(value.runtime)?{runtime:runtime(value.runtime)}:{}),sources:sources(value.sources,folder),captions:captions(value.subtitles,folder),segments:segments(value.segments)}
     }).sort((a,b)=>a.season-b.season || a.episode-b.episode)
     const imdb = typeof input.imdb==='string' && /^tt\d{7,12}$/.test(input.imdb) ? input.imdb : undefined
-    return save({url,title:input.title.trim().slice(0,150),imdb,isSeries,episodes})
+    return save({...filmFields(input),url,title:input.title.trim().slice(0,150),imdb,isSeries,episodes})
   }
 
   return {
@@ -212,8 +229,8 @@ function openMedia(folder) {
 }
 
 function episodeEntries(item) {
-  return item.episodes ?? [{id:item.url,season:1,episode:1,segments:item.segments,
-    sources:[{name:'Originalquelle',variants:[{url:item.source,height:0}]}]}]
+  return item.episodes ?? [{id:item.url,season:1,episode:1,segments:item.segments,captions:item.captions,
+    sources:[{name:'Originalquelle',variants:[{url:item.source,height:0,...(item.hls && {hls:true})}]}]}]
 }
 
 function mediaView(find, visible) {
@@ -224,8 +241,8 @@ function mediaView(find, visible) {
   }
   function detail(id) {
     const item=requireItem(id)
-    const {source,episodes,segments,...metadata}=item
-    return {...metadata,episodes:episodeEntries(item).map(({id,season,episode})=>({id,season,episode}))}
+    const {source,episodes,segments,captions,...metadata}=item
+    return {...metadata,episodes:episodeEntries(item).map(({id,season,episode,runtime})=>({id,season,episode,...(runtime?{runtime}:{})}))}
   }
   return {
     detail,
@@ -248,10 +265,12 @@ function openAccountMedia(folder, device) {
   const savedRecords=Array.isArray(saved) ? saved : saved?.records
   let records=new Map((Array.isArray(savedRecords) ? savedRecords : []).map(mediaRecord).filter(Boolean).map(row=>[row.id,row]))
   let annotations=Object.fromEntries(Object.entries(saved?.annotations ?? {}).filter(([id,value])=>mediaID(id) && imdbID.test(value)))
+  const playlists=new Set((Array.isArray(saved?.playlists)?saved.playlists:[]).filter(mediaID))
   const item=row=>row && !row.removed ? {url:row.id,source:row.url,title:row.title,isSeries:false,accountLink:true,
+    ...((playlists.has(row.id)||device.rawItem(row.id)?.hls) && {hls:true}),
     imdb:annotations[row.id] ?? device.rawItem(row.id)?.imdb} : undefined
   function save(next,notes=annotations) {
-    fs.writeFileSync(file+'.tmp',JSON.stringify({records:[...next.values()],annotations:notes}),{mode:0o600})
+    fs.writeFileSync(file+'.tmp',JSON.stringify({records:[...next.values()],annotations:notes,playlists:[...playlists]}),{mode:0o600})
     fs.renameSync(file+'.tmp',file)
     records=next
     annotations=notes
@@ -296,6 +315,12 @@ function openAccountMedia(folder, device) {
   return {
     ...mediaView(find,visible),
     addFile:device.addFile,addList:device.addList,apply,makeLink,copyable,
+    setPlaylist(id,enabled) {
+      if(!mediaID(id) || playlists.has(id)===enabled || !records.has(id)) return
+      if(enabled) playlists.add(id)
+      else playlists.delete(id)
+      save(records)
+    },
     annotate(id,imdb) {
       if (!mediaID(id) || typeof imdb!=='string' || !imdbID.test(imdb) || annotations[id]===imdb) return
       save(records,{...annotations,[id]:imdb})

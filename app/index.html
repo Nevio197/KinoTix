@@ -3,16 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; script-src 'self'; style-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; media-src 'self' https: blob:; script-src 'self'; style-src 'self'">
 <title>KinoTix</title>
 <link rel="icon" href="art/mark.png">
 <link rel="stylesheet" href="style.css">
 <script src="search-suggestions.js" defer></script>
 <script src="downloads.js" defer></script>
+<link rel="stylesheet" href="experience.css">
+<script src="community.js" defer></script>
+<script src="vendor/mp4box.js" defer></script>
+<script src="trailer-stream.js" defer></script>
+<script src="experience.js" defer></script>
+<script src="travel.js" defer></script>
 <script src="ui.js" defer></script>
 </head>
 <body>
 <svg class="icon-definitions" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="icon-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2m-1-15a3.5 3.5 0 0 1 0 6.5m3 2a5 5 0 0 1 4 5V20"/></symbol>
   <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
   <symbol id="icon-offline" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
   <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m3.5 0-1 13a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2L5.5 6M10 10v7m4-7v7"/></symbol>
@@ -39,6 +46,7 @@
     <nav class="main-nav" aria-label="Hauptnavigation">
       <button id="home-tab" data-section="home" aria-current="page">Mediathek</button>
       <button id="collections" data-section="lists">Merkliste</button>
+      <button id="together" data-section="together" title="KinoTix Together" aria-label="KinoTix Together"><svg class="icon" aria-hidden="true"><use href="#icon-people"></use></svg><span>Together</span></button>
     </nav>
     <form id="search" role="search">
       <label class="sr-only" for="query">Film oder Serie suchen</label>

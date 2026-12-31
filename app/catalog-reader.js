@@ -40,6 +40,47 @@
     }
     return poster
   }
+  // Treat only a declared audio language as playback metadata. UI language,
+  // origin country, subtitle tracks and the language of a trailer do not count.
+  const attributes=node=>{
+    const value=key=>node?.getAttribute('data-'+key) || ''
+    const data={}
+    const id=value('imdb')
+    if (/^tt\d{7,12}$/.test(id)) data.imdb=id
+    if (/^\d{4}$/.test(value('year'))) data.year=Number(value('year'))
+    if (/^\d{1,4}$/.test(value('runtime'))) data.runtime=Number(value('runtime'))
+    if (value('audio-language')) data.language=value('audio-language')
+    if (value('edition')) data.edition=value('edition')
+    if (value('genres')) data.genres=value('genres')
+    return data
+  }
+  const schema=title=>{
+    const normalize=v=>normalizeTitle(String(v||'').replace(/\s*[([]\d{4}[)\]]\s*$/,''))
+    const matches=[]
+    for (const script of find(doc,'script[type="application/ld+json"]').slice(0,12)) {
+      try {
+        const obj=JSON.parse(script.textContent.slice(0,130000))
+        const list=Array.isArray(obj)?obj:obj['@graph'] || [obj]
+        for (const f of list.slice(0,40)) {
+          if(!['Movie','TVSeries'].includes(f?.['@type']) || !title || normalize(f.name)!==normalize(title)) continue
+          const y=Number(String(f.datePublished || '').slice(0,4))
+          if (y && year(title) && y!==year(title)) continue
+          const info={}
+          if (y) info.year=y
+          const time=String(f.duration || '').match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/)
+          if (time) info.runtime=(Number(time[1])||0)*60+(Number(time[2])||0)+Math.ceil((Number(time[3])||0)/60)
+          if (f.genre) info.genres=f.genre
+          if (f.audioLanguage) info.language=f.audioLanguage
+          for (const url of [f.sameAs].flat().slice(0,10)) {
+            const id=String(url).match(/^https:\/\/(?:www\.)?imdb\.com\/title\/(tt\d{7,12})(?:[/?#]|$)/)?.[1]
+            if (id) info.imdb=id
+          }
+          matches.push(info)
+        }
+      } catch {}
+    }
+    return matches.length===1?matches[0]:{}
+  }
   if (rules.cover) {
     return image(pick(doc,rules.cover)) || absolute(pick(doc,'meta[property="og:image"]')?.getAttribute('content'))
   }
@@ -49,7 +90,7 @@
       items:find(doc,items).slice(0,200).map(node=>{
         const title=text(node) || node.getAttribute('title') || node.querySelector('img')?.getAttribute('alt') || ''
         const url=absolute(node.getAttribute('href'))
-        return {title,url,poster:listingPoster(node,title,url),year:year(title)}
+        return {title,url,poster:listingPoster(node,title,url),year:year(title),...attributes(node.closest('article,.short')),...attributes(node)}
       })}
   }
   function literalSource(input) {
@@ -195,6 +236,8 @@
     const field=rules.detail
     const title=text(pick(doc,field.title))
     const imdb=pick(doc,field.imdb)?.getAttribute('href')?.match(/tt\d{7,12}/)?.[0]
+    const info={...schema(title),...attributes(doc.body),...attributes(pick(doc,field.title))}
+    if (imdb && info.imdb && imdb!==info.imdb) { delete info.imdb;delete info.year }
     const episodes=new Map()
     const add=(season,episode,value)=>{
       const url=absolute(value)
@@ -228,7 +271,7 @@
     }
     const description=pick(doc,field.description)?.cloneNode(true)
     description?.querySelectorAll('script,style,img').forEach(node=>node.remove())
-    return {ready:Boolean(title && (episodes.size || html!==undefined || doc.readyState==='complete')),title,year:year(title),imdb,
+    return {ready:Boolean(title && (episodes.size || html!==undefined || doc.readyState==='complete')),title,year:year(title),...info,imdb:imdb||info.imdb,
       poster:image(pick(doc,field.poster)) || absolute(pick(doc,'meta[property="og:image"]')?.getAttribute('content')),
       description:text(description).replace(/\s+/g,' ').slice(0,600),
       isSeries:Boolean(field.seriesPrefix && new URL(base).pathname.startsWith(field.seriesPrefix)) || episodes.size>1,

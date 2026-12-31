@@ -2,6 +2,7 @@ const fs = require('node:fs')
 const {pipeline} = require('node:stream/promises')
 const {https, decodeTitle} = require('./catalog-format.cjs')
 const {request} = require('./source-check.cjs')
+const {approvedHandoff} = require('./playback-network.cjs')
 
 const reserve = 512 * 1024 * 1024
 const extensions = new Map([
@@ -43,10 +44,15 @@ function checkSpace(folder, remaining) {
 
 // The renderer never supplies a URL, a filesystem path or HTTP headers.
 // Follow only hops allowed by the actual playback catalog, including after failover.
-function downloadNetwork({catalog, network, folder}) {
+function downloadNetwork({catalog, network, folder,media}) {
   async function open(candidate, method, headers, signal) {
     const {source,url} = candidate
-    if (!catalog.records().some(row=>row.source===source)) throw new DownloadError('Der Katalog wurde geändert.')
+    if (candidate.direct) {
+      // Only a URL selected from the registered title and exact local episode.
+      const {url:ref,season,episode}=candidate.direct
+      const registered=media?.episode(ref,season,episode)
+      if(!registered?.sources.some(s=>s.variants.some(v=>v.url===url))) throw new DownloadError('Der Videolink ist nicht mehr in der Mediathek.')
+    } else if (!catalog.records().some(row=>row.source===source)) throw new DownloadError('Der Katalog wurde geändert.')
     // Some video hosts hand the actual bytes to a numbered CDN node. Allow
     // this narrow server-side handoff only, never arbitrary third-party URLs.
     const hosts=[...source.mediaHosts]
@@ -56,12 +62,8 @@ function downloadNetwork({catalog, network, folder}) {
         await response.body?.cancel().catch(()=>{})
         return network.fetcher(address,{...options,method,headers:{},download:true})
       }
-      if (response.status===302 && /^(?:www\.)?incvideo1\.online$/.test(new URL(address).hostname)) {
-        try {
-          const next=https(response.headers.get('location'))
-          if (!next.port && /^[a-z]\d{1,4}\.filevideo1\.com$/.test(next.hostname)) hosts.push(next.hostname)
-        } catch { /* The normal redirect checks below reject invalid targets. */ }
-      }
+      const next=response.headers.get('location')
+      if (approvedHandoff(address,next,response.status)) hosts.push(https(next).hostname)
       return response
     }
     const result = await network.withDnsFallback(
@@ -91,16 +93,20 @@ function downloadNetwork({catalog, network, folder}) {
 
   async function options(item, signal) {
     const {url,season,episode}=item
-    const {title,episode:resolved}=await catalog.playback(url,season,episode,item)
+    const direct=media && /^media:[a-f0-9]{64}$/.test(url) ? {url,season,episode}:null
+    const {title,episode:resolved}=direct ? {title:media.detail(url),episode:media.episode(url,season,episode)}:
+      await catalog.playback(url,season,episode,item)
     signal.throwIfAborted()
-    const id=title.playbackCatalogId || decodeTitle(url).id
-    const source=catalog.records().find(row=>row.id===id)?.source
-    if (!source) throw new DownloadError('Dieser Katalog ist nicht verfügbar.')
+    const id=!direct && (title.playbackCatalogId || decodeTitle(url).id)
+    const source=direct?null:catalog.records().find(row=>row.id===id)?.source
+    if (!direct && !source) throw new DownloadError('Dieser Katalog ist nicht verfügbar.')
     const seen=new Set(), files=[]
-    for (const variant of resolved.sources.flatMap(entry=>entry.variants)) {
-      if (seen.has(variant.url) || !source.mediaHosts.includes(https(variant.url).hostname)) continue
+    for (const variant of resolved?.sources.flatMap(entry=>entry.variants) || []) {
+      if(seen.has(variant.url) || !variant.url.startsWith('https://')) continue
+      const address=https(variant.url)
+      if (/\.(?:m3u8|mpd)$/i.test(address.pathname) || (source && !source.mediaHosts.includes(address.hostname))) continue
       seen.add(variant.url)
-      files.push({source,url:variant.url,height:variant.height})
+      files.push({source:source || {mediaHosts:[address.hostname]},direct,url:variant.url,height:variant.height})
       if (files.length===12) break
     }
     if (!files.length) throw new DownloadError('Keine herunterladbare Videodatei gefunden.')
@@ -151,6 +157,7 @@ function downloadNetwork({catalog, network, folder}) {
       }
       const total=response.status===206 ? partial.total : (length || file.bytes)
       if (total && file.bytes && total!==file.bytes) throw new DownloadError('Die Dateigröße hat sich geändert. Bitte versuche es erneut.')
+      if (job.tripLimit && total>job.tripLimit) throw new DownloadError('Die Datei überschreitet das Reisebudget. Stelle das Paket erneut zusammen.')
       checkSpace(folder,Math.max(0,total-(local?.isFile() ? local.size : 0)))
       limit.throwIfAborted()
       if (!offset) fs.rmSync(part,{force:true})
@@ -163,6 +170,7 @@ function downloadNetwork({catalog, network, folder}) {
         for await (const chunk of stream) {
           timer.refresh()
           job.bytes+=chunk.byteLength
+          if(job.tripLimit && job.bytes>job.tripLimit) throw new DownloadError('Die Datei ist größer als im Reisepaket vorgesehen.')
           if (total && job.bytes>total) throw new DownloadError('Die Datei ist größer als angekündigt.')
           if (job.bytes-checkedAt>budget) throw new DownloadError('Zu wenig Speicherplatz. KinoTix lässt 512 MiB frei.')
           if (job.bytes-checkedAt>=8*1024*1024) {

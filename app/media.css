@@ -218,3 +218,6 @@ select:disabled { color: var(--secondary); opacity: .8; }
 @media (prefers-reduced-motion: reduce) {
   #controls, #seek::-webkit-slider-thumb { transition: none; }
 }
+#party-count { position:fixed; inset:0; display:grid; place-items:center; color:white; font-weight:730; font-size:clamp(54px,20vmin,180px); background:#07172780; pointer-events:none; text-shadow:0 6px 48px #02101d }
+#party-count[hidden] { display:none }
+#party-status { font-weight:550; margin-left:auto; padding:7px 12px; background:#142033cf; color:#d5eaff; border-radius:12px; font-size:clamp(11px,1.25vw,14px) }

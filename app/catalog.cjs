@@ -1,3 +1,4 @@
+const {filmFields}=require('./film-fields.cjs')
 const fs=require('node:fs')
 const path=require('node:path')
 const {readSitemap}=require('./catalog-sitemap.cjs')
@@ -31,7 +32,7 @@ function cleanRow(raw,source) {
   const title=clean(raw?.title,180)
   const id=url && titleID(source.id,url.pathname)
   if (!id || !title) return null
-  return {url:id,title,poster:safeURL(raw.poster)?.href ?? '',year:Number(raw.year)||null,
+  return {...filmFields(raw),...(reliableID(raw.imdb)?{imdb:raw.imdb}:{}),url:id,title,poster:safeURL(raw.poster)?.href ?? '',year:filmFields(raw).year||null,
     provider:source.name,isSeries:raw.isSeries===true || Boolean(source.detail.seriesPrefix && url.pathname.startsWith(source.detail.seriesPrefix))}
 }
 
@@ -382,7 +383,7 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
   async function resolve(source,address,index) {
     const url=safeURL(address)
     if (!url) return null
-    if (source.mediaHosts.includes(url.hostname) && /\.(?:mp4|m4v|webm|mov|ogv)$/i.test(url.pathname)) {
+    if (source.mediaHosts.includes(url.hostname) && /\.(?:mp4|m4v|webm|mov|ogv|m3u8)$/i.test(url.pathname)) {
       return {name:'Quelle '+(index+1),variants:[{url:url.href,height:0}]}
     }
     const matching=items=>Array.isArray(items) && items.some(item=>safeURL(item.url,source.mediaHosts))
@@ -462,6 +463,24 @@ function openCatalog(folder,{makeView,makeParser,fetcher=fetch,detectBlock=block
     records:()=>[...records.values()],apply,importFile,importSource,
     missingFrom:other=>other.records().filter(row=>row.source && !findSource(row.id)).map(row=>row.source),
     browserAddress,searchResults,shelfRows,localSearchRows,
+    async availableRows() {
+      const result=new Map()
+      await Promise.all(visible().map(async source=>{
+        const live=shelves.get(source.id)?.items || []
+        const indexRows=await readIndex(source).catch(()=>[])
+        if (findSource(source.id)!==source) return
+        for (const row of [...live,...indexRows]) {
+          if (result.size>=45000) break
+          if (!row || result.has(row.url)) continue
+          const cached=titles.get(row.url)?.value
+          if (cached) {
+            const {episodes,...metadata}=cached
+            result.set(row.url,{...row,...metadata})
+          } else result.set(row.url,row)
+        }
+      }))
+      return [...result.values()]
+    },
     pageBookmark(id,address,label) {
       const source=findSource(id)
       const url=safeURL(address)

@@ -12,6 +12,8 @@ const preview = byID('seek-preview')
 const previewFrame = byID('preview-frame')
 const audioTrack = byID('audio-track')
 const audioTracks = video.audioTracks
+const subtitleTrack = byID('subtitle-track')
+let adaptive,subtitlesKey,subtitleChosen=false
 const pip = byID('pip')
 const languageLabels = new Intl.DisplayNames(['de'],{type:'language'})
 const labels={intro:'Intro',recap:'Rückblick',outro:'Abspann',post_credits:'Abspannszene'}
@@ -104,7 +106,7 @@ function updatePosition(position) {
 }
 function updateTime() {
   const ready=state.ready && Number.isFinite(video.duration) && video.duration>0
-  seek.disabled=!ready
+  seek.disabled=!ready || !!state.together?.locked
   if (!seek.matches(':active')) {
     seek.max=ready?video.duration:1
     seek.value=video.currentTime
@@ -129,14 +131,73 @@ function fill(node, entries, selected) {
   node.disabled=options.length<2
 }
 function updateOptions() {
-  const key=JSON.stringify([state.sources,state.source,state.quality,video.videoHeight])
-  if (key===optionsKey || !state.sources?.length) return
-  optionsKey=key
-  fill(source,state.sources.map((value,index)=>({value:index,label:value.name})),state.source)
+  if (!state.sources?.length) return
   const row=state.sources[state.source]
-  fill(quality,row.heights.map((height,index)=>({value:index,label:height?height+'p':
-    video.videoHeight?'Original · '+video.videoHeight+'p':'Original'})),state.quality)
+  const heights=adaptive?.heights || row.heights
+  const playing=adaptive?adaptive.current:state.quality
+  const selected=adaptive?adaptive.manual:state.automatic?-1:state.quality
+  const current=heights[playing] || video.videoHeight
+  const key=JSON.stringify([state.sources,state.source,selected,heights,current])
+  if (key===optionsKey) return
+  optionsKey=key
+  fill(source,state.sources.map((v,index)=>({value:index,label:v.name})),state.source)
+  const choices=heights.map((height,index)=>({value:index,label:height?height+'p':
+    video.videoHeight?'Original · '+video.videoHeight+'p':'Original'}))
+  choices.unshift({value:-1,label:'Automatisch'+(current?' · '+current+'p':'')})
+  fill(quality,choices,selected)
 }
+let captionsLoaded=false
+async function addCaptions() {
+  if(captionsLoaded || !state.captions?.length || adaptive) return
+  captionsLoaded=true
+  const tracks=await send('captions')
+  if(!Array.isArray(tracks)) return
+  for (const row of tracks) {
+    const track=document.createElement('track')
+    track.kind='subtitles'
+    track.label=row.label
+    track.srclang=row.language
+    track.src=URL.createObjectURL(new Blob([row.content],{type:'text/vtt'}))
+    track.addEventListener('load',updateSubtitles)
+    video.append(track)
+  }
+  updateSubtitles()
+}
+function subtitleList() {
+  return adaptive?.subtitles || Array.from(video.textTracks || []).filter(t=>t.kind==='subtitles'||t.kind==='captions')
+}
+function setCaption(index) {
+  if(adaptive) adaptive.caption(index)
+  else subtitleList().forEach((t,i)=>{t.mode=i===index?'showing':'disabled'})
+}
+function updateSubtitles() {
+  const tracks=subtitleList()
+  byID('subtitle-field').hidden=!tracks.length
+  if(!tracks.length)return
+  const selected=adaptive?adaptive.subtitleIndex:tracks.findIndex(t=>t.mode==='showing')
+  const entries=[{value:-1,label:'Aus'},...tracks.map((t,i)=>({value:i,label:t.label || t.language || 'Untertitel '+(i+1)}))]
+  const key=JSON.stringify(entries)
+  if (subtitlesKey!==key) {fill(subtitleTrack,entries,selected);subtitlesKey=key}
+  else subtitleTrack.value=selected
+  const choice=state.subtitleChoice
+  if (!subtitleChosen && choice) {
+    const index=choice.index<0?-1:tracks.findIndex(t=>t.language===choice.language && t.label===choice.label)
+    const replacement=index<0 && choice.index>=0 ? tracks.findIndex(t=>t.language && t.language===choice.language) : index
+    if(replacement>=0 || choice.index<0) {
+      subtitleChosen=true
+      if(selected!==replacement)setCaption(replacement)
+      subtitleTrack.value=replacement
+    }
+  }
+}
+subtitleTrack.addEventListener('change',()=>{
+  const index=Number(subtitleTrack.value)
+  subtitleChosen=true
+  const track=subtitleList()[index]
+  setCaption(index)
+  void send('subtitle-track',{index,label:track?.label || '',language:track?.language || ''})
+})
+for(const event of ['change','addtrack','removetrack'])video.textTracks?.addEventListener(event,updateSubtitles)
 function normalizedLanguage(value) {
   if (!value || value==='und') return ''
   if (/^(de|deu|ger)(-|$)/i.test(value)) return 'de'
@@ -145,6 +206,7 @@ function normalizedLanguage(value) {
 function chooseAudio(index, tracks) {
   const chosen=tracks[index]
   if (!chosen) return false
+  if(adaptive?.audio.length){adaptive.audioIndex(index);return true}
   chosen.enabled=true
   for (const track of tracks) if (track!==chosen && track.enabled) track.enabled=false
   return chosen.enabled
@@ -152,7 +214,7 @@ function chooseAudio(index, tracks) {
 function preferredAudioIndex(tracks) {
   const choice=state.audioChoice
   if (choice) {
-    const sameLanguage=track=>normalizedLanguage(track?.language)===choice.language
+    const sameLanguage=track=>normalizedLanguage(track?.language)===normalizedLanguage(choice.language)
     const exact=track=>sameLanguage(track) && track?.label?.trim()===choice.label
     if (choice.label) {
       if (exact(tracks[choice.index])) return choice.index
@@ -166,15 +228,15 @@ function preferredAudioIndex(tracks) {
   return tracks.findIndex(track=>normalizedLanguage(track.language)===language)
 }
 function updateAudioTracks() {
-  const tracks=Array.from(audioTracks ?? [])
+  const tracks=adaptive?.audio.length?adaptive.audio:Array.from(audioTracks ?? [])
   byID('audio-field').hidden=tracks.length<2
   if (tracks.length<2) return
-  const selected=tracks.findIndex(track=>track.enabled)
+  const selected=adaptive?.audio.length?adaptive.selected:tracks.findIndex(track=>track.enabled)
   if (!audioChoiceMade && state.title && video.readyState>=1) {
     const index=preferredAudioIndex(tracks)
     if (index>=0 && (selected===index || chooseAudio(index,tracks))) audioChoiceMade=true
   }
-  const current=tracks.findIndex(track=>track.enabled)
+  const current=adaptive?.audio.length?adaptive.selected:tracks.findIndex(track=>track.enabled)
   const entries=tracks.map((track,index)=>{
     const code=normalizedLanguage(track.language)
     const label=code?languageLabels.of(code):''
@@ -208,7 +270,7 @@ function drawPreview() {
   positionPreview(pointerTime)
 }
 function loadPreview() {
-  if (previewUnavailable || pointerTime===undefined || !video.currentSrc) return
+  if (adaptive || previewUnavailable || pointerTime===undefined || !video.currentSrc) return
   if (!previewMedia) {
     // Leave the preview decoder outside the player document and start only on a deliberate hover.
     previewMedia=document.createElement('video')
@@ -277,6 +339,13 @@ function render(next) {
   state=next
   document.body.classList.toggle('mac-player',state.macOS===true)
   byID('title').textContent=state.title || ''
+  const party=state.together
+  byID('party-count').hidden=!party?.count
+  byID('party-count').textContent=party?.count || ''
+  byID('party-status').hidden=!party
+  byID('party-status').textContent=party?.locked?'Host steuert · '+party.text:party?.text || ''
+  byID('play').disabled=Boolean(party?.locked)
+  byID('next').disabled=Boolean(party?.locked)
   byID('next').hidden=!state.next
   byID('countdown').hidden=!state.countdown
   byID('remaining').textContent=state.countdown?'Nächste Folge in '+state.countdown+' s':''
@@ -305,6 +374,8 @@ function render(next) {
   byID('timer').dataset.on=String(state.sleep!=null)
   updateOptions()
   updateAudioTracks()
+  void addCaptions()
+  updateSubtitles()
   updateTime()
   if (state.fullscreen!==previous.fullscreen || state.countdown!==previous.countdown ||
       state.undo!==previous.undo || state.marker!==previous.marker || state.error!==previous.error) wake()
@@ -318,10 +389,17 @@ for (const [id,action] of Object.entries({back:'back',play:'toggle',mute:'mute',
 }
 byID('timer').addEventListener('click',()=>togglePanel('timer'))
 byID('options').addEventListener('click',()=>togglePanel('options'))
-source.addEventListener('change',()=>void send('source',Number(source.value)))
-quality.addEventListener('change',()=>void send('quality',Number(quality.value)))
+source.addEventListener('change',async()=>{
+  if (!await send('source',Number(source.value))) {optionsKey=null;updateOptions()}
+})
+quality.addEventListener('change',async()=>{
+  const value=Number(quality.value)
+  if(adaptive) {
+    if (adaptive.choose(value)) void send('adaptive-choice',value<0?-1:adaptive.heights[value])
+  } else if(!await send('quality',value)) {optionsKey=null;updateOptions()}
+})
 audioTrack.addEventListener('change',()=>{
-  const tracks=Array.from(audioTracks ?? [])
+  const tracks=adaptive?.audio.length?adaptive.audio:Array.from(audioTracks ?? [])
   const index=Number(audioTrack.value)
   audioChoiceMade=true
   if (!chooseAudio(index,tracks)) { report('Die Tonspur konnte nicht gewechselt werden.'); updateAudioTracks(); return }
@@ -409,6 +487,11 @@ document.addEventListener('keydown',event=>{
 })
 
 try {
-  const url = new URL(decodeURIComponent(location.hash.slice(1)))
-  if (['https:','file:'].includes(url.protocol)) video.src = url.href
+  const address=decodeURIComponent(location.hash.slice(1))
+  const input=address.startsWith('{')?JSON.parse(address):{url:address}
+  const url = new URL(input.url)
+  if (['https:','file:'].includes(url.protocol)) {
+    adaptive=hlsPlayer(url,video,()=>{updateOptions();updateAudioTracks();updateSubtitles()},input)
+    if(!adaptive) video.src=url.href
+  }
 } catch { report('Die Video-Adresse ist ungültig.') }

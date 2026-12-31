@@ -3,9 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; media-src file: https:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; media-src file: https: blob:; connect-src https:">
 <title>KinoTix – Video</title>
 <link rel="stylesheet" href="media.css">
+<script src="node_modules/hls.js/dist/hls.min.js" defer></script>
+<script src="hls-player.js" defer></script>
 <script src="media.js" defer></script>
 </head>
 <body>
@@ -14,10 +16,12 @@
   <p id="error" role="status" hidden></p>
   <p id="notice" role="status" hidden></p>
 </div>
+<output id="party-count" aria-live="assertive" hidden></output>
 <div id="controls">
   <header class="top">
     <button id="back" type="button" aria-label="Zurück zum Titel" title="Zurück zum Titel"></button>
     <h1 id="title"></h1>
+    <span id="party-status" role="status" hidden></span>
   </header>
   <div class="bottom">
     <div class="cues">
@@ -62,6 +66,7 @@
     <section class="panel" id="options-panel" aria-label="Wiedergabeeinstellungen" hidden>
       <label>Quelle <select id="source"></select></label>
       <label>Qualität <select id="quality"></select></label>
+      <label id="subtitle-field" hidden>Untertitel <select id="subtitle-track"></select></label>
       <label id="audio-field" hidden>Tonspur <select id="audio-track"></select></label>
     </section>
     <section class="panel" id="timer-panel" aria-label="Schlaftimer" hidden>

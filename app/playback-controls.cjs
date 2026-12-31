@@ -1,6 +1,7 @@
 const actions = {
   'toggle': 'if(video.paused) await video.play(); else video.pause()',
   'pause': 'video.pause()',
+  'rate': 'video.playbackRate=Math.max(.95,Math.min(1.05,value))',
   'play': 'await video.play()',
   'seek': 'video.currentTime=Math.max(0,Math.min(video.duration-0.1,value))',
   'jump': 'video.currentTime=Math.max(0,Math.min(video.duration-0.1,video.currentTime+value))',
